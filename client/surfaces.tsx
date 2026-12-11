@@ -142,7 +142,8 @@ export function DeskChatFooterItem({
       <View
         style={{
           marginHorizontal: 10,
-          marginBottom: 6,
+          marginTop: 14,
+          marginBottom: 4,
           paddingHorizontal: 12,
           paddingVertical: 8,
           borderRadius: 12,
@@ -200,7 +201,8 @@ export function DeskChatFooterItem({
     <View
       style={{
         marginHorizontal: 10,
-        marginBottom: 6,
+        marginTop: 14,
+        marginBottom: 4,
         paddingHorizontal: 12,
         paddingVertical: 8,
         borderRadius: 12,
