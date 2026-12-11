@@ -30,6 +30,52 @@ export type DeckCardEntry =
   | { kind: "item"; id: string; item: DeskItem }
   | { kind: "inbox"; id: string; message: InboxMessage };
 
+export function buildEntryVoiceContext(entry: DeckCardEntry): {
+  contextLabel: string;
+  contextPrompt: string;
+} {
+  if (entry.kind === "item") {
+    const it = entry.item;
+    const shortTitle = it.title.length > 36 ? `${it.title.slice(0, 35)}...` : it.title;
+    const refs = [
+      it.sourceThreadId ? `thread=${it.sourceThreadId}` : null,
+      it.draftId ? `draft=${it.draftId}` : null,
+      it.sourceAccount ? `account=${it.sourceAccount}` : null,
+    ]
+      .filter(Boolean)
+      .join(" | ");
+    return {
+      contextLabel: `${it.clientName}: ${shortTitle}`,
+      contextPrompt: [
+        `[Decision Desk context] Client: ${it.clientName} | Item: ${it.title}${refs ? ` | ${refs}` : ""}`,
+        it.refresher ? `Summary: ${it.refresher.slice(0, 180)}` : null,
+        "I am sending my next voice or text instruction for this item.",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    };
+  }
+  const m = entry.message;
+  const shortSubject = m.subject.length > 36 ? `${m.subject.slice(0, 35)}...` : m.subject;
+  const refs = [
+    m.threadId ? `thread=${m.threadId}` : null,
+    m.draft?.id ? `draft=${m.draft.id}` : null,
+    m.account ? `account=${m.account}` : null,
+  ]
+    .filter(Boolean)
+    .join(" | ");
+  return {
+    contextLabel: `${m.clientName}: ${shortSubject}`,
+    contextPrompt: [
+      `[Decision Desk context] Client: ${m.clientName} | ${m.channel} from ${m.fromName}: ${m.subject}${refs ? ` | ${refs}` : ""}`,
+      m.snippet ? `Snippet: ${m.snippet.slice(0, 180)}` : null,
+      "I am sending my next voice or text instruction for this thread.",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  };
+}
+
 const SWIPE_X_DISTANCE = 78;
 const SWIPE_X_FLICK_MIN = 32;
 const SWIPE_UP_DISTANCE = 64;
@@ -58,6 +104,11 @@ export function TriageDeckView({
   isMobile,
   orchestratorId = null,
   orchestratorName = null,
+  skippedIds: controlledSkippedIds,
+  onSkipId,
+  onUndoSkip,
+  onResetSkipped,
+  hideInlineActionBar = false,
   onRelay,
   onArchiveEmail,
   onRetag,
@@ -75,6 +126,11 @@ export function TriageDeckView({
   isMobile: boolean;
   orchestratorId?: string | null;
   orchestratorName?: string | null;
+  skippedIds?: readonly string[];
+  onSkipId?: (id: string) => void;
+  onUndoSkip?: () => void;
+  onResetSkipped?: () => void;
+  hideInlineActionBar?: boolean;
   onRelay: (target: RelayTarget) => void;
   onArchiveEmail: (target: ArchiveEmailTarget) => void;
   onRetag: (target: RetagTarget) => void;
@@ -85,8 +141,34 @@ export function TriageDeckView({
   onActiveEntryChange?: (entry: DeckCardEntry | null) => void;
   onDragStateChange?: (dragging: boolean) => void;
 }) {
-  const [skippedIds, setSkippedIds] = useState<string[]>([]);
+  const [internalSkippedIds, setInternalSkippedIds] = useState<string[]>([]);
   const [leftSwipeAction, setLeftSwipeAction] = useState<"skip" | "archive">("skip");
+
+  const skippedIds = controlledSkippedIds ?? internalSkippedIds;
+
+  function recordSkipId(id: string) {
+    if (onSkipId) {
+      onSkipId(id);
+    } else {
+      setInternalSkippedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    }
+  }
+
+  function undoLastSkip() {
+    if (onUndoSkip) {
+      onUndoSkip();
+    } else {
+      setInternalSkippedIds((prev) => prev.slice(0, -1));
+    }
+  }
+
+  function resetAllSkipped() {
+    if (onResetSkipped) {
+      onResetSkipped();
+    } else {
+      setInternalSkippedIds([]);
+    }
+  }
 
   const activeDeck = useMemo(() => {
     const skipSet = new Set(skippedIds);
@@ -272,11 +354,13 @@ export function TriageDeckView({
         return;
       }
       if (orchestratorId) {
+        const voiceCtx = buildEntryVoiceContext(entry);
         onOpenChatModal({
           agentId: orchestratorId,
           title: orchestratorName ?? "Orchestrator",
           clientName: it.clientName,
           fallbackStatus: null,
+          ...voiceCtx,
         });
         return;
       }
@@ -304,11 +388,13 @@ export function TriageDeckView({
         return;
       }
       if (orchestratorId) {
+        const voiceCtx = buildEntryVoiceContext(entry);
         onOpenChatModal({
           agentId: orchestratorId,
           title: orchestratorName ?? "Orchestrator",
           clientName: m.clientName,
           fallbackStatus: null,
+          ...voiceCtx,
         });
         return;
       }
@@ -345,7 +431,7 @@ export function TriageDeckView({
 
   function skipCurrent(entry: DeckCardEntry) {
     flyOutAndRun(-380, 12, () => {
-      setSkippedIds((prev) => (prev.includes(entry.id) ? prev : [...prev, entry.id]));
+      recordSkipId(entry.id);
     });
   }
 
@@ -638,7 +724,7 @@ export function TriageDeckView({
             icon="RotateCcw"
             primary
             theme={theme}
-            onPress={() => setSkippedIds([])}
+            onPress={resetAllSkipped}
           />
         ) : null}
       </View>
@@ -703,7 +789,7 @@ export function TriageDeckView({
         width: "100%",
         maxWidth: 660,
         alignSelf: "center",
-        gap: 12,
+        gap: isMobile ? 6 : 12,
         overflow: "hidden",
       }}
     >
@@ -714,10 +800,16 @@ export function TriageDeckView({
           alignItems: "center",
           justifyContent: "space-between",
           flexWrap: "wrap",
-          gap: 8,
+          gap: 6,
         }}
       >
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>
+        <Text
+          style={{
+            color: theme.colors.foregroundMuted,
+            fontSize: isMobile ? 12 : 13,
+            fontWeight: "600",
+          }}
+        >
           Card 1 of {activeDeck.length}
           {skippedIds.length > 0 ? ` · ${skippedIds.length} skipped` : ""}
         </Text>
@@ -726,8 +818,8 @@ export function TriageDeckView({
             accessibilityRole="button"
             onPress={() => setLeftSwipeAction((m) => (m === "skip" ? "archive" : "skip"))}
             style={({ pressed }) => ({
-              minHeight: 40,
-              paddingHorizontal: 12,
+              minHeight: isMobile ? 30 : 38,
+              paddingHorizontal: isMobile ? 10 : 12,
               borderRadius: 999,
               backgroundColor: theme.colors.surface1,
               borderWidth: 1,
@@ -736,28 +828,40 @@ export function TriageDeckView({
               opacity: pressed ? 0.8 : 1,
             })}
           >
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
-              Left swipe: {leftSwipeAction === "skip" ? "Skip" : "Archive"}
+            <Text
+              style={{
+                color: theme.colors.foregroundMuted,
+                fontSize: isMobile ? 11 : 12,
+                fontWeight: "600",
+              }}
+            >
+              Swipe ←: {leftSwipeAction === "skip" ? "Next" : "Archive"}
             </Text>
           </Pressable>
           {skippedIds.length > 0 ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Undo last skip"
-              onPress={() => setSkippedIds((prev) => prev.slice(0, -1))}
+              onPress={undoLastSkip}
               style={({ pressed }) => ({
-                minHeight: 40,
-                paddingHorizontal: 12,
+                minHeight: isMobile ? 30 : 38,
+                paddingHorizontal: isMobile ? 10 : 12,
                 borderRadius: 999,
                 backgroundColor: theme.colors.surface2,
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 5,
+                gap: 4,
                 opacity: pressed ? 0.8 : 1,
               })}
             >
-              <Icon name="RotateCcw" size={13} color={theme.colors.foreground} />
-              <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+              <Icon name="RotateCcw" size={12} color={theme.colors.foreground} />
+              <Text
+                style={{
+                  color: theme.colors.foreground,
+                  fontSize: isMobile ? 11 : 12,
+                  fontWeight: "600",
+                }}
+              >
                 Undo
               </Text>
             </Pressable>
@@ -770,8 +874,8 @@ export function TriageDeckView({
         style={{
           position: "relative",
           overflow: "hidden",
-          paddingTop: 6,
-          paddingBottom: 14,
+          paddingTop: isMobile ? 2 : 6,
+          paddingBottom: isMobile ? 8 : 14,
           paddingHorizontal: 2,
         }}
       >
@@ -885,19 +989,19 @@ export function TriageDeckView({
                 }}
               >
                 <Text style={{ color: theme.colors.accent, fontSize: 13, fontWeight: "700" }}>
-                  {effectiveChatAgentId ? "OPEN LIVE CHAT" : "EDIT DRAFT"}
+                  {effectiveChatAgentId ? "VOICE / LIVE CHAT" : "EDIT DRAFT"}
                 </Text>
               </Animated.View>
 
-              {/* Card header (44px+ hit targets for Client, Chat, and Full Details) */}
+              {/* Card header (Client tag, Voice/Chat, and Full Details) */}
               <View
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  gap: 8,
-                  paddingHorizontal: 14,
-                  paddingVertical: 10,
+                  gap: 6,
+                  paddingHorizontal: isMobile ? 12 : 14,
+                  paddingVertical: isMobile ? 7 : 10,
                   backgroundColor: theme.colors.surface2,
                   borderBottomWidth: 1,
                   borderColor: theme.colors.border,
@@ -919,19 +1023,19 @@ export function TriageDeckView({
                   style={({ pressed }) => ({
                     flexDirection: "row",
                     alignItems: "center",
-                    gap: 8,
+                    gap: isMobile ? 6 : 8,
                     flex: 1,
                     minWidth: 0,
-                    minHeight: 44,
+                    minHeight: isMobile ? 34 : 40,
                     opacity: pressed ? 0.75 : 1,
                   })}
                 >
-                  <ClientMonogram monogram={monogram} theme={theme} size={26} />
+                  <ClientMonogram monogram={monogram} theme={theme} size={isMobile ? 22 : 26} />
                   <Text
                     numberOfLines={1}
                     style={{
                       color: theme.colors.foreground,
-                      fontSize: 14,
+                      fontSize: isMobile ? 13 : 14,
                       fontWeight: "600",
                       flexShrink: 1,
                     }}
@@ -939,7 +1043,12 @@ export function TriageDeckView({
                     {clientName}
                   </Text>
                   {age ? (
-                    <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+                    <Text
+                      style={{
+                        color: theme.colors.foregroundMuted,
+                        fontSize: isMobile ? 11 : 12,
+                      }}
+                    >
                       · {age}
                     </Text>
                   ) : null}
@@ -953,12 +1062,12 @@ export function TriageDeckView({
                   {effectiveChatAgentId ? (
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel="Open live chat"
+                      accessibilityLabel="Voice reply and live chat"
                       onPress={() => triggerChatOrEdit(current)}
                       style={({ pressed }) => ({
-                        minHeight: 44,
-                        paddingHorizontal: 10,
-                        borderRadius: 10,
+                        minHeight: isMobile ? 34 : 40,
+                        paddingHorizontal: isMobile ? 9 : 11,
+                        borderRadius: 9,
                         flexDirection: "row",
                         alignItems: "center",
                         gap: 5,
@@ -969,18 +1078,18 @@ export function TriageDeckView({
                       })}
                     >
                       <Icon
-                        name="MessageSquare"
-                        size={15}
+                        name="Mic"
+                        size={isMobile ? 13 : 15}
                         color={isWorking ? "#FFFFFF" : theme.colors.accent}
                       />
                       <Text
                         style={{
                           color: isWorking ? "#FFFFFF" : theme.colors.foreground,
-                          fontSize: 13,
+                          fontSize: isMobile ? 12 : 13,
                           fontWeight: "600",
                         }}
                       >
-                        {isWorking ? "Steer" : "Chat"}
+                        {isWorking ? "Steer" : "Voice"}
                       </Text>
                     </Pressable>
                   ) : null}
@@ -990,10 +1099,10 @@ export function TriageDeckView({
                     accessibilityLabel="Open full details"
                     onPress={() => onOpenDetail(contextTarget)}
                     style={({ pressed }) => ({
-                      minWidth: 44,
-                      minHeight: 44,
-                      paddingHorizontal: 10,
-                      borderRadius: 10,
+                      minWidth: isMobile ? 34 : 40,
+                      minHeight: isMobile ? 34 : 40,
+                      paddingHorizontal: isMobile ? 8 : 10,
+                      borderRadius: 9,
                       alignItems: "center",
                       justifyContent: "center",
                       backgroundColor: theme.colors.surface1,
@@ -1002,23 +1111,23 @@ export function TriageDeckView({
                       opacity: pressed ? 0.8 : 1,
                     })}
                   >
-                    <Icon name="Maximize2" size={16} color={theme.colors.foreground} />
+                    <Icon name="Maximize2" size={isMobile ? 14 : 16} color={theme.colors.foreground} />
                   </Pressable>
                 </View>
               </View>
 
               {/* Card body: Tapping summary opens full Details; Draft scrolls smoothly inside! */}
-              <View style={{ padding: isMobile ? 16 : 22, gap: 12 }}>
+              <View style={{ padding: isMobile ? 12 : 20, gap: isMobile ? 8 : 12 }}>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Read full details for ${title}`}
                   onPress={handleTapReadDetails}
                   style={({ pressed }) => ({
-                    gap: 10,
+                    gap: isMobile ? 6 : 10,
                     opacity: pressed ? 0.86 : 1,
                   })}
                 >
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
                     <OriginBadgeStrip
                       input={
                         isItem ? originInputForItem(current.item) : originInputForInbox(current.message)
@@ -1027,16 +1136,16 @@ export function TriageDeckView({
                       mode="labeled"
                     />
                     {isMobile ? (
-                      <StatePill label={pillText} color={pillColor} working={isWorking} theme={theme} />
+                      <StatePill label={pillText} color={pillColor} working={isWorking} theme={theme} compact />
                     ) : null}
                   </View>
 
                   <Text
                     style={{
                       color: theme.colors.foreground,
-                      fontSize: isMobile ? 20 : 23,
+                      fontSize: isMobile ? 16 : 21,
                       fontWeight: "600",
-                      lineHeight: isMobile ? 26 : 30,
+                      lineHeight: isMobile ? 21 : 28,
                     }}
                   >
                     {title}
@@ -1048,8 +1157,12 @@ export function TriageDeckView({
 
                   {prefs.showRefresher && refresher.trim() !== title.trim() ? (
                     <Text
-                      numberOfLines={3}
-                      style={{ color: theme.colors.foregroundMuted, fontSize: 15, lineHeight: 22 }}
+                      numberOfLines={isMobile ? 3 : 4}
+                      style={{
+                        color: theme.colors.foregroundMuted,
+                        fontSize: isMobile ? 13 : 15,
+                        lineHeight: isMobile ? 18 : 22,
+                      }}
                     >
                       {refresher}
                     </Text>
@@ -1059,9 +1172,9 @@ export function TriageDeckView({
                     <Text
                       style={{
                         color: theme.colors.foreground,
-                        fontSize: 15,
+                        fontSize: isMobile ? 13.5 : 15,
                         fontWeight: "600",
-                        lineHeight: 22,
+                        lineHeight: isMobile ? 18 : 22,
                       }}
                     >
                       {question}
@@ -1090,7 +1203,7 @@ export function TriageDeckView({
                       draftTouchingRef.current = false;
                     }}
                     style={{
-                      borderRadius: 12,
+                      borderRadius: 11,
                       backgroundColor: theme.colors.surface0,
                       borderWidth: 1,
                       borderColor: theme.colors.border,
@@ -1105,8 +1218,8 @@ export function TriageDeckView({
                         flexDirection: "row",
                         alignItems: "center",
                         justifyContent: "space-between",
-                        paddingHorizontal: 13,
-                        paddingVertical: 9,
+                        paddingHorizontal: isMobile ? 10 : 13,
+                        paddingVertical: isMobile ? 6 : 9,
                         borderBottomWidth: 1,
                         borderColor: theme.colors.border,
                         backgroundColor: theme.colors.surface2,
@@ -1115,17 +1228,23 @@ export function TriageDeckView({
                       <Text
                         style={{
                           color: theme.colors.foregroundMuted,
-                          fontSize: 12,
+                          fontSize: isMobile ? 11 : 12,
                           fontWeight: "600",
                         }}
                       >
-                        Word-for-word draft · scroll to read
+                        Draft · scroll to read
                       </Text>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                        <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+                        <Text
+                          style={{
+                            color: theme.colors.accent,
+                            fontSize: isMobile ? 11 : 12,
+                            fontWeight: "600",
+                          }}
+                        >
                           Full view
                         </Text>
-                        <Icon name="ChevronRight" size={13} color={theme.colors.accent} />
+                        <Icon name="ChevronRight" size={12} color={theme.colors.accent} />
                       </View>
                     </Pressable>
 
@@ -1133,17 +1252,17 @@ export function TriageDeckView({
                       nestedScrollEnabled
                       showsVerticalScrollIndicator
                       style={[
-                        { maxHeight: isMobile ? 195 : 250 },
+                        { maxHeight: isMobile ? 180 : 250 },
                         WEB_DRAFT_SCROLL_STYLE,
                       ]}
-                      contentContainerStyle={{ padding: 13 }}
+                      contentContainerStyle={{ padding: isMobile ? 10 : 13 }}
                     >
                       <Text
                         selectable
                         style={{
                           color: theme.colors.foreground,
-                          fontSize: 15,
-                          lineHeight: 22,
+                          fontSize: isMobile ? 13.5 : 15,
+                          lineHeight: isMobile ? 19 : 22,
                         }}
                       >
                         {draftText}
@@ -1152,7 +1271,7 @@ export function TriageDeckView({
                   </View>
                 ) : null}
 
-                {/* Clear tap affordance for reading details + swipe-up chat cue */}
+                {/* Clear tap affordance for reading details + swipe cue */}
                 <View
                   style={{
                     flexDirection: "row",
@@ -1167,9 +1286,9 @@ export function TriageDeckView({
                     accessibilityLabel="Read full details"
                     onPress={handleTapReadDetails}
                     style={({ pressed }) => ({
-                      minHeight: 40,
-                      paddingHorizontal: 10,
-                      borderRadius: 9,
+                      minHeight: isMobile ? 32 : 38,
+                      paddingHorizontal: isMobile ? 9 : 10,
+                      borderRadius: 8,
                       backgroundColor: theme.colors.surface2,
                       flexDirection: "row",
                       alignItems: "center",
@@ -1177,17 +1296,27 @@ export function TriageDeckView({
                       opacity: pressed ? 0.78 : 1,
                     })}
                   >
-                    <Icon name="FileText" size={14} color={theme.colors.foregroundMuted} />
-                    <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
-                      Read full details
+                    <Icon name="FileText" size={isMobile ? 12 : 14} color={theme.colors.foregroundMuted} />
+                    <Text
+                      style={{
+                        color: theme.colors.foreground,
+                        fontSize: isMobile ? 12 : 13,
+                        fontWeight: "600",
+                      }}
+                    >
+                      Details
                     </Text>
                   </Pressable>
 
                   <Text
                     numberOfLines={1}
-                    style={{ color: theme.colors.foregroundMuted, fontSize: 12, flexShrink: 1 }}
+                    style={{
+                      color: theme.colors.foregroundMuted,
+                      fontSize: isMobile ? 11 : 12,
+                      flexShrink: 1,
+                    }}
                   >
-                    Swipe ← {leftSwipeAction} · → approve · ↑ chat
+                    Swipe ← {leftSwipeAction === "skip" ? "next" : "archive"} · → approve · ↑ voice
                   </Text>
                 </View>
               </View>
@@ -1196,50 +1325,57 @@ export function TriageDeckView({
         </Animated.View>
       </View>
 
-      {/* Tactile action bar beneath deck (44px+ buttons, works seamlessly on phone thumbs & desktop) */}
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          gap: 8,
-          justifyContent: "center",
-        }}
-      >
-        <DeskButton
-          label="Skip"
-          icon="SkipForward"
-          theme={theme}
-          onPress={() => skipCurrent(current)}
-        />
-        <DeskButton
-          label="Archive"
-          icon="Archive"
-          theme={theme}
-          onPress={() => triggerArchiveOrDismiss(current)}
-        />
-        <DeskButton
-          label={effectiveChatAgentId ? (currentAgentId ? "Chat" : "Boss chat") : "Edit"}
-          icon="MessageSquare"
-          theme={theme}
-          onPress={() => triggerChatOrEdit(current)}
-        />
-        <DeskButton
-          label={
-            isWorking
-              ? "Working..."
-              : draftText
-                ? "Approve"
-                : isItem
+      {/* Clean tactile action bar beneath deck (hidden on mobile when HomeScreen renders the pinned bottom dock) */}
+      {!hideInlineActionBar ? (
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            gap: 8,
+            justifyContent: "center",
+          }}
+        >
+          <DeskButton
+            label="Next"
+            icon="SkipForward"
+            theme={theme}
+            onPress={() => skipCurrent(current)}
+          />
+          <DeskButton
+            label={
+              (isItem && current.item.sourceAccount && current.item.sourceThreadId) ||
+              (!isItem && current.message.channel === "gmail" && current.message.account && current.message.threadId)
+                ? "Archive"
+                : "Dismiss"
+            }
+            icon="Archive"
+            theme={theme}
+            onPress={() => triggerArchiveOrDismiss(current)}
+          />
+          <DeskButton
+            label={effectiveChatAgentId ? (isWorking ? "Steer" : "Voice") : "Edit"}
+            icon={effectiveChatAgentId ? "Mic" : "Pencil"}
+            theme={theme}
+            onPress={() => triggerChatOrEdit(current)}
+          />
+          <DeskButton
+            label={
+              isWorking
+                ? "Working..."
+                : draftText
                   ? "Approve"
-                  : "Start task"
-          }
-          icon={isWorking ? "Loader" : "Check"}
-          primary
-          disabled={isWorking}
-          theme={theme}
-          onPress={() => triggerApprove(current)}
-        />
-      </View>
+                  : isItem
+                    ? "Approve"
+                    : "Start"
+            }
+            icon={isWorking ? "Loader" : draftText || isItem ? "Check" : "Sparkles"}
+            primary
+            disabled={isWorking}
+            theme={theme}
+            onPress={() => triggerApprove(current)}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }

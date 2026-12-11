@@ -66,9 +66,20 @@ import { ContextTriggerBox, WorkingPulseIndicator } from "./motion";
 import { SpatialCanvasView, type CanvasCardEntry } from "./views/canvas-view";
 import { BentoGridView, type GridCardEntry } from "./views/grid-view";
 import { KanbanBoardView } from "./views/kanban-view";
-import { TriageDeckView, type DeckCardEntry } from "./views/triage-deck";
+import {
+  TriageDeckView,
+  buildEntryVoiceContext,
+  type DeckCardEntry,
+} from "./views/triage-deck";
 
 const MAX_DEFAULT_ROWS = 12;
+
+function mobileGreetingForHour(): string {
+  const h = new Date().getHours();
+  if (h < 12) return "Morning";
+  if (h < 17) return "Afternoon";
+  return "Evening";
+}
 
 const SUPPORTS_ACTION_HOOKS =
   typeof useActionScope === "function" && typeof useActionHandler === "function";
@@ -338,6 +349,7 @@ export function DeskHomeScreen({
   const [detailModalTarget, setDetailModalTarget] = useState<ContextMenuTarget | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [activeDeckEntry, setActiveDeckEntry] = useState<DeckCardEntry | null>(null);
+  const [deckSkippedIds, setDeckSkippedIds] = useState<string[]>([]);
   const [isTypingInInput, setIsTypingInInput] = useState(false);
   const [gestureLocked, setGestureLocked] = useState(false);
   const [mobileDeckFiltersOpen, setMobileDeckFiltersOpen] = useState(false);
@@ -403,6 +415,10 @@ export function DeskHomeScreen({
   useEffect(() => {
     setShowAllRows(false);
   }, [section, clientFilter, inboxChannelFilter, searchQuery, viewMode]);
+
+  useEffect(() => {
+    setDeckSkippedIds([]);
+  }, [section, clientFilter]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -784,7 +800,10 @@ export function DeskHomeScreen({
       (section === "open-loops" && selectedItem?.loopState === "needs-me"));
   const showMobileInboxThumbBar =
     isMobile && viewMode === "split" && section === "inbox" && Boolean(selectedInbox);
-  const hasMobileThumbBar = showMobileDecisionThumbBar || showMobileInboxThumbBar;
+  const showMobileDeckThumbBar =
+    isMobile && viewMode === "deck" && isMultiViewSection && Boolean(activeDeckEntry);
+  const hasMobileThumbBar =
+    showMobileDecisionThumbBar || showMobileInboxThumbBar || showMobileDeckThumbBar;
 
   const greetingName = data?.userName?.trim() || "";
   const activeClientLabel =
@@ -1152,10 +1171,10 @@ export function DeskHomeScreen({
         showsHorizontalScrollIndicator={false}
         style={{ flex: 1 }}
         contentContainerStyle={{
-          paddingHorizontal: isMobile ? 16 : expandFullCanvas ? 22 : isMedium ? 24 : 36,
-          paddingTop: isMobile ? 14 : 24,
-          paddingBottom: hasMobileThumbBar ? 104 : 48,
-          gap: 14,
+          paddingHorizontal: isMobile ? 10 : expandFullCanvas ? 22 : isMedium ? 24 : 36,
+          paddingTop: isMobile ? 6 : 24,
+          paddingBottom: hasMobileThumbBar ? 84 : 44,
+          gap: isMobile ? 8 : 14,
           maxWidth: expandFullCanvas ? 1640 : isMedium && !showMediumSidebar ? 880 : 1280,
           width: "100%",
           alignSelf: "center",
@@ -1165,24 +1184,24 @@ export function DeskHomeScreen({
         <View
           style={{
             flexDirection: "row",
-            alignItems: "flex-start",
+            alignItems: isMobile ? "center" : "flex-start",
             justifyContent: "space-between",
-            gap: 12,
+            gap: isMobile ? 8 : 12,
             flexWrap: "wrap",
           }}
         >
-          <View style={{ flex: 1, minWidth: isMobile ? 140 : 180 }}>
+          <View style={{ flex: 1, minWidth: isMobile ? 110 : 180 }}>
             {isMobile ? (
               <Text
                 numberOfLines={1}
                 style={{
                   color: theme.colors.foreground,
-                  fontSize: 20,
-                  fontWeight: "500",
-                  lineHeight: 26,
+                  fontSize: 15,
+                  fontWeight: "600",
+                  lineHeight: 20,
                 }}
               >
-                {greetingForHour()}
+                {mobileGreetingForHour()}
                 {greetingName ? `, ${greetingName}` : ""}
               </Text>
             ) : (
@@ -1214,12 +1233,12 @@ export function DeskHomeScreen({
             )}
           </View>
 
-          <View style={{ flexDirection: "row", alignItems: "center", gap: isMobile ? 6 : 8, flexWrap: "wrap" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: isMobile ? 5 : 8, flexWrap: "wrap" }}>
             <DeskButton
               label={isMobile ? "Task" : "Start task"}
               icon="Sparkles"
               primary
-              compact={isMobile}
+              mini={isMobile}
               theme={theme}
               onPress={() => setStartSeed({})}
             />
@@ -1227,7 +1246,7 @@ export function DeskHomeScreen({
               <DeskButton
                 label={isMobile ? "Boss" : data.orchestratorName ?? "Orchestrator"}
                 icon="MessageSquare"
-                compact={isMobile}
+                mini={isMobile}
                 theme={theme}
                 onPress={() =>
                   openFloatingChat({
@@ -1245,22 +1264,32 @@ export function DeskHomeScreen({
               disabled={syncing}
               onPress={() => void handleSyncPress()}
               style={({ pressed }) => ({
-                minHeight: 44,
-                paddingHorizontal: 12,
-                borderRadius: 11,
+                minHeight: isMobile ? 34 : 44,
+                paddingHorizontal: isMobile ? 8 : 12,
+                borderRadius: isMobile ? 9 : 11,
                 borderWidth: 1,
                 borderColor: theme.colors.border,
                 backgroundColor: theme.colors.surface1,
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 6,
+                gap: isMobile ? 4 : 6,
                 opacity: syncing ? 0.5 : pressed ? 0.75 : 1,
               })}
             >
-              <Icon name="RefreshCw" size={15} color={theme.colors.foregroundMuted} />
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "500" }}>
+              <Icon
+                name="RefreshCw"
+                size={isMobile ? 13 : 15}
+                color={theme.colors.foregroundMuted}
+              />
+              <Text
+                style={{
+                  color: theme.colors.foregroundMuted,
+                  fontSize: isMobile ? 11.5 : 13,
+                  fontWeight: "500",
+                }}
+              >
                 {syncing
-                  ? "Syncing..."
+                  ? "..."
                   : data?.generatedAt
                     ? formatRelativeAge(data.generatedAt)
                     : "Sync"}
@@ -1314,7 +1343,7 @@ export function DeskHomeScreen({
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+            contentContainerStyle={{ gap: isMobile ? 5 : 8, paddingVertical: isMobile ? 0 : 2 }}
           >
             {sectionPills.map((pill) => {
               const active = section === pill.id;
@@ -1327,9 +1356,9 @@ export function DeskHomeScreen({
                   style={({ pressed }) => ({
                     flexDirection: "row",
                     alignItems: "center",
-                    gap: 6,
-                    minHeight: 44,
-                    paddingHorizontal: 14,
+                    gap: isMobile ? 4 : 6,
+                    minHeight: isMobile ? 32 : 42,
+                    paddingHorizontal: isMobile ? 10 : 14,
                     borderRadius: 999,
                     backgroundColor: active ? theme.colors.accent : theme.colors.surface1,
                     borderWidth: 1,
@@ -1340,7 +1369,7 @@ export function DeskHomeScreen({
                   <Text
                     style={{
                       color: active ? "#FFFFFF" : theme.colors.foreground,
-                      fontSize: 14,
+                      fontSize: isMobile ? 12 : 14,
                       fontWeight: active ? "600" : "500",
                     }}
                   >
@@ -1349,7 +1378,7 @@ export function DeskHomeScreen({
                   <Text
                     style={{
                       color: active ? "rgba(255,255,255,0.82)" : theme.colors.foregroundMuted,
-                      fontSize: 12,
+                      fontSize: isMobile ? 11 : 12,
                       fontWeight: "600",
                     }}
                   >
@@ -1361,14 +1390,14 @@ export function DeskHomeScreen({
           </ScrollView>
         ) : null}
 
-        {/* Top Utility Toolbar: Search + Clients Quick-Filter + Customize + Copy */}
-        {!(isMobile && viewMode === "deck" && !mobileDeckFiltersOpen && !searchQuery && clientFilter === "all") ? (
+        {/* Top Utility Toolbar: Search + Clients Quick-Filter + Customize + Copy (collapsed behind Filters on mobile!) */}
+        {!(isMobile && !mobileDeckFiltersOpen && !searchQuery && clientFilter === "all") ? (
         <View
           style={{
             flexDirection: isMobile ? "column" : "row",
             flexWrap: isMobile ? "nowrap" : "wrap",
             alignItems: isMobile ? "stretch" : "center",
-            gap: 8,
+            gap: isMobile ? 6 : 8,
           }}
         >
           <View
@@ -1376,18 +1405,18 @@ export function DeskHomeScreen({
               flex: isMobile ? undefined : 1,
               width: isMobile ? "100%" : undefined,
               minWidth: isMobile ? undefined : 240,
-              minHeight: 44,
-              paddingHorizontal: 12,
-              borderRadius: 11,
+              minHeight: isMobile ? 36 : 44,
+              paddingHorizontal: isMobile ? 10 : 12,
+              borderRadius: isMobile ? 9 : 11,
               borderWidth: 1,
               borderColor: searchQuery ? theme.colors.accent : theme.colors.border,
               backgroundColor: theme.colors.surface1,
               flexDirection: "row",
               alignItems: "center",
-              gap: 8,
+              gap: 6,
             }}
           >
-            <Icon name="Search" size={16} color={theme.colors.foregroundMuted} />
+            <Icon name="Search" size={isMobile ? 14 : 16} color={theme.colors.foregroundMuted} />
             <TextInput
               ref={searchInputRef}
               value={searchQuery}
@@ -1399,9 +1428,9 @@ export function DeskHomeScreen({
               placeholderTextColor={theme.colors.foregroundMuted}
               style={{
                 flex: 1,
-                minHeight: 40,
+                minHeight: isMobile ? 32 : 40,
                 color: theme.colors.foreground,
-                fontSize: 16,
+                fontSize: isMobile ? 14 : 15,
               }}
             />
             {searchQuery.length > 0 ? (
@@ -1411,42 +1440,42 @@ export function DeskHomeScreen({
                 onPress={() => setSearchQuery("")}
                 style={{ padding: 4 }}
               >
-                <Icon name="X" size={15} color={theme.colors.foregroundMuted} />
+                <Icon name="X" size={14} color={theme.colors.foregroundMuted} />
               </Pressable>
             ) : null}
           </View>
 
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: isMobile ? 6 : 8, flexWrap: "wrap" }}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Filter by client"
               onPress={() => setClientsModalOpen(true)}
               style={({ pressed }) => ({
                 flex: isMobile ? 1 : undefined,
-                minHeight: 44,
-                paddingHorizontal: 13,
-                borderRadius: 11,
+                minHeight: isMobile ? 34 : 44,
+                paddingHorizontal: isMobile ? 10 : 13,
+                borderRadius: isMobile ? 9 : 11,
                 borderWidth: 1,
                 borderColor: clientFilter !== "all" ? theme.colors.accent : theme.colors.border,
                 backgroundColor: clientFilter !== "all" ? theme.colors.accent : theme.colors.surface1,
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: isMobile ? "space-between" : "flex-start",
-                gap: 6,
+                gap: 5,
                 opacity: pressed ? 0.8 : 1,
               })}
             >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 }}>
                 <Icon
                   name="Building2"
-                  size={15}
+                  size={isMobile ? 13 : 15}
                   color={clientFilter !== "all" ? "#FFFFFF" : theme.colors.foregroundMuted}
                 />
                 <Text
                   numberOfLines={1}
                   style={{
                     color: clientFilter !== "all" ? "#FFFFFF" : theme.colors.foreground,
-                    fontSize: 14,
+                    fontSize: isMobile ? 12.5 : 14,
                     fontWeight: "600",
                     maxWidth: 140,
                   }}
@@ -1456,7 +1485,7 @@ export function DeskHomeScreen({
               </View>
               <Icon
                 name="ChevronDown"
-                size={14}
+                size={13}
                 color={
                   clientFilter !== "all" ? "rgba(255,255,255,0.85)" : theme.colors.foregroundMuted
                 }
@@ -1469,16 +1498,16 @@ export function DeskHomeScreen({
                 accessibilityLabel="Clear client filter"
                 onPress={() => setClientFilter("all")}
                 style={{
-                  minHeight: 44,
-                  paddingHorizontal: 10,
-                  borderRadius: 11,
+                  minHeight: isMobile ? 34 : 44,
+                  paddingHorizontal: isMobile ? 8 : 10,
+                  borderRadius: isMobile ? 9 : 11,
                   borderWidth: 1,
                   borderColor: theme.colors.border,
                   backgroundColor: theme.colors.surface2,
                   justifyContent: "center",
                 }}
               >
-                <Icon name="X" size={15} color={theme.colors.foregroundMuted} />
+                <Icon name="X" size={14} color={theme.colors.foregroundMuted} />
               </Pressable>
             ) : null}
 
@@ -1487,32 +1516,9 @@ export function DeskHomeScreen({
               accessibilityLabel="Customize view and thread fields"
               onPress={() => setCustomizeOpen(true)}
               style={({ pressed }) => ({
-                minHeight: 44,
-                paddingHorizontal: 12,
-                borderRadius: 11,
-                borderWidth: 1,
-                borderColor: theme.colors.border,
-                backgroundColor: theme.colors.surface1,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 6,
-                opacity: pressed ? 0.8 : 1,
-              })}
-            >
-              <Icon name="SlidersHorizontal" size={15} color={theme.colors.foregroundMuted} />
-              <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "500" }}>
-                Customize
-              </Text>
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Copy running list"
-              onPress={() => void copyRunningList()}
-              style={({ pressed }) => ({
-                minHeight: 44,
-                paddingHorizontal: 11,
-                borderRadius: 11,
+                minHeight: isMobile ? 34 : 44,
+                paddingHorizontal: isMobile ? 10 : 12,
+                borderRadius: isMobile ? 9 : 11,
                 borderWidth: 1,
                 borderColor: theme.colors.border,
                 backgroundColor: theme.colors.surface1,
@@ -1522,7 +1528,30 @@ export function DeskHomeScreen({
                 opacity: pressed ? 0.8 : 1,
               })}
             >
-              <Icon name="Copy" size={14} color={theme.colors.foregroundMuted} />
+              <Icon name="SlidersHorizontal" size={isMobile ? 13 : 15} color={theme.colors.foregroundMuted} />
+              <Text style={{ color: theme.colors.foreground, fontSize: isMobile ? 12.5 : 14, fontWeight: "500" }}>
+                Customize
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Copy running list"
+              onPress={() => void copyRunningList()}
+              style={({ pressed }) => ({
+                minHeight: isMobile ? 34 : 44,
+                paddingHorizontal: isMobile ? 9 : 11,
+                borderRadius: isMobile ? 9 : 11,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                backgroundColor: theme.colors.surface1,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+                opacity: pressed ? 0.8 : 1,
+              })}
+            >
+              <Icon name="Copy" size={isMobile ? 13 : 14} color={theme.colors.foregroundMuted} />
               {isWide ? (
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "500" }}>
                   Copy list
@@ -1558,9 +1587,9 @@ export function DeskHomeScreen({
                 accessibilityLabel={showHandled ? "Hide handled items" : "Show handled items"}
                 onPress={() => setShowHandled((v) => !v)}
                 style={({ pressed }) => ({
-                  minHeight: 44,
-                  paddingHorizontal: 11,
-                  borderRadius: 11,
+                  minHeight: isMobile ? 34 : 44,
+                  paddingHorizontal: isMobile ? 9 : 11,
+                  borderRadius: isMobile ? 9 : 11,
                   borderWidth: 1,
                   borderColor: showHandled ? theme.colors.accent : theme.colors.border,
                   backgroundColor: showHandled ? theme.colors.surface2 : theme.colors.surface1,
@@ -1570,14 +1599,59 @@ export function DeskHomeScreen({
                   opacity: pressed ? 0.8 : 1,
                 })}
               >
-                <Icon name="CheckCircle2" size={14} color={theme.colors.statusSuccess} />
-                <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "500" }}>
+                <Icon name="CheckCircle2" size={13} color={theme.colors.statusSuccess} />
+                <Text style={{ color: theme.colors.foreground, fontSize: isMobile ? 12 : 13, fontWeight: "500" }}>
                   {showHandled ? "Hide handled" : `${handledCount} handled`}
                 </Text>
               </Pressable>
             ) : null}
           </View>
         </View>
+        ) : !isMultiViewSection ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Show search and filters"
+              onPress={() => setMobileDeckFiltersOpen(true)}
+              style={{
+                minHeight: 30,
+                paddingHorizontal: 10,
+                borderRadius: 8,
+                backgroundColor: theme.colors.surface1,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+              }}
+            >
+              <Icon name="Search" size={12} color={theme.colors.foregroundMuted} />
+              <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "500" }}>
+                Search & filters
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Customize view and thread fields"
+              onPress={() => setCustomizeOpen(true)}
+              style={{
+                minHeight: 30,
+                paddingHorizontal: 10,
+                borderRadius: 8,
+                backgroundColor: theme.colors.surface1,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+              }}
+            >
+              <Icon name="SlidersHorizontal" size={12} color={theme.colors.foregroundMuted} />
+              <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "500" }}>
+                Customize
+              </Text>
+            </Pressable>
+          </View>
         ) : null}
 
         {/* View Mode + Chat Placement Workbench Bar (Desktop, Tablet, and Mobile) */}
@@ -1585,15 +1659,15 @@ export function DeskHomeScreen({
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 10, alignItems: "center", paddingVertical: 2 }}
+            contentContainerStyle={{ gap: isMobile ? 6 : 10, alignItems: "center", paddingVertical: isMobile ? 0 : 2 }}
           >
             {/* 5-Way View Mode Segmented Control */}
             <View
               style={{
                 flexDirection: "row",
                 alignItems: "center",
-                padding: 3,
-                borderRadius: 11,
+                padding: isMobile ? 2 : 3,
+                borderRadius: isMobile ? 9 : 11,
                 backgroundColor: theme.colors.surface1,
                 borderWidth: 1,
                 borderColor: theme.colors.border,
@@ -1610,24 +1684,24 @@ export function DeskHomeScreen({
                     accessibilityState={{ selected: active }}
                     onPress={() => switchViewMode(m.id)}
                     style={{
-                      minHeight: 36,
-                      paddingHorizontal: 10,
-                      borderRadius: 8,
+                      minHeight: isMobile ? 30 : 36,
+                      paddingHorizontal: isMobile ? 8 : 10,
+                      borderRadius: isMobile ? 7 : 8,
                       flexDirection: "row",
                       alignItems: "center",
-                      gap: 5,
+                      gap: isMobile ? 4 : 5,
                       backgroundColor: active ? theme.colors.foreground : "transparent",
                     }}
                   >
                     <Icon
                       name={m.icon}
-                      size={14}
+                      size={isMobile ? 12 : 14}
                       color={active ? theme.colors.surface0 : theme.colors.foregroundMuted}
                     />
                     <Text
                       style={{
                         color: active ? theme.colors.surface0 : theme.colors.foreground,
-                        fontSize: 13,
+                        fontSize: isMobile ? 12 : 13,
                         fontWeight: active ? "600" : "500",
                       }}
                     >
@@ -1638,43 +1712,76 @@ export function DeskHomeScreen({
               })}
             </View>
 
-            {/* Quick Filter toggle on mobile Deck mode so the card sits right above the fold */}
-            {isMobile && viewMode === "deck" ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={mobileDeckFiltersOpen ? "Hide filters" : "Show search and filters"}
-                onPress={() => setMobileDeckFiltersOpen((v) => !v)}
-                style={{
-                  minHeight: 42,
-                  paddingHorizontal: 11,
-                  borderRadius: 11,
-                  backgroundColor: mobileDeckFiltersOpen ? theme.colors.accent : theme.colors.surface1,
-                  borderWidth: 1,
-                  borderColor: mobileDeckFiltersOpen ? theme.colors.accent : theme.colors.border,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 5,
-                }}
-              >
-                <Icon
-                  name="SlidersHorizontal"
-                  size={14}
-                  color={mobileDeckFiltersOpen ? "#FFFFFF" : theme.colors.foregroundMuted}
-                />
-                <Text
+            {/* Compact Filter + Customize triggers on mobile so first card & draft sit above the fold */}
+            {isMobile ? (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={mobileDeckFiltersOpen ? "Hide filters" : "Show search and filters"}
+                  onPress={() => setMobileDeckFiltersOpen((v) => !v)}
                   style={{
-                    color: mobileDeckFiltersOpen ? "#FFFFFF" : theme.colors.foreground,
-                    fontSize: 13,
-                    fontWeight: "600",
+                    minHeight: 34,
+                    paddingHorizontal: 9,
+                    borderRadius: 9,
+                    backgroundColor:
+                      mobileDeckFiltersOpen || searchQuery || clientFilter !== "all"
+                        ? theme.colors.accent
+                        : theme.colors.surface1,
+                    borderWidth: 1,
+                    borderColor:
+                      mobileDeckFiltersOpen || searchQuery || clientFilter !== "all"
+                        ? theme.colors.accent
+                        : theme.colors.border,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
                   }}
                 >
-                  Filters
-                </Text>
-              </Pressable>
+                  <Icon
+                    name="Search"
+                    size={12}
+                    color={
+                      mobileDeckFiltersOpen || searchQuery || clientFilter !== "all"
+                        ? "#FFFFFF"
+                        : theme.colors.foregroundMuted
+                    }
+                  />
+                  <Text
+                    style={{
+                      color:
+                        mobileDeckFiltersOpen || searchQuery || clientFilter !== "all"
+                          ? "#FFFFFF"
+                          : theme.colors.foreground,
+                      fontSize: 12,
+                      fontWeight: "600",
+                    }}
+                  >
+                    {clientFilter !== "all" ? activeClientLabel : "Filter"}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Customize view and thread fields"
+                  onPress={() => setCustomizeOpen(true)}
+                  style={{
+                    minHeight: 34,
+                    minWidth: 34,
+                    paddingHorizontal: 8,
+                    borderRadius: 9,
+                    backgroundColor: theme.colors.surface1,
+                    borderWidth: 1,
+                    borderColor: theme.colors.border,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Icon name="SlidersHorizontal" size={13} color={theme.colors.foregroundMuted} />
+                </Pressable>
+              </>
             ) : null}
 
-            {/* Chat Placement Switcher (Inline | Modal | 3-Col) */}
-            {viewMode === "split" ? (
+            {/* Chat Placement Switcher (Desktop/Tablet only: Inline | Modal | 3-Col) */}
+            {!isMobile && viewMode === "split" ? (
               <View
                 style={{
                   flexDirection: "row",
@@ -1789,12 +1896,12 @@ export function DeskHomeScreen({
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+            contentContainerStyle={{ gap: isMobile ? 5 : 8, paddingVertical: isMobile ? 0 : 2 }}
           >
             {(
               [
-                ["all", "All actionable"],
-                ["drafts", "Drafts ready"],
+                ["all", "All"],
+                ["drafts", "Drafts"],
                 ["gmail", "Email"],
                 ["whatsapp", "WhatsApp"],
                 ["slack", "Slack"],
@@ -1809,8 +1916,8 @@ export function DeskHomeScreen({
                   accessibilityLabel={`Filter inbox ${label}`}
                   onPress={() => setInboxChannelFilter(key)}
                   style={{
-                    minHeight: 38,
-                    paddingHorizontal: 12,
+                    minHeight: isMobile ? 28 : 38,
+                    paddingHorizontal: isMobile ? 9 : 12,
                     borderRadius: 999,
                     justifyContent: "center",
                     backgroundColor: active ? theme.colors.foreground : theme.colors.surface1,
@@ -1821,7 +1928,7 @@ export function DeskHomeScreen({
                   <Text
                     style={{
                       color: active ? theme.colors.surface0 : theme.colors.foreground,
-                      fontSize: 13,
+                      fontSize: isMobile ? 11.5 : 13,
                       fontWeight: "600",
                     }}
                   >
@@ -1836,8 +1943,8 @@ export function DeskHomeScreen({
               accessibilityLabel="Toggle FYI messages"
               onPress={() => setShowFyi((v) => !v)}
               style={{
-                minHeight: 38,
-                paddingHorizontal: 12,
+                minHeight: isMobile ? 28 : 38,
+                paddingHorizontal: isMobile ? 9 : 12,
                 borderRadius: 999,
                 justifyContent: "center",
                 backgroundColor: showFyi ? theme.colors.surface2 : "transparent",
@@ -1845,8 +1952,14 @@ export function DeskHomeScreen({
                 borderColor: theme.colors.border,
               }}
             >
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "500" }}>
-                {showFyi ? "Hiding noise only" : "Include FYI"}
+              <Text
+                style={{
+                  color: theme.colors.foregroundMuted,
+                  fontSize: isMobile ? 11.5 : 13,
+                  fontWeight: "500",
+                }}
+              >
+                {showFyi ? "Hiding noise" : "Include FYI"}
               </Text>
             </Pressable>
           </ScrollView>
@@ -1922,6 +2035,11 @@ export function DeskHomeScreen({
             isMobile={isMobile}
             orchestratorId={data.orchestratorId}
             orchestratorName={data.orchestratorName}
+            skippedIds={deckSkippedIds}
+            onSkipId={(id) => setDeckSkippedIds((prev) => (prev.includes(id) ? prev : [...prev, id]))}
+            onUndoSkip={() => setDeckSkippedIds((prev) => prev.slice(0, -1))}
+            onResetSkipped={() => setDeckSkippedIds([])}
+            hideInlineActionBar={isMobile}
             onRelay={setRelayTarget}
             onArchiveEmail={setArchiveEmailTarget}
             onRetag={setRetagTarget}
@@ -2241,7 +2359,7 @@ export function DeskHomeScreen({
               ) : null}
 
               {/* Resizable Inbox sidebar list */}
-              <View style={{ width: isMobile ? "100%" : effectiveQueueW, gap: 4 }}>
+              <View style={{ width: isMobile ? "100%" : effectiveQueueW, gap: isMobile ? 2 : 4 }}>
                 {visibleInboxRows.map((msg) => (
                   <InboxQueueRow
                     key={msg.id}
@@ -2249,9 +2367,10 @@ export function DeskHomeScreen({
                     selected={selectedInbox?.id === msg.id}
                     handedOff={Boolean(handedOff[msg.id])}
                     showTags={prefs.showListTags}
-                        showTimes={prefs.showListTimes}
-                        showOriginIcons={prefs.showListOriginIcons}
-                        showClientName={prefs.showListClientName}
+                    showTimes={prefs.showListTimes}
+                    showOriginIcons={prefs.showListOriginIcons}
+                    showClientName={prefs.showListClientName}
+                    compact={isMobile}
                     theme={theme}
                     onPress={() => {
                       setSelectedInboxId(msg.id);
@@ -2596,7 +2715,7 @@ export function DeskHomeScreen({
               ) : null}
 
               {/* Resizable Queue sidebar */}
-              <View style={{ width: isMobile ? "100%" : effectiveQueueW, gap: 4 }}>
+              <View style={{ width: isMobile ? "100%" : effectiveQueueW, gap: isMobile ? 2 : 4 }}>
                 {visibleRows.map((item) => (
                   <QueueRow
                     key={item.id}
@@ -2605,9 +2724,10 @@ export function DeskHomeScreen({
                     handedOff={Boolean(handedOff[item.id])}
                     hostId={host.id}
                     showTags={prefs.showListTags}
-                        showTimes={prefs.showListTimes}
-                        showOriginIcons={prefs.showListOriginIcons}
-                        showClientName={prefs.showListClientName}
+                    showTimes={prefs.showListTimes}
+                    showOriginIcons={prefs.showListOriginIcons}
+                    showClientName={prefs.showListClientName}
+                    compact={isMobile}
                     theme={theme}
                     onPress={() => {
                       setSelectedId(item.id);
@@ -2726,9 +2846,9 @@ export function DeskHomeScreen({
             left: 0,
             right: 0,
             bottom: 0,
-            paddingHorizontal: 10,
-            paddingTop: 9,
-            paddingBottom: 20,
+            paddingHorizontal: 8,
+            paddingTop: 7,
+            paddingBottom: 14,
             backgroundColor: theme.colors.surface1,
             borderTopWidth: 1,
             borderColor: theme.colors.border,
@@ -2807,8 +2927,11 @@ export function DeskHomeScreen({
           {selectedItem.agentId || data?.orchestratorId ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Open live chat"
-              onPress={() =>
+              accessibilityLabel="Voice reply and live chat"
+              onPress={() => {
+                const voiceCtx = selectedItem.agentId
+                  ? undefined
+                  : buildEntryVoiceContext({ kind: "item", id: selectedItem.id, item: selectedItem });
                 openFloatingChat({
                   agentId: selectedItem.agentId ?? data!.orchestratorId!,
                   title: selectedItem.agentId
@@ -2816,11 +2939,12 @@ export function DeskHomeScreen({
                     : data?.orchestratorName ?? "Orchestrator",
                   clientName: selectedItem.clientName,
                   fallbackStatus: selectedItem.agentId ? selectedItem.agentStatus : null,
-                })
-              }
+                  ...(voiceCtx ?? {}),
+                });
+              }}
               style={({ pressed }) => ({
-                width: 48,
-                minHeight: 44,
+                width: 44,
+                minHeight: 42,
                 borderRadius: 11,
                 backgroundColor: selectedItemWorking ? theme.colors.accent : theme.colors.surface2,
                 borderWidth: selectedItemWorking ? 0 : 1,
@@ -2832,8 +2956,8 @@ export function DeskHomeScreen({
               })}
             >
               <Icon
-                name="MessageSquare"
-                size={18}
+                name="Mic"
+                size={17}
                 color={selectedItemWorking ? "#FFFFFF" : theme.colors.accent}
               />
             </Pressable>
@@ -2849,9 +2973,9 @@ export function DeskHomeScreen({
             left: 0,
             right: 0,
             bottom: 0,
-            paddingHorizontal: 10,
-            paddingTop: 9,
-            paddingBottom: 20,
+            paddingHorizontal: 8,
+            paddingTop: 7,
+            paddingBottom: 14,
             backgroundColor: theme.colors.surface1,
             borderTopWidth: 1,
             borderColor: theme.colors.border,
@@ -2953,8 +3077,15 @@ export function DeskHomeScreen({
           {selectedInbox.linkedAgentId || data?.orchestratorId ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Open live chat"
-              onPress={() =>
+              accessibilityLabel="Voice reply and live chat"
+              onPress={() => {
+                const voiceCtx = selectedInbox.linkedAgentId
+                  ? undefined
+                  : buildEntryVoiceContext({
+                      kind: "inbox",
+                      id: selectedInbox.id,
+                      message: selectedInbox,
+                    });
                 openFloatingChat({
                   agentId: selectedInbox.linkedAgentId ?? data!.orchestratorId!,
                   title: selectedInbox.linkedAgentId
@@ -2962,11 +3093,12 @@ export function DeskHomeScreen({
                     : data?.orchestratorName ?? "Orchestrator",
                   clientName: selectedInbox.clientName,
                   fallbackStatus: null,
-                })
-              }
+                  ...(voiceCtx ?? {}),
+                });
+              }}
               style={({ pressed }) => ({
-                width: 48,
-                minHeight: 44,
+                width: 44,
+                minHeight: 42,
                 borderRadius: 11,
                 backgroundColor: selectedInboxWorking ? theme.colors.accent : theme.colors.surface2,
                 borderWidth: selectedInboxWorking ? 0 : 1,
@@ -2978,12 +3110,197 @@ export function DeskHomeScreen({
               })}
             >
               <Icon
-                name="MessageSquare"
-                size={18}
+                name="Mic"
+                size={17}
                 color={selectedInboxWorking ? "#FFFFFF" : theme.colors.accent}
               />
             </Pressable>
           ) : null}
+        </View>
+      ) : null}
+
+      {/* Sticky mobile bottom thumb-reach dock (Deck mode: Next | Archive | Voice | Approve without swiping) */}
+      {showMobileDeckThumbBar && activeDeckEntry ? (
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 0,
+            paddingHorizontal: 8,
+            paddingTop: 7,
+            paddingBottom: 14,
+            backgroundColor: theme.colors.surface1,
+            borderTopWidth: 1,
+            borderColor: theme.colors.border,
+            flexDirection: "row",
+            gap: 6,
+          }}
+        >
+          <DeskButton
+            label="Next"
+            icon="SkipForward"
+            compact
+            fullWidth
+            theme={theme}
+            onPress={() =>
+              setDeckSkippedIds((prev) =>
+                prev.includes(activeDeckEntry.id) ? prev : [...prev, activeDeckEntry.id],
+              )
+            }
+          />
+          <DeskButton
+            label={
+              (activeDeckEntry.kind === "item" &&
+                activeDeckEntry.item.sourceAccount &&
+                activeDeckEntry.item.sourceThreadId) ||
+              (activeDeckEntry.kind === "inbox" &&
+                activeDeckEntry.message.channel === "gmail" &&
+                activeDeckEntry.message.account &&
+                activeDeckEntry.message.threadId)
+                ? "Archive"
+                : "Dismiss"
+            }
+            icon="Archive"
+            compact
+            fullWidth
+            theme={theme}
+            onPress={() => {
+              if (activeDeckEntry.kind === "item") {
+                const it = activeDeckEntry.item;
+                if (it.sourceAccount && it.sourceThreadId) {
+                  setArchiveEmailTarget({
+                    itemId: it.id,
+                    clientName: it.clientName,
+                    clientSlug: it.clientSlug,
+                    title: it.title,
+                    account: it.sourceAccount,
+                    threadId: it.sourceThreadId,
+                    agentId: it.agentId,
+                  });
+                } else {
+                  setRelayTarget({
+                    action: "dismiss",
+                    itemId: it.id,
+                    clientName: it.clientName,
+                    clientSlug: it.clientSlug,
+                    title: it.title,
+                    draft: null,
+                    agentId: it.agentId,
+                  });
+                }
+              } else {
+                const m = activeDeckEntry.message;
+                if (m.channel === "gmail" && m.account && m.threadId) {
+                  setArchiveEmailTarget({
+                    itemId: m.id,
+                    clientName: m.clientName,
+                    clientSlug: m.clientSlug,
+                    title: m.subject,
+                    account: m.account,
+                    threadId: m.threadId,
+                    agentId: m.linkedAgentId,
+                  });
+                } else {
+                  setRelayTarget({
+                    action: "dismiss",
+                    itemId: m.id,
+                    clientName: m.clientName,
+                    clientSlug: m.clientSlug,
+                    title: m.subject,
+                    draft: null,
+                    account: m.account,
+                    threadId: m.threadId,
+                    channel: m.channel,
+                  });
+                }
+              }
+            }}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Voice reply and live chat"
+            onPress={() => {
+              const targetAgentId = activeDeckAgentId ?? data?.orchestratorId ?? null;
+              if (targetAgentId) {
+                const voiceCtx = activeDeckAgentId
+                  ? undefined
+                  : buildEntryVoiceContext(activeDeckEntry);
+                openFloatingChat({
+                  agentId: targetAgentId,
+                  title: activeDeckAgentId
+                    ? activeDeckEntry.kind === "item"
+                      ? activeDeckEntry.item.title
+                      : activeDeckEntry.message.subject
+                    : data?.orchestratorName ?? "Orchestrator",
+                  clientName:
+                    activeDeckEntry.kind === "item"
+                      ? activeDeckEntry.item.clientName
+                      : activeDeckEntry.message.clientName,
+                  fallbackStatus:
+                    activeDeckEntry.kind === "item" && activeDeckAgentId
+                      ? activeDeckEntry.item.agentStatus
+                      : null,
+                  ...(voiceCtx ?? {}),
+                });
+              } else {
+                shortcutEditActive();
+              }
+            }}
+            style={({ pressed }) => ({
+              flex: 1,
+              minHeight: 42,
+              paddingHorizontal: 8,
+              borderRadius: 11,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 4,
+              backgroundColor: activeDeckWorking ? theme.colors.accent : theme.colors.surface2,
+              borderWidth: 1,
+              borderColor: theme.colors.accent,
+              opacity: pressed ? 0.82 : 1,
+              transform: [{ scale: pressed ? 0.97 : 1 }],
+            })}
+          >
+            <Icon
+              name="Mic"
+              size={14}
+              color={activeDeckWorking ? "#FFFFFF" : theme.colors.accent}
+            />
+            <Text
+              numberOfLines={1}
+              style={{
+                color: activeDeckWorking ? "#FFFFFF" : theme.colors.foreground,
+                fontSize: 12.5,
+                fontWeight: "600",
+              }}
+            >
+              {activeDeckWorking ? "Steer" : "Voice"}
+            </Text>
+          </Pressable>
+          <DeskButton
+            label={
+              activeDeckWorking
+                ? "Working"
+                : activeDeckEntry.kind === "item" || activeDeckEntry.message.draft
+                  ? "Approve"
+                  : "Start"
+            }
+            icon={
+              activeDeckWorking
+                ? "Loader"
+                : activeDeckEntry.kind === "item" || activeDeckEntry.message.draft
+                  ? "Check"
+                  : "Sparkles"
+            }
+            primary
+            compact
+            disabled={activeDeckWorking}
+            fullWidth
+            theme={theme}
+            onPress={() => shortcutApproveActive()}
+          />
         </View>
       ) : null}
 

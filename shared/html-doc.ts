@@ -15,8 +15,9 @@ export function buildSandboxedHtmlDocument(bodyHtml: string, palette: HtmlDocThe
   const css = [
     ":root{color-scheme:light dark;}",
     "*{box-sizing:border-box;}",
-    `html,body{margin:0;padding:0;background:${palette.surfaceBg};color:${palette.textColor};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.55;-webkit-font-smoothing:antialiased;word-break:break-word;overflow-wrap:anywhere;}`,
-    "body{padding:12px 14px;}",
+    `html,body{margin:0;padding:0;background:${palette.surfaceBg};color:${palette.textColor};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14.5px;line-height:1.5;-webkit-font-smoothing:antialiased;word-break:break-word;overflow-wrap:anywhere;}`,
+    "body{padding:10px 12px;}",
+    "@media (max-width:520px){html,body{font-size:13.5px;line-height:1.45;}body{padding:9px 10px;}p{margin:0 0 8px 0;}}",
     "p{margin:0 0 10px 0;}",
     "p:last-child{margin-bottom:0;}",
     `a{color:${palette.accentColor};text-decoration:underline;word-break:break-all;}`,

@@ -85,7 +85,7 @@ export function DeskHtmlView({
       {canRenderMarkdown ? (
         <Markdown>{fallbackText}</Markdown>
       ) : (
-        <Text selectable style={{ color: theme.colors.foreground, fontSize: 16, lineHeight: 23 }}>
+        <Text selectable style={{ color: theme.colors.foreground, fontSize: 13.5, lineHeight: 19 }}>
           {fallbackText}
         </Text>
       )}

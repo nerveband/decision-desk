@@ -94,20 +94,22 @@ export function StatePill({
   color,
   theme,
   working = false,
+  compact = false,
 }: {
   label: string;
   color: string;
   theme: PluginHostProps["theme"];
   working?: boolean;
+  compact?: boolean;
 }) {
   return (
     <View
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
-        paddingHorizontal: 10,
-        paddingVertical: 5,
+        gap: compact ? 4 : 6,
+        paddingHorizontal: compact ? 8 : 10,
+        paddingVertical: compact ? 3 : 5,
         borderRadius: 999,
         backgroundColor: theme.colors.surface2,
         borderWidth: 1,
@@ -115,11 +117,18 @@ export function StatePill({
       }}
     >
       {working ? (
-        <WorkingPulseIndicator color={color} size={13} />
+        <WorkingPulseIndicator color={color} size={compact ? 11 : 13} />
       ) : (
-        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color }} />
+        <View
+          style={{
+            width: compact ? 6 : 7,
+            height: compact ? 6 : 7,
+            borderRadius: 4,
+            backgroundColor: color,
+          }}
+        />
       )}
-      <Text style={{ color, fontSize: 12, fontWeight: "600" }}>{label}</Text>
+      <Text style={{ color, fontSize: compact ? 11 : 12, fontWeight: "600" }}>{label}</Text>
     </View>
   );
 }
@@ -166,6 +175,7 @@ export function DeskButton({
   disabled,
   fullWidth,
   compact = false,
+  mini = false,
 }: {
   label: string;
   icon?: string;
@@ -177,6 +187,7 @@ export function DeskButton({
   disabled?: boolean;
   fullWidth?: boolean;
   compact?: boolean;
+  mini?: boolean;
 }) {
   const bg = primary
     ? theme.colors.accent
@@ -208,11 +219,11 @@ export function DeskButton({
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "center",
-          gap: compact ? 4 : 6,
-          minHeight: 44,
-          paddingHorizontal: compact ? 9 : 14,
-          paddingVertical: compact ? 8 : 10,
-          borderRadius: 11,
+          gap: mini ? 4 : compact ? 4 : 6,
+          minHeight: mini ? 34 : compact ? 42 : 44,
+          paddingHorizontal: mini ? 9 : compact ? 8 : 14,
+          paddingVertical: mini ? 5 : compact ? 7 : 10,
+          borderRadius: mini ? 9 : 11,
           backgroundColor: bg,
           borderWidth: primary || danger || subtle ? 0 : 1,
           borderColor: theme.colors.border,
@@ -223,8 +234,11 @@ export function DeskButton({
         webTouchStyle,
       ]}
     >
-      {icon ? <Icon name={icon} size={compact ? 14 : 15} color={fg} /> : null}
-      <Text numberOfLines={1} style={{ color: fg, fontSize: compact ? 13 : 14, fontWeight: "600" }}>
+      {icon ? <Icon name={icon} size={mini ? 13 : compact ? 14 : 15} color={fg} /> : null}
+      <Text
+        numberOfLines={1}
+        style={{ color: fg, fontSize: mini ? 12 : compact ? 12.5 : 14, fontWeight: "600" }}
+      >
         {label}
       </Text>
     </Pressable>
@@ -240,6 +254,7 @@ export function QueueRow({
   showTimes = true,
   showOriginIcons = true,
   showClientName = true,
+  compact = false,
   theme,
   onPress,
   onOpenContextMenu,
@@ -252,6 +267,7 @@ export function QueueRow({
   showTimes?: boolean;
   showOriginIcons?: boolean;
   showClientName?: boolean;
+  compact?: boolean;
   theme: PluginHostProps["theme"];
   onPress: () => void;
   onOpenContextMenu?: () => void;
@@ -295,11 +311,11 @@ export function QueueRow({
         style={({ pressed }) => ({
           flexDirection: "row",
           alignItems: "center",
-          gap: 10,
-          minHeight: hasSubRow ? 54 : 46,
-          paddingHorizontal: 12,
-          paddingVertical: hasSubRow ? 10 : 8,
-          borderRadius: 12,
+          gap: compact ? 8 : 10,
+          minHeight: compact ? (hasSubRow ? 44 : 38) : hasSubRow ? 52 : 44,
+          paddingHorizontal: compact ? 10 : 12,
+          paddingVertical: compact ? 6 : hasSubRow ? 9 : 7,
+          borderRadius: compact ? 10 : 12,
           backgroundColor: selected
             ? theme.colors.surface2
             : pressed
@@ -310,24 +326,31 @@ export function QueueRow({
         })}
       >
         {isWorking ? (
-          <WorkingPulseIndicator color={dotColor} size={15} />
+          <WorkingPulseIndicator color={dotColor} size={compact ? 13 : 15} />
         ) : (
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor }} />
+          <View
+            style={{
+              width: compact ? 7 : 8,
+              height: compact ? 7 : 8,
+              borderRadius: 4,
+              backgroundColor: dotColor,
+            }}
+          />
         )}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text
           numberOfLines={1}
           style={{
             color: theme.colors.foreground,
-            fontSize: 15,
+            fontSize: compact ? 13.5 : 14.5,
             fontWeight: selected ? "600" : "500",
-            lineHeight: 21,
+            lineHeight: compact ? 18 : 20,
           }}
         >
           {item.title}
         </Text>
         {hasSubRow ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginTop: 1 }}>
             {showOriginIcons ? (
               <OriginBadgeStrip input={originInputForItem(item)} theme={theme} mode="compact" />
             ) : null}
@@ -336,8 +359,8 @@ export function QueueRow({
                 numberOfLines={1}
                 style={{
                   color: theme.colors.foregroundMuted,
-                  fontSize: 13,
-                  lineHeight: 18,
+                  fontSize: compact ? 11.5 : 12.5,
+                  lineHeight: compact ? 15 : 17,
                   flex: 1,
                   minWidth: 0,
                 }}
@@ -356,7 +379,7 @@ export function QueueRow({
               : item.overdue
                 ? theme.colors.statusDanger
                 : theme.colors.foregroundMuted,
-            fontSize: 12,
+            fontSize: compact ? 11 : 12,
             fontWeight: isWorking || item.overdue ? "600" : "400",
           }}
         >
@@ -535,9 +558,9 @@ export function DecisionCard({
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 10,
-          paddingHorizontal: 16,
-          paddingVertical: 11,
+          gap: 8,
+          paddingHorizontal: layout.compact ? 12 : 16,
+          paddingVertical: layout.compact ? 7 : 10,
           backgroundColor: theme.colors.surface2,
           borderBottomWidth: 1,
           borderColor: theme.colors.border,
@@ -560,35 +583,45 @@ export function DecisionCard({
           style={({ pressed }) => ({
             flexDirection: "row",
             alignItems: "center",
-            gap: 8,
+            gap: layout.compact ? 6 : 8,
             flex: 1,
             minWidth: 0,
-            minHeight: 36,
+            minHeight: layout.compact ? 30 : 36,
             opacity: pressed ? 0.75 : 1,
           })}
         >
-          <ClientMonogram monogram={item.clientMonogram} theme={theme} size={26} />
+          <ClientMonogram monogram={item.clientMonogram} theme={theme} size={layout.compact ? 22 : 26} />
           <Text
             numberOfLines={1}
-            style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}
+            style={{
+              color: theme.colors.foreground,
+              fontSize: layout.compact ? 13 : 14.5,
+              fontWeight: "600",
+            }}
           >
             {item.clientName}
           </Text>
-          {onRetag ? <Icon name="Pencil" size={12} color={theme.colors.foregroundMuted} /> : null}
+          {onRetag ? <Icon name="Pencil" size={11} color={theme.colors.foregroundMuted} /> : null}
         </Pressable>
-        <StatePill label={pillText} color={pillColor} theme={theme} working={isWorkingLive} />
+        <StatePill
+          label={pillText}
+          color={pillColor}
+          theme={theme}
+          working={isWorkingLive}
+          compact={layout.compact}
+        />
       </View>
 
-      {/* Body (>=16px readable mobile copy) */}
-      <View style={{ padding: layout.compact ? 16 : 22, gap: 14 }}>
-        <View style={{ gap: 8 }}>
+      {/* Body (high-density native mobile typography) */}
+      <View style={{ padding: layout.compact ? 12 : 20, gap: layout.compact ? 8 : 13 }}>
+        <View style={{ gap: layout.compact ? 6 : 8 }}>
           <Text
             selectable
             style={{
               color: theme.colors.foreground,
-              fontSize: layout.compact ? 20 : 23,
+              fontSize: layout.compact ? 16 : 21,
               fontWeight: "600",
-              lineHeight: layout.compact ? 26 : 30,
+              lineHeight: layout.compact ? 21 : 28,
             }}
           >
             {item.title}
@@ -622,7 +655,7 @@ export function DecisionCard({
             <AgentChat
               agentId={item.agentId}
               hostId={hostId}
-              composer={{ controls: "none", placeholder: "Steer this running thread..." }}
+              composer={{ controls: "all", placeholder: "Steer or dictate to this thread..." }}
             />
           </View>
         ) : null}
@@ -633,8 +666,8 @@ export function DecisionCard({
             selectable
             style={{
               color: theme.colors.foregroundMuted,
-              fontSize: 16,
-              lineHeight: 23,
+              fontSize: layout.compact ? 13 : 15,
+              lineHeight: layout.compact ? 18 : 22,
             }}
           >
             {item.refresher}
@@ -646,9 +679,9 @@ export function DecisionCard({
           <Text
             style={{
               color: theme.colors.foreground,
-              fontSize: 16,
+              fontSize: layout.compact ? 13.5 : 15,
               fontWeight: "600",
-              lineHeight: 23,
+              lineHeight: layout.compact ? 18 : 22,
             }}
           >
             {item.question}
@@ -660,12 +693,12 @@ export function DecisionCard({
           <View
             style={{
               backgroundColor: theme.colors.surface0,
-              borderRadius: 12,
+              borderRadius: 11,
               borderWidth: 1,
               borderColor:
                 item.hygieneIssues.length > 0 ? theme.colors.statusWarning : theme.colors.border,
-              padding: 14,
-              gap: 8,
+              padding: layout.compact ? 10 : 14,
+              gap: layout.compact ? 6 : 8,
             }}
           >
             <View
@@ -677,7 +710,13 @@ export function DecisionCard({
                 flexWrap: "wrap",
               }}
             >
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
+              <Text
+                style={{
+                  color: theme.colors.foregroundMuted,
+                  fontSize: layout.compact ? 11 : 12,
+                  fontWeight: "600",
+                }}
+              >
                 Word-for-word draft
                 {item.draftChannel ? ` · ${item.draftChannel}` : ""}
                 {item.draftRecipient ? ` to ${item.draftRecipient}` : ""}
@@ -689,12 +728,12 @@ export function DecisionCard({
                   onPress={() => setDraftAsHtml((v) => !v)}
                   style={{
                     paddingHorizontal: 8,
-                    paddingVertical: 4,
-                    borderRadius: 8,
+                    paddingVertical: 3,
+                    borderRadius: 7,
                     backgroundColor: theme.colors.surface2,
                   }}
                 >
-                  <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+                  <Text style={{ color: theme.colors.foreground, fontSize: 11, fontWeight: "600" }}>
                     {draftAsHtml ? "Plain text" : "HTML view"}
                   </Text>
                 </Pressable>
@@ -703,8 +742,14 @@ export function DecisionCard({
 
             {item.hygieneIssues.length > 0 ? (
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Icon name="AlertTriangle" size={14} color={theme.colors.statusWarning} />
-                <Text style={{ color: theme.colors.statusWarning, fontSize: 13, fontWeight: "500" }}>
+                <Icon name="AlertTriangle" size={13} color={theme.colors.statusWarning} />
+                <Text
+                  style={{
+                    color: theme.colors.statusWarning,
+                    fontSize: layout.compact ? 12 : 13,
+                    fontWeight: "500",
+                  }}
+                >
                   Draft check: {item.hygieneIssues.join(" · ")}
                 </Text>
               </View>
@@ -715,15 +760,15 @@ export function DecisionCard({
                 html={item.draftHtml}
                 fallbackText={item.draft}
                 theme={theme}
-                maxHeight={340}
+                maxHeight={layout.compact ? 260 : 340}
               />
             ) : (
               <Text
                 selectable
                 style={{
                   color: theme.colors.foreground,
-                  fontSize: 16,
-                  lineHeight: 24,
+                  fontSize: layout.compact ? 13.5 : 15,
+                  lineHeight: layout.compact ? 19 : 23,
                 }}
               >
                 {item.draft}
@@ -766,9 +811,9 @@ export function DecisionCard({
               accessibilityLabel="Toggle source email preview"
               onPress={() => setEmailPreviewOpen((v) => !v)}
               style={{
-                minHeight: 44,
-                paddingHorizontal: 12,
-                borderRadius: 10,
+                minHeight: layout.compact ? 36 : 42,
+                paddingHorizontal: layout.compact ? 10 : 12,
+                borderRadius: 9,
                 backgroundColor: theme.colors.surface2,
                 borderWidth: 1,
                 borderColor: theme.colors.border,
@@ -777,10 +822,16 @@ export function DecisionCard({
                 justifyContent: "space-between",
               }}
             >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <Icon name="Mail" size={15} color={theme.colors.foregroundMuted} />
-                <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>
-                  {emailPreviewOpen ? "Hide source email" : "Read source email inline"}
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Icon name="Mail" size={layout.compact ? 13 : 15} color={theme.colors.foregroundMuted} />
+                <Text
+                  style={{
+                    color: theme.colors.foreground,
+                    fontSize: layout.compact ? 12.5 : 14,
+                    fontWeight: "600",
+                  }}
+                >
+                  {emailPreviewOpen ? "Hide source email" : "Read source email"}
                 </Text>
               </View>
               <Icon
@@ -869,12 +920,13 @@ export function DecisionCard({
         ) : null}
 
         {/* Thread & embedded conversation controls */}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: layout.compact ? 6 : 8, alignItems: "center" }}>
           {item.canOpenThread ? (
             <DeskButton
               label="Open thread"
               icon="ArrowUpRight"
               primary={!isWorkingLive && item.bucket !== "needs-you"}
+              mini={layout.compact}
               theme={theme}
               onPress={openThread}
             />
@@ -885,16 +937,17 @@ export function DecisionCard({
               label={
                 useModalChat
                   ? isWorkingLive
-                    ? "Steer in chat"
-                    : "Open chat"
+                    ? "Steer"
+                    : "Voice & chat"
                   : chatMode === "live"
                     ? "Hide chat"
                     : isWorkingLive
                       ? "Steer in live chat"
-                      : "Live chat"
+                      : "Voice & chat"
               }
-              icon="MessageSquare"
+              icon="Mic"
               primary={isWorkingLive && chatMode !== "live" && !chatDocked}
+              mini={layout.compact}
               theme={theme}
               onPress={() => {
                 if (useModalChat && onOpenChatModal && item.agentId) {
@@ -1040,7 +1093,7 @@ export function DecisionCard({
                 hostId={hostId}
                 composer={
                   chatMode === "live"
-                    ? { controls: "none", placeholder: "Steer this thread directly..." }
+                    ? { controls: "all", placeholder: "Dictate or steer this thread..." }
                     : false
                 }
               />
@@ -1816,8 +1869,8 @@ export function OrchestratorChatModal({
               agentId={orchestratorId}
               hostId={hostId}
               composer={{
-                controls: "none",
-                placeholder: `Message ${orchestratorName ?? "orchestrator"}...`,
+                controls: "all",
+                placeholder: `Dictate or message ${orchestratorName ?? "orchestrator"}...`,
               }}
             />
           </View>

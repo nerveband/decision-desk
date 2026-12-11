@@ -77,6 +77,7 @@ export function InboxQueueRow({
   showTimes = true,
   showOriginIcons = true,
   showClientName = true,
+  compact = false,
   theme,
   onPress,
   onOpenContextMenu,
@@ -88,6 +89,7 @@ export function InboxQueueRow({
   showTimes?: boolean;
   showOriginIcons?: boolean;
   showClientName?: boolean;
+  compact?: boolean;
   theme: PluginHostProps["theme"];
   onPress: () => void;
   onOpenContextMenu?: () => void;
@@ -114,11 +116,11 @@ export function InboxQueueRow({
         style={({ pressed }) => ({
           flexDirection: "row",
           alignItems: "center",
-          gap: 10,
-          minHeight: hasSubRow ? 56 : 46,
-          paddingHorizontal: 12,
-          paddingVertical: hasSubRow ? 10 : 8,
-          borderRadius: 12,
+          gap: compact ? 8 : 10,
+          minHeight: compact ? (hasSubRow ? 44 : 38) : hasSubRow ? 54 : 46,
+          paddingHorizontal: compact ? 10 : 12,
+          paddingVertical: compact ? 6 : hasSubRow ? 9 : 7,
+          borderRadius: compact ? 10 : 12,
           backgroundColor: selected
             ? theme.colors.surface2
             : pressed
@@ -128,21 +130,28 @@ export function InboxQueueRow({
           borderColor: selected ? theme.colors.border : "transparent",
         })}
       >
-      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor }} />
+      <View
+        style={{
+          width: compact ? 7 : 8,
+          height: compact ? 7 : 8,
+          borderRadius: 4,
+          backgroundColor: dotColor,
+        }}
+      />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text
           numberOfLines={1}
           style={{
             color: theme.colors.foreground,
-            fontSize: 15,
+            fontSize: compact ? 13.5 : 14.5,
             fontWeight: message.unread || selected ? "600" : "500",
-            lineHeight: 21,
+            lineHeight: compact ? 18 : 20,
           }}
         >
           {message.subject}
         </Text>
         {hasSubRow ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginTop: 1 }}>
             {showOriginIcons ? (
               <OriginBadgeStrip input={originInputForInbox(message)} theme={theme} mode="compact" />
             ) : null}
@@ -151,8 +160,8 @@ export function InboxQueueRow({
                 numberOfLines={1}
                 style={{
                   color: theme.colors.foregroundMuted,
-                  fontSize: 13,
-                  lineHeight: 18,
+                  fontSize: compact ? 11.5 : 12.5,
+                  lineHeight: compact ? 15 : 17,
                   flex: 1,
                   minWidth: 0,
                 }}
@@ -164,7 +173,9 @@ export function InboxQueueRow({
         ) : null}
       </View>
       {age ? (
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{age}</Text>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: compact ? 11 : 12 }}>
+          {age}
+        </Text>
       ) : null}
       </Pressable>
     </ContextTriggerBox>
@@ -254,9 +265,9 @@ export function InboxMessageCard({
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 10,
-          paddingHorizontal: 16,
-          paddingVertical: 11,
+          gap: 8,
+          paddingHorizontal: layout.compact ? 12 : 16,
+          paddingVertical: layout.compact ? 7 : 10,
           backgroundColor: theme.colors.surface2,
           borderBottomWidth: 1,
           borderColor: theme.colors.border,
@@ -279,26 +290,33 @@ export function InboxMessageCard({
           style={({ pressed }) => ({
             flexDirection: "row",
             alignItems: "center",
-            gap: 10,
+            gap: layout.compact ? 7 : 10,
             flex: 1,
             minWidth: 0,
             opacity: pressed ? 0.75 : 1,
           })}
         >
-          <ClientMonogram monogram={message.clientMonogram} theme={theme} size={26} />
+          <ClientMonogram monogram={message.clientMonogram} theme={theme} size={layout.compact ? 22 : 26} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text
               numberOfLines={1}
-              style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}
+              style={{
+                color: theme.colors.foreground,
+                fontSize: layout.compact ? 13 : 14,
+                fontWeight: "600",
+              }}
             >
               {message.fromName}
             </Text>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+              <Text
+                numberOfLines={1}
+                style={{ color: theme.colors.foregroundMuted, fontSize: layout.compact ? 11 : 12 }}
+              >
                 {message.clientName} · {channelLabel(message.channel)}
                 {message.account ? ` (${message.account})` : ""}
               </Text>
-              {onRetag ? <Icon name="Pencil" size={11} color={theme.colors.foregroundMuted} /> : null}
+              {onRetag ? <Icon name="Pencil" size={10} color={theme.colors.foregroundMuted} /> : null}
             </View>
           </View>
         </Pressable>
@@ -315,24 +333,25 @@ export function InboxMessageCard({
           }
           theme={theme}
           working={isWorkingLive}
+          compact={layout.compact}
         />
       </View>
 
-      <View style={{ padding: layout.compact ? 16 : 20, gap: 14 }}>
-        <View style={{ gap: 6 }}>
+      <View style={{ padding: layout.compact ? 12 : 18, gap: layout.compact ? 8 : 12 }}>
+        <View style={{ gap: layout.compact ? 5 : 6 }}>
           <Text
             selectable
             style={{
               color: theme.colors.foreground,
-              fontSize: layout.compact ? 19 : 22,
+              fontSize: layout.compact ? 16 : 21,
               fontWeight: "600",
-              lineHeight: layout.compact ? 25 : 29,
+              lineHeight: layout.compact ? 21 : 28,
             }}
           >
             {message.subject}
           </Text>
           {message.receivedAt ? (
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: layout.compact ? 11.5 : 13 }}>
               Received {formatRelativeAge(message.receivedAt)}
               {message.fromAddress ? ` · ${message.fromAddress}` : ""}
             </Text>
@@ -393,7 +412,7 @@ export function InboxMessageCard({
             <AgentChat
               agentId={message.linkedAgentId}
               hostId={hostId}
-              composer={{ controls: "none", placeholder: "Steer linked thread..." }}
+              composer={{ controls: "all", placeholder: "Dictate or steer this thread..." }}
             />
           </View>
         ) : null}
@@ -478,23 +497,42 @@ export function InboxMessageCard({
           <View
             style={{
               backgroundColor: theme.colors.surface0,
-              borderRadius: 12,
+              borderRadius: 11,
               borderWidth: 1,
               borderColor:
                 message.hygieneIssues.length > 0 ? theme.colors.statusWarning : theme.colors.accent,
-              padding: 14,
-              gap: 8,
+              padding: layout.compact ? 10 : 14,
+              gap: layout.compact ? 6 : 8,
             }}
           >
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
+            <Text
+              style={{
+                color: theme.colors.foregroundMuted,
+                fontSize: layout.compact ? 11 : 12,
+                fontWeight: "600",
+              }}
+            >
               Staged outgoing draft{message.draft.to ? ` to ${message.draft.to}` : ""}
             </Text>
             {message.hygieneIssues.length > 0 ? (
-              <Text style={{ color: theme.colors.statusWarning, fontSize: 13, fontWeight: "500" }}>
+              <Text
+                style={{
+                  color: theme.colors.statusWarning,
+                  fontSize: layout.compact ? 12 : 13,
+                  fontWeight: "500",
+                }}
+              >
                 Draft check: {message.hygieneIssues.join(" · ")}
               </Text>
             ) : null}
-            <Text selectable style={{ color: theme.colors.foreground, fontSize: 16, lineHeight: 23 }}>
+            <Text
+              selectable
+              style={{
+                color: theme.colors.foreground,
+                fontSize: layout.compact ? 13.5 : 15,
+                lineHeight: layout.compact ? 19 : 22,
+              }}
+            >
               {message.draft.bodyText}
             </Text>
           </View>
@@ -621,9 +659,15 @@ export function InboxMessageCard({
           </View>
         ) : null}
 
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: layout.compact ? 6 : 8 }}>
           {message.linkedAgentId ? (
-            <DeskButton label="Open agent" icon="ArrowUpRight" theme={theme} onPress={openLinkedAgent} />
+            <DeskButton
+              label="Open agent"
+              icon="ArrowUpRight"
+              mini={layout.compact}
+              theme={theme}
+              onPress={openLinkedAgent}
+            />
           ) : null}
           {canEmbedChat ? (
             <DeskButton
@@ -634,16 +678,17 @@ export function InboxMessageCard({
                   chatDocked ||
                   prefs.chatPlacement === "column")
                   ? isWorkingLive
-                    ? "Steer in chat"
-                    : "Open chat"
+                    ? "Steer"
+                    : "Voice & chat"
                   : chatOpen
                     ? "Hide live chat"
                     : isWorkingLive
                       ? "Steer in live chat"
-                      : "Live chat"
+                      : "Voice & chat"
               }
-              icon="MessageSquare"
+              icon="Mic"
               primary={isWorkingLive && !chatOpen && !chatDocked}
+              mini={layout.compact}
               theme={theme}
               onPress={() => {
                 if (
@@ -707,7 +752,7 @@ export function InboxMessageCard({
             <AgentChat
               agentId={message.linkedAgentId}
               hostId={hostId}
-              composer={{ controls: "none", placeholder: "Steer linked thread..." }}
+              composer={{ controls: "all", placeholder: "Dictate or steer this thread..." }}
             />
           </View>
         ) : null}

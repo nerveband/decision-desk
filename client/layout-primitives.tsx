@@ -1,4 +1,4 @@
-import type { PluginHostProps, PluginScreenProps } from "@getpaseo/plugin/client";
+import { usePaseo, type PluginHostProps, type PluginScreenProps } from "@getpaseo/plugin/client";
 import { AgentChat, Icon, Modal, Shortcut, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Pressable, Text, View } from "react-native";
@@ -162,13 +162,48 @@ export function ThreadChatModal({
   onClose: () => void;
 }) {
   const canEmbed = typeof AgentChat === "function";
+  const paseo = usePaseo();
+  const toast = useToast();
   const liveStatus = useLiveAgentStatus(target?.agentId, hostId, target?.fallbackStatus ?? null);
   const isWorking = liveStatus === "running" || liveStatus === "initializing";
   const [localMin, setLocalMin] = useState(minimized);
+  const [contextSent, setContextSent] = useState(false);
+  const [sendingContext, setSendingContext] = useState(false);
 
   useEffect(() => {
     setLocalMin(minimized);
   }, [minimized]);
+
+  useEffect(() => {
+    setContextSent(false);
+    setSendingContext(false);
+  }, [target?.agentId, target?.contextPrompt]);
+
+  async function sendContextToThread() {
+    if (!target?.contextPrompt || sendingContext) return;
+    setSendingContext(true);
+    try {
+      const handle = paseo.agents.ref(target.agentId);
+      try {
+        await handle.send(target.contextPrompt, {
+          activeTurnBehavior: "queue",
+        } as Parameters<typeof handle.send>[1]);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (/queue|activeTurnBehavior|unsupported/i.test(msg)) {
+          await handle.send(target.contextPrompt);
+        } else {
+          throw error;
+        }
+      }
+      setContextSent(true);
+      toast.show("Sent item context to thread", { variant: "success" });
+    } catch {
+      toast.error("Could not send context to thread.");
+    } finally {
+      setSendingContext(false);
+    }
+  }
 
   const isMinimized = onMinimizedChange ? minimized : localMin;
   const setMinimized = (next: boolean) => {
@@ -213,42 +248,85 @@ export function ThreadChatModal({
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
-                gap: 8,
-                paddingHorizontal: 14,
-                paddingVertical: 8,
+                gap: 6,
+                paddingHorizontal: 12,
+                paddingVertical: 6,
                 backgroundColor: theme.colors.surface1,
                 borderBottomWidth: 1,
                 borderColor: theme.colors.border,
               }}
             >
-              <Text
-                numberOfLines={1}
-                style={{ color: theme.colors.foregroundMuted, fontSize: 12, flex: 1 }}
-              >
-                {isWorking ? "Agent is working · steer live below" : "Live Paseo conversation"}
-              </Text>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              {target.contextPrompt ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Send card context to thread"
+                  disabled={sendingContext || contextSent}
+                  onPress={() => void sendContextToThread()}
+                  style={({ pressed }) => ({
+                    flex: 1,
+                    minWidth: 0,
+                    minHeight: 34,
+                    paddingHorizontal: 10,
+                    borderRadius: 8,
+                    backgroundColor: contextSent ? theme.colors.surface2 : theme.colors.accent,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    opacity: sendingContext ? 0.6 : pressed ? 0.85 : 1,
+                  })}
+                >
+                  <Icon
+                    name={contextSent ? "Check" : "Send"}
+                    size={13}
+                    color={contextSent ? theme.colors.statusSuccess : "#FFFFFF"}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      flex: 1,
+                      flexShrink: 1,
+                      color: contextSent ? theme.colors.foregroundMuted : "#FFFFFF",
+                      fontSize: 12,
+                      fontWeight: "600",
+                    }}
+                  >
+                    {contextSent
+                      ? "Context sent · dictate or type below"
+                      : `Attach: ${target.contextLabel ?? target.title}`}
+                  </Text>
+                </Pressable>
+              ) : (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
+                  <Icon name="Mic" size={13} color={theme.colors.accent} />
+                  <Text
+                    numberOfLines={1}
+                    style={{ flex: 1, flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: 12 }}
+                  >
+                    {isWorking
+                      ? "Working · tap mic or type to steer"
+                      : "Tap mic in composer to dictate reply"}
+                  </Text>
+                </View>
+              )}
+
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 }}>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Minimize chat to corner pill"
                   onPress={() => setMinimized(true)}
                   style={({ pressed }) => ({
-                    minHeight: 40,
-                    paddingHorizontal: 10,
-                    borderRadius: 9,
+                    width: 34,
+                    height: 34,
+                    borderRadius: 8,
                     backgroundColor: theme.colors.surface2,
                     borderWidth: 1,
                     borderColor: theme.colors.border,
-                    flexDirection: "row",
                     alignItems: "center",
-                    gap: 4,
+                    justifyContent: "center",
                     opacity: pressed ? 0.78 : 1,
                   })}
                 >
                   <Icon name="Minus" size={14} color={theme.colors.foreground} />
-                  <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
-                    Minimize
-                  </Text>
                 </Pressable>
                 {navigation?.openAgent ? (
                   <Pressable
@@ -263,10 +341,9 @@ export function ThreadChatModal({
                       });
                     }}
                     style={({ pressed }) => ({
-                      minHeight: 40,
-                      minWidth: 40,
-                      paddingHorizontal: 10,
-                      borderRadius: 9,
+                      width: 34,
+                      height: 34,
+                      borderRadius: 8,
                       backgroundColor: theme.colors.surface2,
                       borderWidth: 1,
                       borderColor: theme.colors.border,
@@ -275,7 +352,7 @@ export function ThreadChatModal({
                       opacity: pressed ? 0.78 : 1,
                     })}
                   >
-                    <Icon name="ArrowUpRight" size={15} color={theme.colors.foreground} />
+                    <Icon name="ArrowUpRight" size={14} color={theme.colors.foreground} />
                   </Pressable>
                 ) : null}
               </View>
@@ -286,10 +363,10 @@ export function ThreadChatModal({
                   agentId={target.agentId}
                   hostId={hostId}
                   composer={{
-                    controls: "none",
+                    controls: "all",
                     placeholder: isWorking
                       ? "Steer this running agent..."
-                      : "Message this thread...",
+                      : "Dictate or type your reply...",
                   }}
                 />
               ) : (
@@ -579,16 +656,70 @@ export function ThreadChatModal({
             </View>
           </View>
 
+          {target.contextPrompt ? (
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                paddingHorizontal: 16,
+                paddingVertical: 8,
+                backgroundColor: theme.colors.surface2,
+                borderBottomWidth: 1,
+                borderColor: theme.colors.border,
+              }}
+            >
+              <Text
+                numberOfLines={1}
+                style={{ flex: 1, flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: 12 }}
+              >
+                Item context: {target.contextLabel ?? target.title}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Send card context to thread"
+                disabled={sendingContext || contextSent}
+                onPress={() => void sendContextToThread()}
+                style={({ pressed }) => ({
+                  minHeight: 32,
+                  paddingHorizontal: 10,
+                  borderRadius: 8,
+                  backgroundColor: contextSent ? theme.colors.surface1 : theme.colors.accent,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                  opacity: sendingContext ? 0.6 : pressed ? 0.85 : 1,
+                })}
+              >
+                <Icon
+                  name={contextSent ? "Check" : "Send"}
+                  size={12}
+                  color={contextSent ? theme.colors.statusSuccess : "#FFFFFF"}
+                />
+                <Text
+                  style={{
+                    color: contextSent ? theme.colors.foregroundMuted : "#FFFFFF",
+                    fontSize: 12,
+                    fontWeight: "600",
+                  }}
+                >
+                  {contextSent ? "Context sent" : "Attach context"}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
             {canEmbed ? (
               <AgentChat
                 agentId={target.agentId}
                 hostId={hostId}
                 composer={{
-                  controls: "none",
+                  controls: "all",
                   placeholder: isWorking
                     ? "Steer this running agent..."
-                    : "Message this thread...",
+                    : "Dictate or type your reply...",
                 }}
               />
             ) : (
@@ -961,8 +1092,8 @@ export function DockedChatColumn({
             agentId={agentId}
             hostId={hostId}
             composer={{
-              controls: "none",
-              placeholder: isWorking ? "Steer this running agent..." : "Reply or steer this thread...",
+              controls: "all",
+              placeholder: isWorking ? "Steer this running agent..." : "Dictate or reply to this thread...",
             }}
           />
         </View>

@@ -141,10 +141,10 @@ export function DeskChatFooterItem({
     return (
       <View
         style={{
-          marginHorizontal: 12,
-          marginBottom: 8,
-          paddingHorizontal: 14,
-          paddingVertical: 10,
+          marginHorizontal: 10,
+          marginBottom: 6,
+          paddingHorizontal: 12,
+          paddingVertical: 8,
           borderRadius: 12,
           backgroundColor: theme.colors.surface1,
           borderWidth: 1,
@@ -153,32 +153,43 @@ export function DeskChatFooterItem({
           alignItems: "center",
           justifyContent: "space-between",
           gap: 10,
-          flexWrap: "wrap",
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 180 }}>
-          <Icon name="Layers" size={15} color={theme.colors.accent} />
-          <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
-            Decision Desk: {snapshot.counts.needsYou} need you · {snapshot.counts.inboxActionable} inbox ·{" "}
-            {snapshot.counts.calendar} calendar
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
+          <Icon name="Layers" size={14} color={theme.colors.accent} />
+          <Text
+            numberOfLines={2}
+            style={{
+              flex: 1,
+              flexShrink: 1,
+              color: theme.colors.foreground,
+              fontSize: 13,
+              fontWeight: "600",
+              lineHeight: 18,
+            }}
+          >
+            {snapshot.counts.needsYou} need you · {snapshot.counts.inboxActionable} inbox
+            {snapshot.counts.calendar > 0 ? ` · ${snapshot.counts.calendar} cal` : ""}
           </Text>
         </View>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Open Decision Desk"
           onPress={() => openScreen({ screenId: "home" })}
-          style={{
-            minHeight: 44,
-            paddingHorizontal: 14,
-            borderRadius: 10,
+          style={({ pressed }) => ({
+            minHeight: 38,
+            paddingHorizontal: 12,
+            borderRadius: 9,
             backgroundColor: theme.colors.surface2,
             borderWidth: 1,
             borderColor: theme.colors.border,
             justifyContent: "center",
-          }}
+            flexShrink: 0,
+            opacity: pressed ? 0.8 : 1,
+          })}
         >
           <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
-            Open Desk
+            Desk
           </Text>
         </Pressable>
       </View>
@@ -188,10 +199,10 @@ export function DeskChatFooterItem({
   return (
     <View
       style={{
-        marginHorizontal: 12,
-        marginBottom: 8,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
+        marginHorizontal: 10,
+        marginBottom: 6,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
         borderRadius: 12,
         backgroundColor: theme.colors.surface1,
         borderWidth: 1,
@@ -208,24 +219,33 @@ export function DeskChatFooterItem({
           flexWrap: "wrap",
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 160 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
           {isWorkingLive ? (
             <WorkingPulseIndicator color={theme.colors.statusSuccess} size={7} />
           ) : (
             <Icon name={draftText ? "MailCheck" : "Layers"} size={15} color={theme.colors.accent} />
           )}
-          <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
+          <Text
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              flexShrink: 1,
+              color: theme.colors.foreground,
+              fontSize: 13,
+              fontWeight: "600",
+            }}
+          >
             {clientName}
             {isWorkingLive
               ? " · Working"
               : draftText
-                ? " · Draft ready for approval"
+                ? " · Draft ready"
                 : linkedItem
                   ? ` · ${bucketLabel(linkedItem.bucket)}`
                   : ""}
           </Text>
         </View>
-        <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+        <View style={{ flexDirection: "row", gap: 6, flexShrink: 0 }}>
           {actionableRecord && !isWorkingLive ? (
             <Pressable
               accessibilityRole="button"

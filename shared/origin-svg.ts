@@ -19,6 +19,7 @@ export interface OriginVisualMeta {
   tintLight: string;
   tintDark: string;
   svg: string;
+  svgDark?: string;
 }
 
 /**
@@ -108,6 +109,15 @@ export const ORIGIN_VISUALS: Record<OriginBadgeKind, OriginVisualMeta> = {
       '<rect x="13.3" y="13" width="3.2" height="3.2" rx="0.7" fill="#0F766E"/>',
       "</svg>",
     ].join(""),
+    svgDark: [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">',
+      '<rect x="3" y="4.5" width="18" height="16.5" rx="3" stroke="#5EEAD4" stroke-width="2" fill="rgba(94,234,212,0.12)"/>',
+      '<path d="M3 9.5H21" stroke="#5EEAD4" stroke-width="2"/>',
+      '<path d="M8 2.8V6.2M16 2.8V6.2" stroke="#5EEAD4" stroke-width="2" stroke-linecap="round"/>',
+      '<rect x="7.5" y="13" width="3.2" height="3.2" rx="0.7" fill="#5EEAD4"/>',
+      '<rect x="13.3" y="13" width="3.2" height="3.2" rx="0.7" fill="#5EEAD4"/>',
+      "</svg>",
+    ].join(""),
   },
   paseo: {
     kind: "paseo",
@@ -122,6 +132,13 @@ export const ORIGIN_VISUALS: Record<OriginBadgeKind, OriginVisualMeta> = {
       '<rect x="3.2" y="5.2" width="17.6" height="13.6" rx="3.4" fill="rgba(79,70,229,0.12)" stroke="#4F46E5" stroke-width="1.9"/>',
       '<path d="M8 10L10.5 12L8 14" stroke="#4F46E5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
       '<path d="M12.5 14H16.2" stroke="#4F46E5" stroke-width="2" stroke-linecap="round"/>',
+      "</svg>",
+    ].join(""),
+    svgDark: [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">',
+      '<rect x="3.2" y="5.2" width="17.6" height="13.6" rx="3.4" fill="rgba(165,180,252,0.14)" stroke="#A5B4FC" stroke-width="1.9"/>',
+      '<path d="M8 10L10.5 12L8 14" stroke="#A5B4FC" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+      '<path d="M12.5 14H16.2" stroke="#A5B4FC" stroke-width="2" stroke-linecap="round"/>',
       "</svg>",
     ].join(""),
   },
@@ -141,6 +158,14 @@ export const ORIGIN_VISUALS: Record<OriginBadgeKind, OriginVisualMeta> = {
       '<path d="M19.5 12.5V14.2C19.5 15.58 18.38 16.7 17 16.7H4.5" stroke="#A16207" stroke-width="2" stroke-linecap="round"/>',
       "</svg>",
     ].join(""),
+    svgDark: [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">',
+      '<path d="M17.2 4.5L20 7.3L17.2 10.1" stroke="#FBBF24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+      '<path d="M4.5 11.5V9.8C4.5 8.42 5.62 7.3 7 7.3H19.5" stroke="#FBBF24" stroke-width="2" stroke-linecap="round"/>',
+      '<path d="M6.8 19.5L4 16.7L6.8 13.9" stroke="#FBBF24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+      '<path d="M19.5 12.5V14.2C19.5 15.58 18.38 16.7 17 16.7H4.5" stroke="#FBBF24" stroke-width="2" stroke-linecap="round"/>',
+      "</svg>",
+    ].join(""),
   },
   draft: {
     kind: "draft",
@@ -154,6 +179,12 @@ export const ORIGIN_VISUALS: Record<OriginBadgeKind, OriginVisualMeta> = {
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">',
       '<path d="M12 20H20.5" stroke="#1D6144" stroke-width="2" stroke-linecap="round"/>',
       '<path d="M16.2 3.8C17 3 18.3 3 19.1 3.8L20.2 4.9C21 5.7 21 7 20.2 7.8L9.1 18.9L4 20L5.1 14.9L16.2 3.8Z" fill="rgba(34,92,68,0.16)" stroke="#1D6144" stroke-width="1.9" stroke-linejoin="round"/>',
+      "</svg>",
+    ].join(""),
+    svgDark: [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">',
+      '<path d="M12 20H20.5" stroke="#6EE7B7" stroke-width="2" stroke-linecap="round"/>',
+      '<path d="M16.2 3.8C17 3 18.3 3 19.1 3.8L20.2 4.9C21 5.7 21 7 20.2 7.8L9.1 18.9L4 20L5.1 14.9L16.2 3.8Z" fill="rgba(110,231,183,0.18)" stroke="#6EE7B7" stroke-width="1.9" stroke-linejoin="round"/>',
       "</svg>",
     ].join(""),
   },

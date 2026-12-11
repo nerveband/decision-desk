@@ -36,7 +36,7 @@ export function OriginGlyph({
   const dark = isDarkTheme(theme);
   return (
     <Icon
-      icon={{ svg: meta.svg }}
+      icon={{ svg: dark && meta.svgDark ? meta.svgDark : meta.svg }}
       size={size}
       color={dark ? meta.accentDark : meta.accentLight}
     />
@@ -78,16 +78,16 @@ export function OriginBadgeStrip({
               style={{
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 5,
-                paddingHorizontal: 8,
-                paddingVertical: 3,
+                gap: 4,
+                paddingHorizontal: 7,
+                paddingVertical: 2,
                 borderRadius: 999,
                 backgroundColor: bg,
                 borderWidth: 1,
                 borderColor: theme.colors.border,
               }}
             >
-              <OriginGlyph kind={kind} size={13} theme={theme} />
+              <OriginGlyph kind={kind} size={12} theme={theme} />
               <Text style={{ color: fg, fontSize: 11, fontWeight: "600" }}>{meta.label}</Text>
             </View>
           );
@@ -97,9 +97,9 @@ export function OriginBadgeStrip({
             style={{
               flexDirection: "row",
               alignItems: "center",
-              gap: 5,
-              paddingHorizontal: 8,
-              paddingVertical: 3,
+              gap: 4,
+              paddingHorizontal: 7,
+              paddingVertical: 2,
               borderRadius: 999,
               backgroundColor: dark
                 ? ORIGIN_VISUALS.draft.tintDark
@@ -110,7 +110,7 @@ export function OriginBadgeStrip({
                 : ORIGIN_VISUALS.draft.accentLight,
             }}
           >
-            <OriginGlyph kind="draft" size={12} theme={theme} />
+            <OriginGlyph kind="draft" size={11} theme={theme} />
             <Text
               style={{
                 color: dark
@@ -245,13 +245,22 @@ export function originInputForInbox(msg: InboxMessage): ResolveOriginBadgesInput
 
 const REDUNDANT_ORIGIN_TAGS = new Set([
   "gmail",
+  "gmail thread",
+  "email",
+  "email thread",
   "whatsapp",
+  "whatsapp thread",
   "wa",
   "slack",
+  "slack thread",
   "imessage",
+  "imessage thread",
   "imsg",
   "draft ready",
   "linked agent",
+  "paseo",
+  "open-loop",
+  "open loop",
 ]);
 
 /** Removes text tags already conveyed by the SVG origin & draft icons. */

@@ -9,6 +9,9 @@ export interface ChatModalTarget {
   title: string;
   clientName: string;
   fallbackStatus: DeskItem["agentStatus"];
+  /** Optional item context when opening Boss/Orchestrator about an unlinked card. */
+  contextLabel?: string | null;
+  contextPrompt?: string | null;
 }
 
 /**
