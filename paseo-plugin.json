@@ -1,0 +1,9 @@
+{
+  "id": "decision-desk",
+  "name": "Decision Desk for Paseo",
+  "description": "Mobile-first personal decision desk for Paseo: Needs you approvals with drafts, working threads, waiting follow-ups, open loops, daily briefs, and calendar proposals.",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.20.0"
+  }
+}

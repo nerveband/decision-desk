@@ -1,0 +1,141 @@
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { DeskHostSettingsValues } from "../shared/contracts";
+
+export interface ClientAliasConfig {
+  slug: string;
+  name: string;
+  monogram?: string;
+}
+
+export interface DeskRuntimeConfig {
+  configLoaded: boolean;
+  userName: string;
+  orchestratorLabelKey: string;
+  orchestratorLabelValue: string;
+  openLoopsPath: string | null;
+  stateJsonPath: string | null;
+  routesYamlPath: string | null;
+  decisionsJsonPath: string | null;
+  proactiveQueuePath: string | null;
+  calendarProposalsPath: string | null;
+  campaignRadarPath: string | null;
+  briefsPath: string | null;
+  collectorHealthPath: string | null;
+  clientAliases: Record<string, ClientAliasConfig>;
+  hiddenClients: string[];
+  privacyBlockPatterns: string[];
+}
+
+export function expandTilde(filePath: string | null | undefined): string | null {
+  const raw = (filePath ?? "").trim();
+  if (!raw) return null;
+  if (raw === "~") return os.homedir();
+  if (raw.startsWith("~/")) return path.join(os.homedir(), raw.slice(2));
+  return raw;
+}
+
+export function parseRoleLabel(expr: string): { key: string; value: string } {
+  const cleaned = expr.trim() || "role=orchestrator";
+  const eq = cleaned.indexOf("=");
+  if (eq === -1) return { key: "role", value: cleaned };
+  return {
+    key: cleaned.slice(0, eq).trim() || "role",
+    value: cleaned.slice(eq + 1).trim() || "orchestrator",
+  };
+}
+
+interface LocalConfigFile {
+  userName?: string;
+  orchestratorLabel?: string;
+  openLoopsPath?: string;
+  stateJsonPath?: string;
+  routesYamlPath?: string;
+  decisionsJsonPath?: string;
+  proactiveQueuePath?: string;
+  calendarProposalsPath?: string;
+  campaignRadarPath?: string;
+  briefsPath?: string;
+  collectorHealthPath?: string;
+  clientAliases?: Record<string, ClientAliasConfig>;
+  hiddenClients?: string[];
+  privacyBlockPatterns?: string[];
+}
+
+export async function loadRuntimeConfig(
+  hostSettings: Partial<DeskHostSettingsValues> | null,
+): Promise<DeskRuntimeConfig> {
+  const defaultConfigPath = path.join(os.homedir(), ".config", "decision-desk", "config.json");
+  const resolvedConfigPath =
+    expandTilde(hostSettings?.configPath) ||
+    expandTilde(process.env.DECISION_DESK_CONFIG) ||
+    defaultConfigPath;
+
+  let fileCfg: LocalConfigFile = {};
+  let configLoaded = false;
+  try {
+    const raw = await fsp.readFile(resolvedConfigPath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      fileCfg = parsed as LocalConfigFile;
+      configLoaded = true;
+    }
+  } catch {
+    // Optional local config file; plugin works out of the box with pure Paseo data when absent
+  }
+
+  const pickPath = (
+    settingVal: string | undefined,
+    envKey: string,
+    fileVal: string | undefined,
+  ): string | null =>
+    expandTilde(settingVal) || expandTilde(process.env[envKey]) || expandTilde(fileVal);
+
+  const labelExpr =
+    (hostSettings?.orchestratorLabel ?? "").trim() ||
+    (process.env.DECISION_DESK_ORCHESTRATOR_LABEL ?? "").trim() ||
+    (fileCfg.orchestratorLabel ?? "").trim() ||
+    "role=orchestrator";
+  const { key: orchestratorLabelKey, value: orchestratorLabelValue } = parseRoleLabel(labelExpr);
+
+  const rawAliases = fileCfg.clientAliases && typeof fileCfg.clientAliases === "object"
+    ? fileCfg.clientAliases
+    : {};
+  const clientAliases: Record<string, ClientAliasConfig> = {};
+  for (const [k, v] of Object.entries(rawAliases)) {
+    if (v && typeof v.slug === "string" && typeof v.name === "string") {
+      clientAliases[k.toLowerCase()] = {
+        slug: v.slug.toLowerCase(),
+        name: v.name,
+        monogram: typeof v.monogram === "string" ? v.monogram : undefined,
+      };
+    }
+  }
+
+  return {
+    configLoaded,
+    userName:
+      (hostSettings?.userName ?? "").trim() ||
+      (process.env.DECISION_DESK_USER_NAME ?? "").trim() ||
+      (fileCfg.userName ?? "").trim(),
+    orchestratorLabelKey,
+    orchestratorLabelValue,
+    openLoopsPath: pickPath(hostSettings?.openLoopsPath, "DECISION_DESK_OPEN_LOOPS_PATH", fileCfg.openLoopsPath),
+    stateJsonPath: pickPath(hostSettings?.stateJsonPath, "DECISION_DESK_STATE_JSON_PATH", fileCfg.stateJsonPath),
+    routesYamlPath: pickPath(hostSettings?.routesYamlPath, "DECISION_DESK_ROUTES_YAML_PATH", fileCfg.routesYamlPath),
+    decisionsJsonPath: pickPath(hostSettings?.decisionsJsonPath, "DECISION_DESK_DECISIONS_PATH", fileCfg.decisionsJsonPath),
+    proactiveQueuePath: pickPath(hostSettings?.proactiveQueuePath, "DECISION_DESK_PROACTIVE_PATH", fileCfg.proactiveQueuePath),
+    calendarProposalsPath: pickPath(hostSettings?.calendarProposalsPath, "DECISION_DESK_CALENDAR_PATH", fileCfg.calendarProposalsPath),
+    campaignRadarPath: pickPath(hostSettings?.campaignRadarPath, "DECISION_DESK_CAMPAIGN_PATH", fileCfg.campaignRadarPath),
+    briefsPath: pickPath(hostSettings?.briefsPath, "DECISION_DESK_BRIEFS_PATH", fileCfg.briefsPath),
+    collectorHealthPath: pickPath(hostSettings?.collectorHealthPath, "DECISION_DESK_HEALTH_PATH", fileCfg.collectorHealthPath),
+    clientAliases,
+    hiddenClients: Array.isArray(fileCfg.hiddenClients)
+      ? fileCfg.hiddenClients.map((s) => String(s).toLowerCase())
+      : [],
+    privacyBlockPatterns: Array.isArray(fileCfg.privacyBlockPatterns)
+      ? fileCfg.privacyBlockPatterns.map((s) => String(s)).filter(Boolean)
+      : [],
+  };
+}

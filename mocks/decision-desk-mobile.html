@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Decision Desk for Paseo | Glasshouse Paper (Mobile-First)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,300;6..72,400&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: light dark;
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --bg: #f8f7f4;
+      --rail: #f1efe9;
+      --card: #ffffff;
+      --card-head: #f5f3ee;
+      --well: #faf9f6;
+      --control: #ece9e1;
+      --control-hover: #e3dfd5;
+      --border: rgba(25, 24, 21, 0.10);
+      --border-strong: rgba(25, 24, 21, 0.18);
+      --ink: #191815;
+      --muted: #5d5951;
+      --accent-bg: #191815;
+      --accent-fg: #faf9f6;
+      --amber: #8c4009;
+      --amber-soft: rgba(140, 64, 9, 0.10);
+      --green: #126642;
+      --green-soft: rgba(18, 102, 66, 0.10);
+      --blue: #125882;
+      --blue-soft: rgba(18, 88, 130, 0.10);
+      --danger: #9e291e;
+      --danger-soft: rgba(158, 41, 30, 0.10);
+      --shadow: 0 1px 2px rgba(25, 24, 21, 0.04), 0 10px 26px rgba(25, 24, 21, 0.04);
+      --font-sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-serif: "Newsreader", Georgia, serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #111110;
+      --rail: #171715;
+      --card: #1b1b19;
+      --card-head: #232320;
+      --well: #151513;
+      --control: #242421;
+      --control-hover: #2e2e2a;
+      --border: rgba(255, 255, 255, 0.10);
+      --border-strong: rgba(255, 255, 255, 0.19);
+      --ink: #efeee9;
+      --muted: #a6a298;
+      --accent-bg: #f2f1ec;
+      --accent-fg: #141412;
+      --amber: #f09c46;
+      --amber-soft: rgba(240, 156, 70, 0.15);
+      --green: #45ca8d;
+      --green-soft: rgba(69, 202, 141, 0.15);
+      --blue: #60b4e8;
+      --blue-soft: rgba(96, 180, 232, 0.15);
+      --danger: #f07466;
+      --danger-soft: rgba(240, 116, 102, 0.15);
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 12px 28px rgba(0, 0, 0, 0.28);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, textarea { font-family: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, textarea:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+    /* Mobile-first single-column layout; expands to 2-column Glasshouse split at >= 940px */
+    .shell {
+      max-width: 1180px;
+      margin-inline: auto;
+      padding-block: 16px 104px;
+      padding-inline: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .top-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .greeting {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-weight: 300;
+      font-size: clamp(28px, 3.6vw, 44px);
+      line-height: 1.06;
+      letter-spacing: -0.025em;
+    }
+    .greeting span { display: block; color: var(--muted); }
+
+    .header-actions { display: flex; gap: 8px; }
+    .icon-btn {
+      min-width: 44px;
+      min-height: 44px;
+      padding-inline: 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background-color 150ms var(--ease-out), transform 140ms var(--ease-out);
+    }
+    .icon-btn:hover { background: var(--control); color: var(--ink); }
+    .icon-btn:active { transform: scale(0.97); }
+
+    /* Scrollable single-row view pills (touch-friendly, >=44px) */
+    .pill-bar {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+    .pill-bar::-webkit-scrollbar { display: none; }
+
+    .view-pill {
+      min-height: 44px;
+      padding-inline: 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--ink);
+      font-size: 14px;
+      font-weight: 500;
+      white-space: nowrap;
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: background-color 150ms var(--ease-out);
+    }
+    .view-pill[aria-selected="true"] {
+      background: var(--accent-bg);
+      color: var(--accent-fg);
+      border-color: var(--accent-bg);
+      font-weight: 600;
+    }
+    .pill-count {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      opacity: 0.78;
+    }
+
+    .grid-stage {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+
+    /* Decision Card */
+    .decision-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: var(--shadow);
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-block: 12px;
+      padding-inline: 16px;
+      background: var(--card-head);
+      border-block-end: 1px solid var(--border);
+    }
+    .client-chip { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 600; }
+    .monogram {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .badge {
+      padding-block: 3px;
+      padding-inline: 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .badge-amber { background: var(--amber-soft); color: var(--amber); }
+    .badge-green { background: var(--green-soft); color: var(--green); }
+    .badge-blue { background: var(--blue-soft); color: var(--blue); }
+    .badge-danger { background: var(--danger-soft); color: var(--danger); }
+
+    .card-body {
+      padding: 18px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .refresher {
+      margin: 0;
+      font-size: 16px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+
+    .question {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-weight: 400;
+      font-size: clamp(22px, 2.4vw, 28px);
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .draft-well {
+      background: var(--well);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .draft-meta {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .draft-body {
+      margin: 0;
+      font-size: 16px;
+      line-height: 1.5;
+      color: var(--ink);
+      white-space: pre-line;
+    }
+
+    .desktop-actions {
+      display: none;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 4px;
+    }
+
+    .btn {
+      min-height: 46px;
+      padding-inline: 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+      color: var(--ink);
+      font-size: 15px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      transition: background-color 140ms var(--ease-out), transform 130ms var(--ease-out);
+    }
+    .btn:hover { background: var(--control); }
+    .btn:active { transform: scale(0.97); }
+    .btn-primary {
+      background: var(--accent-bg);
+      color: var(--accent-fg);
+      border-color: var(--accent-bg);
+    }
+    .btn-primary:hover { opacity: 0.9; background: var(--accent-bg); }
+    .btn-ghost { border-color: transparent; background: transparent; color: var(--muted); }
+    .btn-ghost:hover { background: var(--control); color: var(--ink); }
+
+    /* Queue list */
+    .queue-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .queue-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      min-height: 58px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid transparent;
+      background: transparent;
+      text-align: left;
+      transition: background-color 140ms var(--ease-out);
+    }
+    .queue-row:hover { background: var(--control); }
+    .queue-row.is-selected {
+      background: var(--card);
+      border-color: var(--border);
+      box-shadow: var(--shadow);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 999px; flex: none; }
+    .dot-amber { background: var(--amber); }
+    .dot-green { background: var(--green); }
+    .dot-blue { background: var(--blue); }
+    .dot-danger { background: var(--danger); }
+
+    .row-main { min-width: 0; flex: 1; }
+    .row-title { display: block; font-size: 15px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row-sub { display: block; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row-age { font-family: var(--font-mono); font-size: 12px; color: var(--muted); flex: none; }
+
+    /* Secondary section cards (Briefs, Calendar, Waiting, Working, Loops) */
+    .feed-list {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: var(--shadow);
+    }
+    .feed-item {
+      padding: 16px;
+      border-block-end: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .feed-item:last-child { border-block-end: 0; }
+    .feed-row-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .feed-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--ink); }
+    .feed-copy { margin: 0; font-size: 16px; color: var(--muted); }
+    .feed-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    /* Sticky thumb-reach bottom bar on mobile */
+    .thumb-bar {
+      position: fixed;
+      inset-inline: 0;
+      inset-block-end: 0;
+      background: var(--card);
+      border-block-start: 1px solid var(--border-strong);
+      padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+      display: grid;
+      grid-template-columns: 1.35fr 1fr 1fr;
+      gap: 8px;
+      z-index: 30;
+    }
+
+    /* Relay Bottom Sheet Modal */
+    dialog.relay-sheet {
+      border: 1px solid var(--border-strong);
+      border-radius: 18px;
+      background: var(--card);
+      color: var(--ink);
+      padding: 20px;
+      max-width: 460px;
+      width: calc(100% - 24px);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.32);
+    }
+    dialog.relay-sheet::backdrop { background: rgba(0, 0, 0, 0.45); }
+    dialog.relay-sheet h2 { margin: 0 0 8px; font-size: 19px; }
+    dialog.relay-sheet p { margin: 0 0 12px; font-size: 15px; color: var(--muted); }
+    .relay-input {
+      width: 100%;
+      min-height: 108px;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--well);
+      color: var(--ink);
+      font-size: 16px;
+      line-height: 1.45;
+      margin-bottom: 14px;
+      resize: vertical;
+    }
+    .reason-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .sheet-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+    .toast {
+      position: fixed;
+      inset-block-start: 16px;
+      inset-inline: 16px;
+      max-width: 420px;
+      margin-inline: auto;
+      background: var(--accent-bg);
+      color: var(--accent-fg);
+      padding: 12px 16px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      opacity: 0;
+      transform: translateY(-8px);
+      pointer-events: none;
+      transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
+      z-index: 40;
+    }
+    .toast.is-open { opacity: 1; transform: translateY(0); }
+    .hidden { display: none !important; }
+
+    @media (min-width: 940px) {
+      .shell { padding-block: 28px 48px; padding-inline: 36px; gap: 22px; }
+      .grid-stage { grid-template-columns: minmax(300px, 0.88fr) minmax(0, 1.12fr); gap: 36px; }
+      .grid-stage .queue-stack { order: 1; }
+      .grid-stage .decision-card { order: 2; position: sticky; top: 24px; }
+      .card-body { padding: 24px 22px; }
+      .desktop-actions { display: flex; }
+      .thumb-bar { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="top-header">
+      <h1 class="greeting">Good morning,<span>Maya</span></h1>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="themeBtn" aria-label="Toggle light or dark theme">Dark</button>
+      </div>
+    </header>
+
+    <div class="pill-bar" role="tablist" aria-label="Desk sections">
+      <button type="button" class="view-pill" role="tab" aria-selected="true" data-tab="needs">Needs you <span class="pill-count">3</span></button>
+      <button type="button" class="view-pill" role="tab" aria-selected="false" data-tab="working">Working <span class="pill-count">2</span></button>
+      <button type="button" class="view-pill" role="tab" aria-selected="false" data-tab="waiting">Waiting <span class="pill-count">3</span></button>
+      <button type="button" class="view-pill" role="tab" aria-selected="false" data-tab="briefs">Briefs <span class="pill-count">2</span></button>
+      <button type="button" class="view-pill" role="tab" aria-selected="false" data-tab="calendar">Calendar <span class="pill-count">2</span></button>
+      <button type="button" class="view-pill" role="tab" aria-selected="false" data-tab="loops">Open loops <span class="pill-count">4</span></button>
+    </div>
+
+    <!-- NEEDS YOU -->
+    <section id="panel-needs" class="grid-stage" aria-label="Decisions needing you">
+      <article class="decision-card" aria-live="polite">
+        <div class="card-head">
+          <div class="client-chip">
+            <span class="monogram" id="cMark">NW</span>
+            <span id="cClient">Northwind Studio</span>
+          </div>
+          <span class="badge badge-amber" id="cBadge">Needs you · 18m</span>
+        </div>
+        <div class="card-body">
+          <p class="refresher" id="cRefresher">Priya asked whether the spring showcase landing page can launch Friday with the updated speaker lineup.</p>
+          <h2 class="question" id="cQuestion">Send the Friday launch confirmation draft?</h2>
+          <div class="draft-well">
+            <span class="draft-meta" id="cChannel">Draft reply · Email to Priya (Northwind)</span>
+            <p class="draft-body" id="cDraft">Hi Priya, Friday at 10 AM works well on our side. The updated speaker cards are live on the preview link now, and we will publish once you give the final nod.</p>
+          </div>
+          <div class="desktop-actions">
+            <button type="button" class="btn btn-primary" data-relay="approve">Approve</button>
+            <button type="button" class="btn" data-relay="edit">Edit</button>
+            <button type="button" class="btn btn-ghost" data-relay="dismiss">Dismiss</button>
+          </div>
+        </div>
+      </article>
+
+      <div class="queue-stack" role="listbox" aria-label="Decision queue">
+        <button type="button" class="queue-row is-selected" data-item="d1">
+          <span class="dot dot-amber"></span>
+          <span class="row-main">
+            <span class="row-title">Confirm Friday showcase launch</span>
+            <span class="row-sub">Northwind Studio · Email draft ready</span>
+          </span>
+          <span class="row-age">18m</span>
+        </button>
+        <button type="button" class="queue-row" data-item="d2">
+          <span class="dot dot-amber"></span>
+          <span class="row-main">
+            <span class="row-title">Approve sponsor deck slide order</span>
+            <span class="row-sub">Harbor Civic · Message draft ready</span>
+          </span>
+          <span class="row-age">2h</span>
+        </button>
+        <button type="button" class="queue-row" data-item="d3">
+          <span class="dot dot-danger"></span>
+          <span class="row-main">
+            <span class="row-title">Sign off on Q1 print press quote</span>
+            <span class="row-sub">Bramble Books · Due today</span>
+          </span>
+          <span class="row-age">1d</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- WORKING -->
+    <section id="panel-working" class="feed-list hidden" aria-label="Working threads">
+      <div class="feed-item">
+        <div class="feed-row-top">
+          <h2 class="feed-title">Kestrel Labs: Mobile checkout QA pass</h2>
+          <span class="badge badge-green">Running · 9m</span>
+        </div>
+        <p class="feed-copy">Agent is checking responsive spacing at 390px and verifying checkout focus states.</p>
+        <div class="feed-actions">
+          <button type="button" class="btn" data-toast="Opened live Paseo thread">Open thread</button>
+        </div>
+      </div>
+      <div class="feed-item">
+        <div class="feed-row-top">
+          <h2 class="feed-title">Northwind Studio: Speaker bio photos crop</h2>
+          <span class="badge badge-green">Running · 22m</span>
+        </div>
+        <p class="feed-copy">Preparing crisp 4:5 portrait crops for the Friday launch announcement.</p>
+        <div class="feed-actions">
+          <button type="button" class="btn" data-toast="Opened live Paseo thread">Open thread</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- WAITING ON OTHERS -->
+    <section id="panel-waiting" class="feed-list hidden" aria-label="Waiting on others">
+      <div class="feed-item">
+        <div class="feed-row-top">
+          <h2 class="feed-title">Harbor Civic: Updated board member headshots</h2>
+          <span class="badge badge-danger">Follow up overdue 2d</span>
+        </div>
+        <p class="feed-copy">Waiting on Sam to send the two remaining portraits before layout locks.</p>
+      </div>
+      <div class="feed-item">
+        <div class="feed-row-top">
+          <h2 class="feed-title">Bramble Books: Printer color proof</h2>
+          <span class="badge badge-blue">Follow up Tue Dec 15</span>
+        </div>
+        <p class="feed-copy">Press shop promised a physical proof drop early next week.</p>
+      </div>
+      <div class="feed-item">
+        <div class="feed-row-top">
+          <h2 class="feed-title">Kestrel Labs: DNS cutover window</h2>
+          <span class="badge badge-blue">Parked until Dec 18</span>
+        </div>
+        <p class="feed-copy">Scheduled to revisit after their billing migration settles.</p>
+      </div>
+    </section>
+
+    <!-- BRIEFS -->
+    <section id="panel-briefs" class="feed-list hidden" aria-label="Morning and afternoon briefs">
+      <div class="feed-item">
+        <div class="feed-row-top">
+          <h2 class="feed-title">Morning Brief</h2>
+          <span class="badge badge-blue">Today 8:00 AM</span>
+        </div>
+        <p class="feed-copy">Three decisions ready for your nod. Two client agents are running cleanly. Harbor Civic headshots are 2 days past follow-up.</p>
+      </div>
+      <div class="feed-item">
+        <div class="feed-row-top">
+          <h2 class="feed-title">Afternoon Brief</h2>
+          <span class="badge badge-blue">Yesterday 4:30 PM</span>
+        </div>
+        <p class="feed-copy">Northwind preview link published. Bramble Books quote arrived and is queued in Needs you with a draft reply.</p>
+      </div>
+    </section>
+
+    <!-- CALENDAR HOLDS & PROPOSALS -->
+    <section id="panel-calendar" class="feed-list hidden" aria-label="Calendar holds and proposals">
+      <div class="feed-item">
+        <div class="feed-row-top">
+          <h2 class="feed-title">Northwind Studio: Pre-launch review hold</h2>
+          <span class="badge badge-amber">Thu 2:00 PM (30m)</span>
+        </div>
+        <p class="feed-copy">Proposed calendar hold with Priya to walk through the final showcase page.</p>
+        <div class="feed-actions">
+          <button type="button" class="btn btn-primary" data-cal-relay="approve" data-cal-title="Pre-launch review hold (Thu 2:00 PM)">Approve hold</button>
+          <button type="button" class="btn" data-cal-relay="edit" data-cal-title="Pre-launch review hold (Thu 2:00 PM)">Edit time</button>
+          <button type="button" class="btn btn-ghost" data-cal-relay="dismiss" data-cal-title="Pre-launch review hold (Thu 2:00 PM)">Dismiss</button>
+        </div>
+      </div>
+      <div class="feed-item">
+        <div class="feed-row-top">
+          <h2 class="feed-title">Kestrel Labs: Q1 roadmap kickoff</h2>
+          <span class="badge badge-blue">Fri 10:30 AM (45m)</span>
+        </div>
+        <p class="feed-copy">Proposed kickoff block with Jordan once mobile checkout QA finishes.</p>
+        <div class="feed-actions">
+          <button type="button" class="btn btn-primary" data-cal-relay="approve" data-cal-title="Kestrel Q1 roadmap kickoff (Fri 10:30 AM)">Approve hold</button>
+          <button type="button" class="btn" data-cal-relay="edit" data-cal-title="Kestrel Q1 roadmap kickoff (Fri 10:30 AM)">Edit time</button>
+          <button type="button" class="btn btn-ghost" data-cal-relay="dismiss" data-cal-title="Kestrel Q1 roadmap kickoff (Fri 10:30 AM)">Dismiss</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- OPEN LOOPS -->
+    <section id="panel-loops" class="feed-list hidden" aria-label="Open loops ledger">
+      <div class="feed-item">
+        <div class="feed-row-top"><h2 class="feed-title">Sign off on Q1 print press quote</h2><span class="badge badge-amber">needs-me · today</span></div>
+        <p class="feed-copy">Bramble Books · Confirm paper stock and unit count.</p>
+      </div>
+      <div class="feed-item">
+        <div class="feed-row-top"><h2 class="feed-title">Updated board member headshots</h2><span class="badge badge-danger">waiting-other · overdue 2d</span></div>
+        <p class="feed-copy">Harbor Civic · Two portraits still missing.</p>
+      </div>
+      <div class="feed-item">
+        <div class="feed-row-top"><h2 class="feed-title">DNS cutover review</h2><span class="badge badge-blue">parked-until · Dec 18</span></div>
+        <p class="feed-copy">Kestrel Labs · Auto-revisits after billing migration.</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- Thumb-reach mobile action bar for active decision -->
+  <nav class="thumb-bar" id="thumbBar" aria-label="Decision actions">
+    <button type="button" class="btn btn-primary" data-relay="approve">Approve</button>
+    <button type="button" class="btn" data-relay="edit">Edit</button>
+    <button type="button" class="btn" data-relay="dismiss">Dismiss</button>
+  </nav>
+
+  <dialog class="relay-sheet" id="relaySheet">
+    <h2 id="sheetTitle">Send to Main Boss</h2>
+    <p id="sheetHint">Posts only to your orchestrator agent. Nothing sends to email or chat directly.</p>
+    <div class="reason-chips hidden" id="reasonChips">
+      <button type="button" class="btn" data-reason="Already handled">Already handled</button>
+      <button type="button" class="btn" data-reason="Not relevant">Not relevant</button>
+      <button type="button" class="btn" data-reason="Snooze until tomorrow">Snooze</button>
+    </div>
+    <textarea class="relay-input" id="relayInput" aria-label="Message for Main Boss"></textarea>
+    <div class="sheet-actions">
+      <button type="button" class="btn" id="cancelRelay">Cancel</button>
+      <button type="button" class="btn btn-primary" id="sendRelay">Send to Main Boss</button>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const root = document.documentElement;
+    const decisions = {
+      d1: {
+        mark: "NW", client: "Northwind Studio", badge: "Needs you · 18m", badgeClass: "badge-amber",
+        refresher: "Priya asked whether the spring showcase landing page can launch Friday with the updated speaker lineup.",
+        question: "Send the Friday launch confirmation draft?",
+        channel: "Draft reply · Email to Priya (Northwind)",
+        draft: "Hi Priya, Friday at 10 AM works well on our side. The updated speaker cards are live on the preview link now, and we will publish once you give the final nod.",
+      },
+      d2: {
+        mark: "HC", client: "Harbor Civic", badge: "Needs you · 2h", badgeClass: "badge-amber",
+        refresher: "Sam reviewed the sponsor deck and asked if community impact metrics should move ahead of ticket tiers.",
+        question: "Approve moving impact metrics to slide 2?",
+        channel: "Draft reply · Group chat (Harbor Civic)",
+        draft: "Good call, Sam. Moving impact metrics to slide 2 sets the story before the tiers. We will reorder and send the fresh PDF shortly.",
+      },
+      d3: {
+        mark: "BB", client: "Bramble Books", badge: "Due today", badgeClass: "badge-danger",
+        refresher: "Press quote came in at $1,840 for 500 matte saddle-stitched booklets, within the $2,000 cap.",
+        question: "Approve the print quote and lock press date?",
+        channel: "Draft reply · Email to Press Coordinator",
+        draft: "Thanks for the fast turnaround. $1,840 for 500 matte copies is approved. Please hold the Tuesday press slot and send the final proof link.",
+      },
+    };
+    let activeDecision = decisions.d1;
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.add("is-open");
+      clearTimeout(window.__t);
+      window.__t = setTimeout(() => t.classList.remove("is-open"), 2200);
+    }
+
+    function selectDecision(id) {
+      const d = decisions[id];
+      if (!d) return;
+      activeDecision = d;
+      document.querySelectorAll(".queue-row").forEach((r) => r.classList.toggle("is-selected", r.dataset.item === id));
+      document.getElementById("cMark").textContent = d.mark;
+      document.getElementById("cClient").textContent = d.client;
+      const badge = document.getElementById("cBadge");
+      badge.textContent = d.badge;
+      badge.className = `badge ${d.badgeClass}`;
+      document.getElementById("cRefresher").textContent = d.refresher;
+      document.getElementById("cQuestion").textContent = d.question;
+      document.getElementById("cChannel").textContent = d.channel;
+      document.getElementById("cDraft").textContent = d.draft;
+    }
+
+    const tabs = ["needs", "working", "waiting", "briefs", "calendar", "loops"];
+    function switchTab(tab) {
+      tabs.forEach((t) => document.getElementById(`panel-${t}`).classList.toggle("hidden", t !== tab));
+      document.querySelectorAll(".view-pill").forEach((p) => p.setAttribute("aria-selected", p.dataset.tab === tab ? "true" : "false"));
+      document.getElementById("thumbBar").classList.toggle("hidden", tab !== "needs");
+    }
+
+    document.querySelectorAll(".view-pill").forEach((p) => p.addEventListener("click", () => switchTab(p.dataset.tab)));
+    document.querySelectorAll(".queue-row").forEach((r) => r.addEventListener("click", () => selectDecision(r.dataset.item)));
+    document.querySelectorAll("[data-toast]").forEach((b) => b.addEventListener("click", () => showToast(b.dataset.toast)));
+
+    const sheet = document.getElementById("relaySheet");
+    const input = document.getElementById("relayInput");
+    const chips = document.getElementById("reasonChips");
+
+    function openRelay(action, subject, draftText) {
+      chips.classList.toggle("hidden", action !== "dismiss");
+      const titles = { approve: "Approve via Main Boss", edit: "Edit & send to Main Boss", dismiss: "Dismiss via Main Boss" };
+      document.getElementById("sheetTitle").textContent = titles[action] || "Send to Main Boss";
+      if (action === "approve") {
+        input.value = `[Decision Desk] APPROVE | ${subject}\nUse the prepared draft as written.`;
+      } else if (action === "edit") {
+        input.value = `[Decision Desk] EDIT | ${subject}\nUpdated draft:\n${draftText}`;
+      } else {
+        input.value = `[Decision Desk] DISMISS | ${subject}\nReason: Already handled`;
+      }
+      sheet.showModal();
+    }
+
+    document.querySelectorAll("[data-relay]").forEach((b) => {
+      b.addEventListener("click", () => openRelay(b.dataset.relay, `${activeDecision.client}: ${activeDecision.question}`, activeDecision.draft));
+    });
+    document.querySelectorAll("[data-cal-relay]").forEach((b) => {
+      b.addEventListener("click", () => openRelay(b.dataset.calRelay, `Calendar: ${b.dataset.calTitle}`, "Please propose an alternate slot."));
+    });
+    document.querySelectorAll("[data-reason]").forEach((b) => {
+      b.addEventListener("click", () => {
+        input.value = input.value.replace(/Reason:.*/, `Reason: ${b.dataset.reason}`);
+      });
+    });
+
+    document.getElementById("cancelRelay").addEventListener("click", () => sheet.close());
+    document.getElementById("sendRelay").addEventListener("click", () => {
+      sheet.close();
+      showToast("Relayed decision to Main Boss (mock only)");
+    });
+
+    const themeBtn = document.getElementById("themeBtn");
+    function setTheme(t) {
+      root.dataset.theme = t;
+      themeBtn.textContent = t === "dark" ? "Light" : "Dark";
+    }
+    themeBtn.addEventListener("click", () => setTheme(root.dataset.theme === "dark" ? "light" : "dark"));
+    window.addEventListener("message", (e) => {
+      if (e.data && e.data.type === "set-theme") setTheme(e.data.theme);
+    });
+  </script>
+</body>
+</html>

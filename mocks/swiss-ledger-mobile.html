@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Decision Desk | Swiss Ledger (Mobile-First)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: light dark;
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --bg: #faf9f5;
+      --surface: #ffffff;
+      --ink: #14131b;
+      --muted: #585566;
+      --rule: rgba(20, 19, 27, 0.14);
+      --rule-strong: rgba(20, 19, 27, 0.28);
+      --ocean: #0e5c7c;
+      --ocean-wave: #1b7ea6;
+      --ocean-soft: rgba(14, 92, 124, 0.10);
+      --signal: #9e2d12;
+      --signal-soft: rgba(158, 45, 18, 0.10);
+      --font-display: "Space Grotesk", -apple-system, sans-serif;
+      --font-sans: "Instrument Sans", -apple-system, sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #101016;
+      --surface: #181822;
+      --ink: #f1f0eb;
+      --muted: #a09dae;
+      --rule: rgba(241, 240, 235, 0.13);
+      --rule-strong: rgba(241, 240, 235, 0.28);
+      --ocean: #55bce6;
+      --ocean-wave: #55bce6;
+      --ocean-soft: rgba(85, 188, 230, 0.14);
+      --signal: #f47c5d;
+      --signal-soft: rgba(244, 124, 93, 0.14);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); font-family: var(--font-sans); font-size: 16px; line-height: 1.48; }
+    button { font-family: inherit; color: inherit; cursor: pointer; }
+    button:focus-visible { outline: 2px solid var(--ocean); outline-offset: 2px; }
+
+    .wrap {
+      max-width: 980px;
+      margin-inline: auto;
+      padding-block: 18px 96px;
+      padding-inline: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 14px;
+      border-block-end: 2px solid var(--ink);
+    }
+    .head h1 { margin: 0; font-family: var(--font-display); font-size: clamp(30px, 4vw, 46px); line-height: 1.02; letter-spacing: -0.03em; }
+    .counts { display: flex; gap: 18px; }
+    .count-box { display: flex; flex-direction: column; }
+    .count-num { font-family: var(--font-mono); font-size: 26px; font-weight: 600; line-height: 1; }
+    .count-hot { color: var(--signal); }
+    .count-lbl { font-size: 12px; color: var(--muted); margin-top: 3px; }
+
+    .tabs {
+      display: flex;
+      gap: 4px;
+      overflow-x: auto;
+      border-block-end: 1px solid var(--rule);
+    }
+    .tab {
+      position: relative;
+      min-height: 44px;
+      padding-inline: 12px;
+      border: 0;
+      background: transparent;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--muted);
+      white-space: nowrap;
+      flex: none;
+    }
+    .tab[aria-selected="true"] { color: var(--ink); }
+    .tab .wave { position: absolute; inset: auto 8px 2px; width: calc(100% - 16px); height: 7px; opacity: 0; }
+    .tab[aria-selected="true"] .wave { opacity: 1; }
+
+    .entry {
+      border-block-end: 1px solid var(--rule-strong);
+      padding-block: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .entry-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .tag {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 4px;
+      background: var(--signal-soft);
+      color: var(--signal);
+    }
+    .entry h2 { margin: 0; font-family: var(--font-display); font-size: 21px; line-height: 1.2; letter-spacing: -0.02em; }
+    .entry p { margin: 0; font-size: 16px; color: var(--muted); }
+    .draft {
+      padding: 12px 14px;
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      font-size: 16px;
+      color: var(--ink);
+    }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+    .btn {
+      min-height: 44px;
+      padding-inline: 15px;
+      border-radius: 6px;
+      border: 1px solid var(--rule-strong);
+      background: var(--surface);
+      font-size: 14px;
+      font-weight: 600;
+      transition: transform 130ms var(--ease-out);
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-ink { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="head">
+      <h1>Decision Desk</h1>
+      <div class="counts">
+        <div class="count-box"><span class="count-num count-hot">03</span><span class="count-lbl">Needs you</span></div>
+        <div class="count-box"><span class="count-num">02</span><span class="count-lbl">Working</span></div>
+        <div class="count-box"><span class="count-num">03</span><span class="count-lbl">Waiting</span></div>
+      </div>
+    </header>
+
+    <div class="tabs" role="tablist" aria-label="Ledger sections">
+      <button type="button" class="tab" role="tab" aria-selected="true">
+        Needs you
+        <svg class="wave" viewBox="0 0 120 10" preserveAspectRatio="none" fill="none"><path d="M2 6 C14 1, 26 10, 38 5 C50 0, 62 10, 74 5 C86 0, 98 10, 118 4" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" style="color:var(--ocean-wave)"/></svg>
+      </button>
+      <button type="button" class="tab" role="tab" aria-selected="false">Briefs</button>
+      <button type="button" class="tab" role="tab" aria-selected="false">Calendar</button>
+      <button type="button" class="tab" role="tab" aria-selected="false">Waiting</button>
+    </div>
+
+    <article class="entry">
+      <div class="entry-top">
+        <span class="tag">Northwind Studio</span>
+        <span style="font-family:var(--font-mono); font-size:12px; color:var(--muted);">18m</span>
+      </div>
+      <h2>Send the Friday launch confirmation draft?</h2>
+      <p>Priya asked whether the spring showcase page can launch Friday with the updated speaker lineup.</p>
+      <div class="draft">Hi Priya, Friday at 10 AM works well on our side. The updated speaker cards are live on the preview link now, and we will publish once you give the final nod.</div>
+      <div class="actions">
+        <button type="button" class="btn btn-ink">Approve</button>
+        <button type="button" class="btn">Edit</button>
+        <button type="button" class="btn">Dismiss</button>
+      </div>
+    </article>
+
+    <article class="entry">
+      <div class="entry-top">
+        <span class="tag">Harbor Civic</span>
+        <span style="font-family:var(--font-mono); font-size:12px; color:var(--muted);">2h</span>
+      </div>
+      <h2>Approve moving impact metrics to slide 2?</h2>
+      <p>Sam reviewed the sponsor deck and asked to lead with community impact numbers before tiers.</p>
+      <div class="draft">Good call, Sam. Moving impact metrics to slide 2 sets the story before the tiers. We will reorder and send the fresh PDF shortly.</div>
+      <div class="actions">
+        <button type="button" class="btn btn-ink">Approve</button>
+        <button type="button" class="btn">Edit</button>
+        <button type="button" class="btn">Dismiss</button>
+      </div>
+    </article>
+  </main>
+
+  <script>
+    window.addEventListener("message", (e) => {
+      if (e.data && e.data.type === "set-theme") document.documentElement.dataset.theme = e.data.theme;
+    });
+  </script>
+</body>
+</html>

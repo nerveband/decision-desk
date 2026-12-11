@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Decision Desk for Paseo | Mobile-First Mockups</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: light dark;
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --bg: #f6f5f1;
+      --surface: #ffffff;
+      --control: #eceae3;
+      --border: rgba(24, 23, 20, 0.11);
+      --border-strong: rgba(24, 23, 20, 0.22);
+      --ink: #181714;
+      --muted: #605d56;
+      --accent: #125882;
+      --shadow: 0 2px 6px rgba(24, 23, 20, 0.06), 0 20px 48px rgba(24, 23, 20, 0.10);
+      --font-sans: "Instrument Sans", -apple-system, sans-serif;
+      --font-serif: "Newsreader", Georgia, serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #0f0f0e;
+      --surface: #181816;
+      --control: #242420;
+      --border: rgba(255, 255, 255, 0.10);
+      --border-strong: rgba(255, 255, 255, 0.22);
+      --ink: #f1f0eb;
+      --muted: #9f9b92;
+      --accent: #5bb0e5;
+      --shadow: 0 4px 12px rgba(0, 0, 0, 0.45), 0 24px 52px rgba(0, 0, 0, 0.40);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); font-family: var(--font-sans); font-size: 16px; line-height: 1.5; }
+    button, a { font-family: inherit; color: inherit; }
+    button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .wrap {
+      max-width: 1320px;
+      margin-inline: auto;
+      padding-block: 16px 36px;
+      padding-inline: clamp(16px, 2.5vw, 32px);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .topbar h1 {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-size: clamp(24px, 2.6vw, 32px);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+    }
+    .topbar p { margin: 2px 0 0; font-size: 15px; color: var(--muted); }
+
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn {
+      min-height: 44px;
+      padding-inline: 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: background-color 140ms var(--ease-out), transform 130ms var(--ease-out);
+    }
+    .btn:hover { background: var(--control); }
+    .btn:active { transform: scale(0.97); }
+    .btn-active { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+    .btn-active:hover { background: var(--ink); opacity: 0.9; }
+
+    .tablist {
+      display: flex;
+      gap: 4px;
+      border-block-end: 1px solid var(--border);
+      overflow-x: auto;
+    }
+    .tab {
+      position: relative;
+      min-height: 44px;
+      padding-inline: 14px;
+      border: 0;
+      background: transparent;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+      white-space: nowrap;
+      flex: none;
+    }
+    .tab[aria-selected="true"] { color: var(--ink); }
+    .tab[aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 8px 0;
+      border-block-end: 2px solid var(--ink);
+    }
+
+    /* Mobile-first phone presentation stage */
+    .stage-wrap {
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+
+    .phone-frame {
+      width: 390px;
+      max-width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 28px;
+      overflow: hidden;
+      box-shadow: var(--shadow);
+    }
+    .phone-frame.is-desktop {
+      width: 100%;
+      border-radius: 16px;
+    }
+    .phone-frame iframe {
+      display: block;
+      width: 100%;
+      height: 780px;
+      border: 0;
+      background: var(--surface);
+    }
+
+    dialog.notes {
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      background: var(--surface);
+      color: var(--ink);
+      padding: 22px;
+      max-width: 540px;
+      width: calc(100% - 32px);
+      max-height: 86dvh;
+      overflow-y: auto;
+      box-shadow: var(--shadow);
+    }
+    dialog.notes::backdrop { background: rgba(0, 0, 0, 0.5); }
+    .notes-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .notes-head h2 { margin: 0; font-size: 20px; }
+    .notes p, .notes li { font-size: 15px; color: var(--muted); }
+    .notes ul { padding-inline-start: 20px; display: flex; flex-direction: column; gap: 6px; }
+
+    @media (max-width: 480px) {
+      .phone-frame { width: 100%; border-radius: 16px; }
+      .phone-frame iframe { height: 74dvh; min-height: 580px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div>
+        <h1>Decision Desk for Paseo</h1>
+        <p>Mobile-first mockups with invented data. Actions relay to your orchestrator.</p>
+      </div>
+      <div class="controls">
+        <button type="button" class="btn btn-active" id="mobileBtn">Mobile (390px)</button>
+        <button type="button" class="btn" id="desktopBtn">Desktop</button>
+        <button type="button" class="btn" id="themeBtn">Dark</button>
+        <button type="button" class="btn" id="notesBtn">Notes</button>
+      </div>
+    </header>
+
+    <div class="tablist" role="tablist" aria-label="Visual directions">
+      <button type="button" class="tab" role="tab" aria-selected="true" data-src="decision-desk-mobile.html">Glasshouse Paper (Selected)</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-src="swiss-ledger-mobile.html">Swiss Ledger</button>
+    </div>
+
+    <section class="stage-wrap" aria-label="Interactive device preview">
+      <div class="phone-frame" id="frameBox">
+        <iframe id="previewFrame" src="decision-desk-mobile.html" title="Decision Desk mobile preview"></iframe>
+      </div>
+    </section>
+  </div>
+
+  <dialog class="notes" id="notesDialog">
+    <div class="notes-head">
+      <h2>Stack &amp; Mobile Architecture</h2>
+      <button type="button" class="btn" id="closeNotes">Close</button>
+    </div>
+    <p>Built exclusively on Paseo's cross-platform React Native plugin primitives and host UI kit (zero extra UI framework dependencies).</p>
+    <ul>
+      <li>Works natively on Paseo iOS, Android, web, and desktop using `addScreen`, `addSidebarHeaderItem`, `addSidebarView`, `addWorkspaceRowBadgeItem`, `Modal` bottom sheets, `ScrollView`, `TextInput`, `AgentChat`, and `addTheme`.</li>
+      <li>Thumb-reach Approve / Edit / Dismiss bar on compact screens (`>= 44px` tap targets, `>= 16px` body copy, zero hover-only controls).</li>
+      <li>Offline-tolerant reads via TanStack Query persistence cache and daemon last-good snapshot fallback.</li>
+      <li>All local data paths load at runtime from plugin settings or `~/.config/decision-desk/config.json`; zero private data in the public repository.</li>
+    </ul>
+  </dialog>
+
+  <script>
+    const frame = document.getElementById("previewFrame");
+    const box = document.getElementById("frameBox");
+    const mobileBtn = document.getElementById("mobileBtn");
+    const desktopBtn = document.getElementById("desktopBtn");
+    const themeBtn = document.getElementById("themeBtn");
+    let theme = "light";
+
+    function syncTheme() {
+      try { frame.contentWindow.postMessage({ type: "set-theme", theme }, "*"); } catch {}
+    }
+
+    frame.addEventListener("load", syncTheme);
+
+    document.querySelectorAll(".tab").forEach((t) => {
+      t.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach((x) => x.setAttribute("aria-selected", x === t ? "true" : "false"));
+        frame.src = t.dataset.src;
+      });
+    });
+
+    mobileBtn.addEventListener("click", () => {
+      box.classList.remove("is-desktop");
+      mobileBtn.classList.add("btn-active");
+      desktopBtn.classList.remove("btn-active");
+    });
+
+    desktopBtn.addEventListener("click", () => {
+      box.classList.add("is-desktop");
+      desktopBtn.classList.add("btn-active");
+      mobileBtn.classList.remove("btn-active");
+    });
+
+    themeBtn.addEventListener("click", () => {
+      theme = theme === "light" ? "dark" : "light";
+      document.documentElement.dataset.theme = theme;
+      themeBtn.textContent = theme === "light" ? "Dark" : "Light";
+      syncTheme();
+    });
+
+    const dlg = document.getElementById("notesDialog");
+    document.getElementById("notesBtn").addEventListener("click", () => dlg.showModal());
+    document.getElementById("closeNotes").addEventListener("click", () => dlg.close());
+  </script>
+</body>
+</html>
