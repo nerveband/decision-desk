@@ -1,7 +1,7 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, PanResponder, Pressable, Text, View } from "react-native";
+import { Animated, PanResponder, Platform, Pressable, Text, View } from "react-native";
 import type { DeskDeviceSettingsValues, DeskItem, InboxMessage } from "../../shared/contracts";
 import {
   ClientMonogram,
@@ -19,14 +19,36 @@ import {
   WorkingStatusBanner,
   type ChatModalTarget,
 } from "../motion";
-import { OriginBadgeStrip, originInputForInbox, originInputForItem } from "../origin-icons";
+import {
+  OriginBadgeStrip,
+  filterNonOriginTags,
+  originInputForInbox,
+  originInputForItem,
+} from "../origin-icons";
 
 export type DeckCardEntry =
   | { kind: "item"; id: string; item: DeskItem }
   | { kind: "inbox"; id: string; message: InboxMessage };
 
-const SWIPE_DISTANCE = 108;
-const SWIPE_VELOCITY = 0.55;
+const SWIPE_X_DISTANCE = 78;
+const SWIPE_X_FLICK_MIN = 32;
+const SWIPE_UP_DISTANCE = 64;
+const SWIPE_UP_FLICK_MIN = 28;
+const SWIPE_VELOCITY = 0.35;
+const USE_NATIVE_DRIVER = Platform.OS !== "web";
+
+const WEB_SWIPE_SURFACE_STYLE =
+  Platform.OS === "web"
+    ? ({ touchAction: "none", userSelect: "none", WebkitUserSelect: "none" } as Record<
+        string,
+        unknown
+      >)
+    : {};
+
+const WEB_DRAFT_SCROLL_STYLE =
+  Platform.OS === "web"
+    ? ({ touchAction: "pan-y", overscrollBehavior: "contain" } as Record<string, unknown>)
+    : {};
 
 export function TriageDeckView({
   entries,
@@ -34,6 +56,8 @@ export function TriageDeckView({
   theme,
   prefs,
   isMobile,
+  orchestratorId = null,
+  orchestratorName = null,
   onRelay,
   onArchiveEmail,
   onRetag,
@@ -42,12 +66,15 @@ export function TriageDeckView({
   onOpenDetail,
   onOpenContextMenu,
   onActiveEntryChange,
+  onDragStateChange,
 }: {
   entries: readonly DeckCardEntry[];
   hostId: string;
   theme: PluginHostProps["theme"];
   prefs: DeskDeviceSettingsValues;
   isMobile: boolean;
+  orchestratorId?: string | null;
+  orchestratorName?: string | null;
   onRelay: (target: RelayTarget) => void;
   onArchiveEmail: (target: ArchiveEmailTarget) => void;
   onRetag: (target: RetagTarget) => void;
@@ -56,6 +83,7 @@ export function TriageDeckView({
   onOpenDetail: (target: ContextMenuTarget) => void;
   onOpenContextMenu: (target: ContextMenuTarget) => void;
   onActiveEntryChange?: (entry: DeckCardEntry | null) => void;
+  onDragStateChange?: (dragging: boolean) => void;
 }) {
   const [skippedIds, setSkippedIds] = useState<string[]>([]);
   const [leftSwipeAction, setLeftSwipeAction] = useState<"skip" | "archive">("skip");
@@ -74,6 +102,7 @@ export function TriageDeckView({
       : current?.kind === "inbox"
         ? current.message.linkedAgentId
         : null;
+  const effectiveChatAgentId = currentAgentId ?? orchestratorId ?? null;
   const currentFallbackStatus = current?.kind === "item" ? current.item.agentStatus : null;
   const liveStatus = useLiveAgentStatus(currentAgentId, hostId, currentFallbackStatus);
   const isWorking = Boolean(
@@ -88,9 +117,30 @@ export function TriageDeckView({
   const isWorkingRef = useRef(isWorking);
   const leftModeRef = useRef(leftSwipeAction);
   const dragStartCardIdRef = useRef<string | null>(null);
+  const dragMovedRef = useRef(false);
+  const lastDragEndRef = useRef(0);
+  const draftTouchingRef = useRef(false);
+  const webDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    lastTime: number;
+    vx: number;
+    vy: number;
+    active: boolean;
+    startedInDraft: boolean;
+  } | null>(null);
+  const onDragStateChangeRef = useRef(onDragStateChange);
+  const triggerApproveRef = useRef<(entry: DeckCardEntry) => void>(() => {});
+  const triggerArchiveRef = useRef<(entry: DeckCardEntry) => void>(() => {});
+  const triggerChatOrEditRef = useRef<(entry: DeckCardEntry) => void>(() => {});
+
   currentRef.current = current;
   isWorkingRef.current = isWorking;
   leftModeRef.current = leftSwipeAction;
+  onDragStateChangeRef.current = onDragStateChange;
 
   useEffect(() => {
     onActiveEntryChange?.(current);
@@ -99,10 +149,12 @@ export function TriageDeckView({
   useEffect(() => {
     return () => {
       onActiveEntryChange?.(null);
+      onDragStateChangeRef.current?.(false);
     };
   }, [onActiveEntryChange]);
 
   useEffect(() => {
+    pos.stopAnimation();
     pos.setValue({ x: 0, y: 0 });
   }, [current?.id, pos]);
 
@@ -207,7 +259,7 @@ export function TriageDeckView({
     }
   }
 
-  function triggerEditOrSteer(entry: DeckCardEntry) {
+  function triggerChatOrEdit(entry: DeckCardEntry) {
     if (entry.kind === "item") {
       const it = entry.item;
       if (it.agentId) {
@@ -217,20 +269,29 @@ export function TriageDeckView({
           clientName: it.clientName,
           fallbackStatus: it.agentStatus,
         });
-      } else {
-        onRelay({
-          action: "edit",
-          itemId: it.id,
-          clientName: it.clientName,
-          clientSlug: it.clientSlug,
-          title: it.title,
-          draft: it.draft,
-          account: it.sourceAccount,
-          threadId: it.sourceThreadId,
-          draftId: it.draftId,
-          hasDraft: Boolean(it.draft),
-        });
+        return;
       }
+      if (orchestratorId) {
+        onOpenChatModal({
+          agentId: orchestratorId,
+          title: orchestratorName ?? "Orchestrator",
+          clientName: it.clientName,
+          fallbackStatus: null,
+        });
+        return;
+      }
+      onRelay({
+        action: "edit",
+        itemId: it.id,
+        clientName: it.clientName,
+        clientSlug: it.clientSlug,
+        title: it.title,
+        draft: it.draft,
+        account: it.sourceAccount,
+        threadId: it.sourceThreadId,
+        draftId: it.draftId,
+        hasDraft: Boolean(it.draft),
+      });
     } else {
       const m = entry.message;
       if (m.linkedAgentId) {
@@ -240,117 +301,309 @@ export function TriageDeckView({
           clientName: m.clientName,
           fallbackStatus: null,
         });
-      } else {
-        onRelay({
-          action: m.draft ? "edit" : "draft_reply",
-          itemId: m.id,
-          clientName: m.clientName,
-          clientSlug: m.clientSlug,
-          title: m.subject,
-          draft: m.draft?.bodyText ?? null,
-          account: m.account,
-          threadId: m.threadId,
-          draftId: m.draft?.id,
-          channel: m.channel,
-          hasDraft: Boolean(m.draft),
-        });
+        return;
       }
+      if (orchestratorId) {
+        onOpenChatModal({
+          agentId: orchestratorId,
+          title: orchestratorName ?? "Orchestrator",
+          clientName: m.clientName,
+          fallbackStatus: null,
+        });
+        return;
+      }
+      onRelay({
+        action: m.draft ? "edit" : "draft_reply",
+        itemId: m.id,
+        clientName: m.clientName,
+        clientSlug: m.clientSlug,
+        title: m.subject,
+        draft: m.draft?.bodyText ?? null,
+        account: m.account,
+        threadId: m.threadId,
+        draftId: m.draft?.id,
+        channel: m.channel,
+        hasDraft: Boolean(m.draft),
+      });
     }
   }
 
-  function skipCurrent(entry: DeckCardEntry) {
+  triggerApproveRef.current = triggerApprove;
+  triggerArchiveRef.current = triggerArchiveOrDismiss;
+  triggerChatOrEditRef.current = triggerChatOrEdit;
+
+  function flyOutAndRun(dirX: number, dirY: number, onComplete: () => void) {
     Animated.timing(pos, {
-      toValue: { x: -340, y: 12 },
-      duration: 180,
-      useNativeDriver: false,
+      toValue: { x: dirX, y: dirY },
+      duration: 165,
+      useNativeDriver: USE_NATIVE_DRIVER,
     }).start(() => {
-      setSkippedIds((prev) => [...prev, entry.id]);
       pos.setValue({ x: 0, y: 0 });
+      onComplete();
     });
   }
 
-  function snapBack() {
+  function skipCurrent(entry: DeckCardEntry) {
+    flyOutAndRun(-380, 12, () => {
+      setSkippedIds((prev) => (prev.includes(entry.id) ? prev : [...prev, entry.id]));
+    });
+  }
+
+  function snapBack(vx = 0) {
     Animated.spring(pos, {
       toValue: { x: 0, y: 0 },
-      friction: 7,
-      tension: 85,
-      useNativeDriver: false,
+      velocity: vx,
+      friction: 9,
+      tension: 110,
+      useNativeDriver: USE_NATIVE_DRIVER,
     }).start();
   }
+
+  function finishDrag(dx: number, dy: number, vx: number, vy: number) {
+    onDragStateChangeRef.current?.(false);
+    draftTouchingRef.current = false;
+    const entry = currentRef.current;
+    const startedId = dragStartCardIdRef.current;
+    dragStartCardIdRef.current = null;
+    dragMovedRef.current = false;
+
+    if (!entry || (startedId && entry.id !== startedId)) {
+      snapBack(vx);
+      return;
+    }
+
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+
+    // Swipe right -> Approve (or Steer if agent is actively working)
+    if (
+      absX >= absY * 0.8 &&
+      (dx >= SWIPE_X_DISTANCE || (dx > SWIPE_X_FLICK_MIN && vx > SWIPE_VELOCITY))
+    ) {
+      if (isWorkingRef.current) {
+        snapBack(vx);
+        triggerChatOrEditRef.current(entry);
+        return;
+      }
+      flyOutAndRun(380, 14, () => triggerApproveRef.current(entry));
+      return;
+    }
+
+    // Swipe left -> Skip or Archive/Dismiss
+    if (
+      absX >= absY * 0.8 &&
+      (dx <= -SWIPE_X_DISTANCE || (dx < -SWIPE_X_FLICK_MIN && vx < -SWIPE_VELOCITY))
+    ) {
+      if (leftModeRef.current === "skip") {
+        skipCurrent(entry);
+      } else {
+        flyOutAndRun(-380, 14, () => triggerArchiveRef.current(entry));
+      }
+      return;
+    }
+
+    // Swipe up -> Live chat (or Orchestrator / Edit)
+    if (dy <= -SWIPE_UP_DISTANCE || (dy < -SWIPE_UP_FLICK_MIN && vy < -SWIPE_VELOCITY)) {
+      snapBack(0);
+      triggerChatOrEditRef.current(entry);
+      return;
+    }
+
+    snapBack(vx);
+  }
+
+  const finishDragRef = useRef(finishDrag);
+  finishDragRef.current = finishDrag;
 
   const panResponder = useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponder: (_, gs) =>
-          Math.abs(gs.dx) > 10 || (gs.dy < -14 && Math.abs(gs.dy) > Math.abs(gs.dx)),
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponderCapture: (_, gs) => {
+          if (Platform.OS === "web") return false;
+          if (gs.numberActiveTouches > 1) return false;
+          const absX = Math.abs(gs.dx);
+          const absY = Math.abs(gs.dy);
+          // Horizontal swipe always wins even over scrollable draft so left/right triage feels effortless
+          if (absX > 14 && absX > absY * 1.45) return true;
+          // Upward swipe wins outside the scrollable draft area so swipe-up opens chat cleanly
+          if (!draftTouchingRef.current && gs.dy < -14 && absY > absX * 1.2) return true;
+          return false;
+        },
+        onMoveShouldSetPanResponder: (_, gs) => {
+          if (Platform.OS === "web") return false;
+          if (gs.numberActiveTouches > 1) return false;
+          const absX = Math.abs(gs.dx);
+          const absY = Math.abs(gs.dy);
+          if (absX > 10 && absX > absY * 1.2) return true;
+          if (!draftTouchingRef.current && gs.dy < -12 && absY > absX * 1.1) return true;
+          return false;
+        },
+        onPanResponderTerminationRequest: () => false,
+        onShouldBlockNativeResponder: () => true,
         onPanResponderGrant: () => {
+          pos.stopAnimation();
           dragStartCardIdRef.current = currentRef.current?.id ?? null;
+          dragMovedRef.current = false;
+          onDragStateChangeRef.current?.(true);
         },
         onPanResponderMove: (_, gs) => {
-          // Apply gentle upward friction
-          const y = gs.dy < 0 ? gs.dy * 0.65 : gs.dy * 0.2;
+          if (gs.numberActiveTouches > 1) return;
+          if (Math.abs(gs.dx) > 6 || Math.abs(gs.dy) > 6) {
+            dragMovedRef.current = true;
+          }
+          // 1:1 horizontal tracking; responsive upward tracking; soft rubber-band resistance downward
+          const y = gs.dy < 0 ? gs.dy * 0.78 : Math.min(28, gs.dy * 0.14);
           pos.setValue({ x: gs.dx, y });
         },
         onPanResponderRelease: (_, gs) => {
-          const entry = currentRef.current;
-          const startedId = dragStartCardIdRef.current;
-          dragStartCardIdRef.current = null;
-          if (!entry || (startedId && entry.id !== startedId)) {
-            snapBack();
-            return;
+          if (dragMovedRef.current) {
+            lastDragEndRef.current = Date.now();
           }
-          // Swipe right -> Approve (locked if working!)
-          if (gs.dx >= SWIPE_DISTANCE || (gs.dx > 40 && gs.vx > SWIPE_VELOCITY)) {
-            if (isWorkingRef.current) {
-              snapBack();
-              triggerEditOrSteer(entry);
-              return;
-            }
-            snapBack();
-            triggerApprove(entry);
-            return;
-          }
-          // Swipe left -> Skip or Archive/Dismiss
-          if (gs.dx <= -SWIPE_DISTANCE || (gs.dx < -40 && gs.vx < -SWIPE_VELOCITY)) {
-            if (leftModeRef.current === "skip") {
-              skipCurrent(entry);
-            } else {
-              snapBack();
-              triggerArchiveOrDismiss(entry);
-            }
-            return;
-          }
-          // Swipe up -> Live chat / Edit
-          if (gs.dy <= -85 || (gs.dy < -40 && gs.vy < -SWIPE_VELOCITY)) {
-            snapBack();
-            triggerEditOrSteer(entry);
-            return;
-          }
-          snapBack();
+          finishDragRef.current(gs.dx, gs.dy, gs.vx, gs.vy);
         },
-        onPanResponderTerminate: () => snapBack(),
+        onPanResponderTerminate: () => {
+          onDragStateChangeRef.current?.(false);
+          draftTouchingRef.current = false;
+          dragStartCardIdRef.current = null;
+          dragMovedRef.current = false;
+          snapBack(0);
+        },
       }),
     [pos],
   );
 
+  // Direct pointer-capture drag handlers on Web/Mobile-Web/PWA so iOS Safari & Chrome touch swipes track 1:1
+  const webCardPointerHandlers =
+    Platform.OS === "web"
+      ? ({
+          onPointerDown: (e: {
+            pointerId: number;
+            clientX: number;
+            clientY: number;
+            button?: number;
+            isPrimary?: boolean;
+          }) => {
+            if (e.isPrimary === false || (typeof e.button === "number" && e.button > 0)) return;
+            const now = Date.now();
+            webDragRef.current = {
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+              lastX: e.clientX,
+              lastY: e.clientY,
+              lastTime: now,
+              vx: 0,
+              vy: 0,
+              active: false,
+              startedInDraft: draftTouchingRef.current,
+            };
+          },
+          onPointerMove: (e: {
+            pointerId: number;
+            clientX: number;
+            clientY: number;
+            currentTarget?: { setPointerCapture?: (id: number) => void };
+          }) => {
+            const st = webDragRef.current;
+            if (!st || st.pointerId !== e.pointerId) return;
+            const dx = e.clientX - st.startX;
+            const dy = e.clientY - st.startY;
+            const absX = Math.abs(dx);
+            const absY = Math.abs(dy);
+
+            if (!st.active) {
+              const horiz = st.startedInDraft
+                ? absX > 14 && absX > absY * 1.45
+                : absX > 10 && absX > absY * 1.15;
+              const up = !st.startedInDraft && dy < -12 && absY > absX * 1.15;
+              if (!horiz && !up) return;
+              st.active = true;
+              dragMovedRef.current = true;
+              dragStartCardIdRef.current = currentRef.current?.id ?? null;
+              pos.stopAnimation();
+              onDragStateChangeRef.current?.(true);
+              try {
+                e.currentTarget?.setPointerCapture?.(e.pointerId);
+              } catch {}
+            }
+
+            const now = Date.now();
+            const dt = Math.max(8, now - st.lastTime);
+            st.vx = (e.clientX - st.lastX) / dt;
+            st.vy = (e.clientY - st.lastY) / dt;
+            st.lastX = e.clientX;
+            st.lastY = e.clientY;
+            st.lastTime = now;
+
+            const y = dy < 0 ? dy * 0.78 : Math.min(28, dy * 0.14);
+            pos.setValue({ x: dx, y });
+          },
+          onPointerUp: (e: {
+            pointerId: number;
+            clientX: number;
+            clientY: number;
+            currentTarget?: { releasePointerCapture?: (id: number) => void };
+          }) => {
+            const st = webDragRef.current;
+            if (!st || st.pointerId !== e.pointerId) return;
+            webDragRef.current = null;
+            if (!st.active) {
+              draftTouchingRef.current = false;
+              return;
+            }
+            try {
+              e.currentTarget?.releasePointerCapture?.(e.pointerId);
+            } catch {}
+            lastDragEndRef.current = Date.now();
+            const dx = e.clientX - st.startX;
+            const dy = e.clientY - st.startY;
+            finishDragRef.current(dx, dy, st.vx, st.vy);
+          },
+          onPointerCancel: (e: {
+            pointerId: number;
+            currentTarget?: { releasePointerCapture?: (id: number) => void };
+          }) => {
+            const st = webDragRef.current;
+            if (!st || st.pointerId !== e.pointerId) return;
+            webDragRef.current = null;
+            if (st.active) {
+              try {
+                e.currentTarget?.releasePointerCapture?.(e.pointerId);
+              } catch {}
+              onDragStateChangeRef.current?.(false);
+              dragStartCardIdRef.current = null;
+              dragMovedRef.current = false;
+              snapBack(0);
+            }
+            draftTouchingRef.current = false;
+          },
+        } as Record<string, unknown>)
+      : {};
+
   const rotate = pos.x.interpolate({
     inputRange: [-220, 0, 220],
-    outputRange: ["-9deg", "0deg", "9deg"],
+    outputRange: ["-7deg", "0deg", "7deg"],
     extrapolate: "clamp",
   });
   const approveOpacity = pos.x.interpolate({
-    inputRange: [24, 110],
+    inputRange: [20, 82],
     outputRange: [0, 1],
     extrapolate: "clamp",
   });
   const leftOpacity = pos.x.interpolate({
-    inputRange: [-110, -24],
+    inputRange: [-82, -20],
     outputRange: [1, 0],
     extrapolate: "clamp",
   });
   const upOpacity = pos.y.interpolate({
-    inputRange: [-90, -24],
+    inputRange: [-68, -18],
     outputRange: [1, 0],
+    extrapolate: "clamp",
+  });
+  const nextCardScale = pos.x.interpolate({
+    inputRange: [-140, 0, 140],
+    outputRange: [0.99, 0.96, 0.99],
     extrapolate: "clamp",
   });
 
@@ -402,7 +655,7 @@ export function TriageDeckView({
     : `${current.message.fromName}: ${current.message.snippet}`;
   const question = isItem ? current.item.question : null;
   const draftText = isItem ? current.item.draft : current.message.draft?.bodyText ?? null;
-  const tags = isItem ? current.item.tags : current.message.tags;
+  const tags = filterNonOriginTags(isItem ? current.item.tags : current.message.tags);
   const age = formatRelativeAge(isItem ? current.item.timestamp : current.message.receivedAt);
   const pillColor = isWorking
     ? theme.colors.statusSuccess
@@ -424,8 +677,36 @@ export function TriageDeckView({
       ? { kind: "item", item: current.item }
       : { kind: "inbox", message: current.message };
 
+  function handleTapReadDetails() {
+    if (Date.now() - lastDragEndRef.current < 240) return;
+    onOpenDetail(contextTarget);
+  }
+
+  const draftPointerProps =
+    Platform.OS === "web"
+      ? ({
+          onPointerDown: () => {
+            draftTouchingRef.current = true;
+          },
+          onPointerUp: () => {
+            draftTouchingRef.current = false;
+          },
+          onPointerCancel: () => {
+            draftTouchingRef.current = false;
+          },
+        } as Record<string, unknown>)
+      : {};
+
   return (
-    <View style={{ width: "100%", maxWidth: 660, alignSelf: "center", gap: 14 }}>
+    <View
+      style={{
+        width: "100%",
+        maxWidth: 660,
+        alignSelf: "center",
+        gap: 12,
+        overflow: "hidden",
+      }}
+    >
       {/* Deck top status + swipe behavior toggle */}
       <View
         style={{
@@ -444,15 +725,16 @@ export function TriageDeckView({
           <Pressable
             accessibilityRole="button"
             onPress={() => setLeftSwipeAction((m) => (m === "skip" ? "archive" : "skip"))}
-            style={{
-              minHeight: 34,
-              paddingHorizontal: 10,
+            style={({ pressed }) => ({
+              minHeight: 40,
+              paddingHorizontal: 12,
               borderRadius: 999,
               backgroundColor: theme.colors.surface1,
               borderWidth: 1,
               borderColor: theme.colors.border,
               justifyContent: "center",
-            }}
+              opacity: pressed ? 0.8 : 1,
+            })}
           >
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
               Left swipe: {leftSwipeAction === "skip" ? "Skip" : "Archive"}
@@ -463,15 +745,16 @@ export function TriageDeckView({
               accessibilityRole="button"
               accessibilityLabel="Undo last skip"
               onPress={() => setSkippedIds((prev) => prev.slice(0, -1))}
-              style={{
-                minHeight: 34,
-                paddingHorizontal: 10,
+              style={({ pressed }) => ({
+                minHeight: 40,
+                paddingHorizontal: 12,
                 borderRadius: 999,
                 backgroundColor: theme.colors.surface2,
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 4,
-              }}
+                gap: 5,
+                opacity: pressed ? 0.8 : 1,
+              })}
             >
               <Icon name="RotateCcw" size={13} color={theme.colors.foreground} />
               <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
@@ -482,32 +765,43 @@ export function TriageDeckView({
         </View>
       </View>
 
-      {/* Stacked physics deck */}
-      <View style={{ position: "relative", paddingBottom: nextUp ? 16 : 0 }}>
-        {/* Next card peeking underneath for physical deck depth */}
+      {/* Stacked Deck Card Stage (strict overflow clip prevents any sideways screen wobble!) */}
+      <View
+        style={{
+          position: "relative",
+          overflow: "hidden",
+          paddingTop: 6,
+          paddingBottom: 14,
+          paddingHorizontal: 2,
+        }}
+      >
         {nextUp ? (
-          <View
+          <Animated.View
             pointerEvents="none"
             style={{
               position: "absolute",
+              top: 16,
               left: 12,
               right: 12,
-              top: 14,
-              bottom: 0,
+              bottom: 6,
               borderRadius: 20,
               backgroundColor: theme.colors.surface2,
               borderWidth: 1,
               borderColor: theme.colors.border,
               opacity: 0.72,
+              transform: [{ scale: nextCardScale }],
             }}
           />
         ) : null}
 
         <Animated.View
-          {...panResponder.panHandlers}
-          style={{
-            transform: [{ translateX: pos.x }, { translateY: pos.y }, { rotate }],
-          }}
+          {...(Platform.OS === "web" ? webCardPointerHandlers : panResponder.panHandlers)}
+          style={[
+            {
+              transform: [{ translateX: pos.x }, { translateY: pos.y }, { rotate }],
+            },
+            WEB_SWIPE_SURFACE_STYLE,
+          ]}
         >
           <ContextTriggerBox onOpenMenu={() => onOpenContextMenu(contextTarget)}>
             <View
@@ -553,7 +847,9 @@ export function TriageDeckView({
                   borderRadius: 10,
                   borderWidth: 2,
                   borderColor:
-                    leftSwipeAction === "skip" ? theme.colors.statusWarning : theme.colors.statusDanger,
+                    leftSwipeAction === "skip"
+                      ? theme.colors.statusWarning
+                      : theme.colors.statusDanger,
                   backgroundColor: theme.colors.surface0,
                   opacity: leftOpacity,
                 }}
@@ -589,19 +885,19 @@ export function TriageDeckView({
                 }}
               >
                 <Text style={{ color: theme.colors.accent, fontSize: 13, fontWeight: "700" }}>
-                  OPEN LIVE CHAT / EDIT
+                  {effectiveChatAgentId ? "OPEN LIVE CHAT" : "EDIT DRAFT"}
                 </Text>
               </Animated.View>
 
-              {/* Card header */}
+              {/* Card header (44px+ hit targets for Client, Chat, and Full Details) */}
               <View
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  gap: 10,
-                  paddingHorizontal: 18,
-                  paddingVertical: 12,
+                  gap: 8,
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
                   backgroundColor: theme.colors.surface2,
                   borderBottomWidth: 1,
                   borderColor: theme.colors.border,
@@ -609,6 +905,7 @@ export function TriageDeckView({
               >
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel={`Change client tag for ${clientName}`}
                   onPress={() =>
                     onRetag({
                       itemId: current.id,
@@ -619,12 +916,25 @@ export function TriageDeckView({
                       threadId: isItem ? current.item.sourceThreadId : current.message.threadId,
                     })
                   }
-                  style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}
+                  style={({ pressed }) => ({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                    flex: 1,
+                    minWidth: 0,
+                    minHeight: 44,
+                    opacity: pressed ? 0.75 : 1,
+                  })}
                 >
                   <ClientMonogram monogram={monogram} theme={theme} size={26} />
                   <Text
                     numberOfLines={1}
-                    style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}
+                    style={{
+                      color: theme.colors.foreground,
+                      fontSize: 14,
+                      fontWeight: "600",
+                      flexShrink: 1,
+                    }}
                   >
                     {clientName}
                   </Text>
@@ -634,112 +944,267 @@ export function TriageDeckView({
                     </Text>
                   ) : null}
                 </Pressable>
+
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <StatePill label={pillText} color={pillColor} working={isWorking} theme={theme} />
+                  {!isMobile ? (
+                    <StatePill label={pillText} color={pillColor} working={isWorking} theme={theme} />
+                  ) : null}
+
+                  {effectiveChatAgentId ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Open live chat"
+                      onPress={() => triggerChatOrEdit(current)}
+                      style={({ pressed }) => ({
+                        minHeight: 44,
+                        paddingHorizontal: 10,
+                        borderRadius: 10,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 5,
+                        backgroundColor: isWorking ? theme.colors.accent : theme.colors.surface1,
+                        borderWidth: 1,
+                        borderColor: isWorking ? theme.colors.accent : theme.colors.border,
+                        opacity: pressed ? 0.8 : 1,
+                      })}
+                    >
+                      <Icon
+                        name="MessageSquare"
+                        size={15}
+                        color={isWorking ? "#FFFFFF" : theme.colors.accent}
+                      />
+                      <Text
+                        style={{
+                          color: isWorking ? "#FFFFFF" : theme.colors.foreground,
+                          fontSize: 13,
+                          fontWeight: "600",
+                        }}
+                      >
+                        {isWorking ? "Steer" : "Chat"}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Open full details"
                     onPress={() => onOpenDetail(contextTarget)}
-                    style={{
-                      width: 32,
-                      height: 32,
-                      borderRadius: 8,
+                    style={({ pressed }) => ({
+                      minWidth: 44,
+                      minHeight: 44,
+                      paddingHorizontal: 10,
+                      borderRadius: 10,
                       alignItems: "center",
                       justifyContent: "center",
                       backgroundColor: theme.colors.surface1,
-                    }}
+                      borderWidth: 1,
+                      borderColor: theme.colors.border,
+                      opacity: pressed ? 0.8 : 1,
+                    })}
                   >
-                    <Icon name="Maximize2" size={14} color={theme.colors.foregroundMuted} />
+                    <Icon name="Maximize2" size={16} color={theme.colors.foreground} />
                   </Pressable>
                 </View>
               </View>
 
-              {/* Card body */}
-              <View style={{ padding: isMobile ? 18 : 24, gap: 14 }}>
-                <View style={{ gap: 8 }}>
+              {/* Card body: Tapping summary opens full Details; Draft scrolls smoothly inside! */}
+              <View style={{ padding: isMobile ? 16 : 22, gap: 12 }}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Read full details for ${title}`}
+                  onPress={handleTapReadDetails}
+                  style={({ pressed }) => ({
+                    gap: 10,
+                    opacity: pressed ? 0.86 : 1,
+                  })}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <OriginBadgeStrip
+                      input={
+                        isItem ? originInputForItem(current.item) : originInputForInbox(current.message)
+                      }
+                      theme={theme}
+                      mode="labeled"
+                    />
+                    {isMobile ? (
+                      <StatePill label={pillText} color={pillColor} working={isWorking} theme={theme} />
+                    ) : null}
+                  </View>
+
                   <Text
                     style={{
                       color: theme.colors.foreground,
-                      fontSize: isMobile ? 21 : 24,
+                      fontSize: isMobile ? 20 : 23,
                       fontWeight: "600",
-                      lineHeight: isMobile ? 27 : 31,
+                      lineHeight: isMobile ? 26 : 30,
                     }}
                   >
                     {title}
                   </Text>
-                  <OriginBadgeStrip
-                    input={
-                      isItem ? originInputForItem(current.item) : originInputForInbox(current.message)
-                    }
-                    theme={theme}
-                    mode="labeled"
-                  />
-                  {prefs.showThreadTags ? <TagPillRow tags={tags} theme={theme} /> : null}
-                </View>
+
+                  {prefs.showThreadTags && tags.length > 0 ? (
+                    <TagPillRow tags={tags} theme={theme} />
+                  ) : null}
+
+                  {prefs.showRefresher && refresher.trim() !== title.trim() ? (
+                    <Text
+                      numberOfLines={3}
+                      style={{ color: theme.colors.foregroundMuted, fontSize: 15, lineHeight: 22 }}
+                    >
+                      {refresher}
+                    </Text>
+                  ) : null}
+
+                  {question ? (
+                    <Text
+                      style={{
+                        color: theme.colors.foreground,
+                        fontSize: 15,
+                        fontWeight: "600",
+                        lineHeight: 22,
+                      }}
+                    >
+                      {question}
+                    </Text>
+                  ) : null}
+                </Pressable>
 
                 {isWorking ? (
                   <WorkingStatusBanner
                     theme={theme}
-                    onSteer={() => triggerEditOrSteer(current)}
+                    onSteer={() => triggerChatOrEdit(current)}
                   />
                 ) : null}
 
-                {prefs.showRefresher && refresher.trim() !== title.trim() ? (
-                  <Text
-                    numberOfLines={4}
-                    style={{ color: theme.colors.foregroundMuted, fontSize: 16, lineHeight: 23 }}
-                  >
-                    {refresher}
-                  </Text>
-                ) : null}
-
-                {question ? (
-                  <Text
-                    style={{
-                      color: theme.colors.foreground,
-                      fontSize: 16,
-                      fontWeight: "600",
-                      lineHeight: 23,
-                    }}
-                  >
-                    {question}
-                  </Text>
-                ) : null}
-
+                {/* Independently scrollable full word-for-word draft (never truncated!) */}
                 {prefs.showDraftInline && draftText ? (
                   <View
+                    {...draftPointerProps}
+                    onTouchStart={() => {
+                      draftTouchingRef.current = true;
+                    }}
+                    onTouchEnd={() => {
+                      draftTouchingRef.current = false;
+                    }}
+                    onTouchCancel={() => {
+                      draftTouchingRef.current = false;
+                    }}
                     style={{
-                      padding: 14,
                       borderRadius: 12,
                       backgroundColor: theme.colors.surface0,
                       borderWidth: 1,
                       borderColor: theme.colors.border,
-                      gap: 6,
+                      overflow: "hidden",
                     }}
                   >
-                    <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
-                      Word-for-word outgoing draft
-                    </Text>
-                    <Text
-                      numberOfLines={8}
-                      style={{ color: theme.colors.foreground, fontSize: 15, lineHeight: 22 }}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Expand full draft and source email"
+                      onPress={handleTapReadDetails}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        paddingHorizontal: 13,
+                        paddingVertical: 9,
+                        borderBottomWidth: 1,
+                        borderColor: theme.colors.border,
+                        backgroundColor: theme.colors.surface2,
+                      }}
                     >
-                      {draftText}
-                    </Text>
+                      <Text
+                        style={{
+                          color: theme.colors.foregroundMuted,
+                          fontSize: 12,
+                          fontWeight: "600",
+                        }}
+                      >
+                        Word-for-word draft · scroll to read
+                      </Text>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                        <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>
+                          Full view
+                        </Text>
+                        <Icon name="ChevronRight" size={13} color={theme.colors.accent} />
+                      </View>
+                    </Pressable>
+
+                    <ScrollView
+                      nestedScrollEnabled
+                      showsVerticalScrollIndicator
+                      style={[
+                        { maxHeight: isMobile ? 195 : 250 },
+                        WEB_DRAFT_SCROLL_STYLE,
+                      ]}
+                      contentContainerStyle={{ padding: 13 }}
+                    >
+                      <Text
+                        selectable
+                        style={{
+                          color: theme.colors.foreground,
+                          fontSize: 15,
+                          lineHeight: 22,
+                        }}
+                      >
+                        {draftText}
+                      </Text>
+                    </ScrollView>
                   </View>
                 ) : null}
 
-                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-                  Swipe right to approve, left to {leftSwipeAction}, up for chat/edit, or right-click for all actions.
-                </Text>
+                {/* Clear tap affordance for reading details + swipe-up chat cue */}
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    paddingTop: 2,
+                  }}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Read full details"
+                    onPress={handleTapReadDetails}
+                    style={({ pressed }) => ({
+                      minHeight: 40,
+                      paddingHorizontal: 10,
+                      borderRadius: 9,
+                      backgroundColor: theme.colors.surface2,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 5,
+                      opacity: pressed ? 0.78 : 1,
+                    })}
+                  >
+                    <Icon name="FileText" size={14} color={theme.colors.foregroundMuted} />
+                    <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
+                      Read full details
+                    </Text>
+                  </Pressable>
+
+                  <Text
+                    numberOfLines={1}
+                    style={{ color: theme.colors.foregroundMuted, fontSize: 12, flexShrink: 1 }}
+                  >
+                    Swipe ← {leftSwipeAction} · → approve · ↑ chat
+                  </Text>
+                </View>
               </View>
             </View>
           </ContextTriggerBox>
         </Animated.View>
       </View>
 
-      {/* Tactile action bar beneath deck (works great on desktop mouse + mobile thumbs) */}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center" }}>
+      {/* Tactile action bar beneath deck (44px+ buttons, works seamlessly on phone thumbs & desktop) */}
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          gap: 8,
+          justifyContent: "center",
+        }}
+      >
         <DeskButton
           label="Skip"
           icon="SkipForward"
@@ -753,13 +1218,21 @@ export function TriageDeckView({
           onPress={() => triggerArchiveOrDismiss(current)}
         />
         <DeskButton
-          label={currentAgentId ? "Chat / Steer" : "Edit"}
+          label={effectiveChatAgentId ? (currentAgentId ? "Chat" : "Boss chat") : "Edit"}
           icon="MessageSquare"
           theme={theme}
-          onPress={() => triggerEditOrSteer(current)}
+          onPress={() => triggerChatOrEdit(current)}
         />
         <DeskButton
-          label={isWorking ? "Working..." : draftText ? "Approve & send" : isItem ? "Approve" : "Start task"}
+          label={
+            isWorking
+              ? "Working..."
+              : draftText
+                ? "Approve"
+                : isItem
+                  ? "Approve"
+                  : "Start task"
+          }
           icon={isWorking ? "Loader" : "Check"}
           primary
           disabled={isWorking}

@@ -177,9 +177,11 @@ export function buildPwaLoginHtml(errorMessage?: string): string {
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="robots" content="noindex,nofollow" />
-  <meta name="theme-color" content="#f8f7f4" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f8f7f4" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#131312" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Decision Desk" />
   <link rel="manifest" href="/manifest.webmanifest" />
@@ -223,9 +225,11 @@ export function buildPwaAppHtml(opts: { paseoUrl: string; authEnabled: boolean }
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="robots" content="noindex,nofollow" />
-  <meta name="theme-color" content="#f8f7f4" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f8f7f4" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#131312" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Decision Desk" />
@@ -273,14 +277,33 @@ export function buildPwaAppHtml(opts: { paseoUrl: string; authEnabled: boolean }
     html, body {
       margin: 0;
       padding: 0;
+      min-height: 100dvh;
       background: var(--bg);
       color: var(--ink);
       font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-text-size-adjust: 100%;
+      overscroll-behavior: none;
       overflow-x: hidden;
     }
     button, input, textarea, select {
       font: inherit;
       color: inherit;
+    }
+    input, textarea, select {
+      font-size: 16px;
+    }
+    button, a, [role="button"], .tab, .row {
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+    button:active:not(:disabled), .btn:active, .tab:active, .row:active {
+      transform: scale(0.97);
+    }
+    .draft-box, .card {
+      overscroll-behavior: contain;
     }
     .app {
       max-width: 1260px;

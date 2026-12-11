@@ -273,8 +273,12 @@ export function DeskTooltip({
   }
 
   const hoverProps = {
-    onMouseEnter: handleHoverIn,
+    onMouseEnter: (e: { pointerType?: string }) => {
+      if (e?.pointerType === "touch") return;
+      handleHoverIn();
+    },
     onMouseLeave: handleHoverOut,
+    onTouchStart: handleHoverOut,
   } as Record<string, unknown>;
 
   return (

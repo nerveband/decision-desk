@@ -1,7 +1,7 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import type { DeskItem } from "../shared/contracts";
 import {
   ArchiveConfirmModal,
@@ -249,7 +249,10 @@ export function ClientSpaceScreen({
 
   return (
     <View
-      style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
+      style={[
+        { flex: 1, backgroundColor: theme.colors.surface0, overflow: "hidden" },
+        Platform.OS === "web" ? ({ overscrollBehavior: "none" } as Record<string, unknown>) : {},
+      ]}
       onLayout={(e) => {
         const w = Math.round(e.nativeEvent.layout.width);
         if (w > 0 && Math.abs(w - containerWidth) > 8) {
@@ -258,6 +261,11 @@ export function ClientSpaceScreen({
       }}
     >
       <ScrollView
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
+        bounces={false}
+        overScrollMode="never"
+        showsHorizontalScrollIndicator={false}
         style={{ flex: 1 }}
         contentContainerStyle={{
           paddingHorizontal: isMobile ? 16 : isWide ? 36 : 24,
@@ -438,7 +446,10 @@ export function ClientSpaceScreen({
                     message={msg}
                     selected={selectedInbox?.id === msg.id}
                     handedOff={Boolean(handedOff[msg.id])}
-                    showTags={prefs.showThreadTags}
+                    showTags={prefs.showListTags}
+                    showTimes={prefs.showListTimes}
+                    showOriginIcons={prefs.showListOriginIcons}
+                    showClientName={prefs.showListClientName}
                     theme={theme}
                     onPress={() => setSelectedInboxId(msg.id)}
                   />
@@ -526,7 +537,10 @@ export function ClientSpaceScreen({
                     selected={selectedItem?.id === item.id}
                     handedOff={Boolean(handedOff[item.id])}
                     hostId={host.id}
-                    showTags={prefs.showThreadTags}
+                    showTags={prefs.showListTags}
+                    showTimes={prefs.showListTimes}
+                    showOriginIcons={prefs.showListOriginIcons}
+                    showClientName={prefs.showListClientName}
                     theme={theme}
                     onPress={() => setSelectedId(item.id)}
                   />

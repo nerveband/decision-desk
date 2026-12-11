@@ -74,6 +74,9 @@ export function InboxQueueRow({
   selected,
   handedOff,
   showTags = false,
+  showTimes = true,
+  showOriginIcons = true,
+  showClientName = true,
   theme,
   onPress,
   onOpenContextMenu,
@@ -82,12 +85,24 @@ export function InboxQueueRow({
   selected: boolean;
   handedOff: boolean;
   showTags?: boolean;
+  showTimes?: boolean;
+  showOriginIcons?: boolean;
+  showClientName?: boolean;
   theme: PluginHostProps["theme"];
   onPress: () => void;
   onOpenContextMenu?: () => void;
 }) {
   const dotColor = handedOff ? theme.colors.statusSuccess : inboxBucketColor(message, theme);
-  const age = formatRelativeAge(message.receivedAt);
+  const age = showTimes ? formatRelativeAge(message.receivedAt) : "";
+
+  const subParts: string[] = [];
+  if (showClientName) subParts.push(message.fromName, message.clientName);
+  if (showTags) {
+    const cleanTags = filterNonOriginTags(message.tags).slice(0, 2);
+    if (cleanTags.length > 0) subParts.push(...cleanTags);
+  }
+  const subText = subParts.join(" · ");
+  const hasSubRow = showOriginIcons || subText.length > 0;
 
   return (
     <ContextTriggerBox onOpenMenu={onOpenContextMenu}>
@@ -100,9 +115,9 @@ export function InboxQueueRow({
           flexDirection: "row",
           alignItems: "center",
           gap: 10,
-          minHeight: 58,
+          minHeight: hasSubRow ? 56 : 46,
           paddingHorizontal: 12,
-          paddingVertical: 10,
+          paddingVertical: hasSubRow ? 10 : 8,
           borderRadius: 12,
           backgroundColor: selected
             ? theme.colors.surface2
@@ -126,24 +141,27 @@ export function InboxQueueRow({
         >
           {message.subject}
         </Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
-          <OriginBadgeStrip input={originInputForInbox(message)} theme={theme} mode="compact" />
-          <Text
-            numberOfLines={1}
-            style={{
-              color: theme.colors.foregroundMuted,
-              fontSize: 13,
-              lineHeight: 18,
-              flex: 1,
-              minWidth: 0,
-            }}
-          >
-            {message.fromName} · {message.clientName}
-            {showTags && filterNonOriginTags(message.tags).length > 0
-              ? ` · ${filterNonOriginTags(message.tags).slice(0, 2).join(" · ")}`
-              : ""}
-          </Text>
-        </View>
+        {hasSubRow ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+            {showOriginIcons ? (
+              <OriginBadgeStrip input={originInputForInbox(message)} theme={theme} mode="compact" />
+            ) : null}
+            {subText ? (
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: theme.colors.foregroundMuted,
+                  fontSize: 13,
+                  lineHeight: 18,
+                  flex: 1,
+                  minWidth: 0,
+                }}
+              >
+                {subText}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
       </View>
       {age ? (
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{age}</Text>
@@ -610,7 +628,11 @@ export function InboxMessageCard({
           {canEmbedChat ? (
             <DeskButton
               label={
-                onOpenChatModal && (prefs.chatPlacement === "modal" || chatDocked || prefs.chatPlacement === "column")
+                onOpenChatModal &&
+                (layout.compact ||
+                  prefs.chatPlacement === "modal" ||
+                  chatDocked ||
+                  prefs.chatPlacement === "column")
                   ? isWorkingLive
                     ? "Steer in chat"
                     : "Open chat"
@@ -627,7 +649,10 @@ export function InboxMessageCard({
                 if (
                   onOpenChatModal &&
                   message.linkedAgentId &&
-                  (prefs.chatPlacement === "modal" || chatDocked || prefs.chatPlacement === "column")
+                  (layout.compact ||
+                    prefs.chatPlacement === "modal" ||
+                    chatDocked ||
+                    prefs.chatPlacement === "column")
                 ) {
                   onOpenChatModal({
                     agentId: message.linkedAgentId,

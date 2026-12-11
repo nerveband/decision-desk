@@ -567,7 +567,7 @@ export type WorkspaceBadgeMode = z.infer<typeof WorkspaceBadgeModeSchema>;
 export const deskDeviceSettings = defineSettings({
   id: "preferences",
   scope: "device",
-  version: 7,
+  version: 8,
   schema: z.object({
     defaultSection: DeskSectionSchema.default("needs-you"),
     viewMode: DeskViewModeSchema.default("split"),
@@ -582,6 +582,10 @@ export const deskDeviceSettings = defineSettings({
     workspaceBadgeMode: WorkspaceBadgeModeSchema.default("actionable-only"),
     chatFooterMode: ChatFooterModeSchema.default("actionable-only"),
     showInboxSidebarRow: z.boolean().default(false),
+    showListTimes: z.boolean().default(true),
+    showListTags: z.boolean().default(false),
+    showListOriginIcons: z.boolean().default(true),
+    showListClientName: z.boolean().default(true),
     showThreadTags: z.boolean().default(true),
     showRefresher: z.boolean().default(true),
     showDraftInline: z.boolean().default(true),

@@ -1,7 +1,7 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, PanResponder, Pressable, Text, View } from "react-native";
+import { Animated, PanResponder, Platform, Pressable, Text, View } from "react-native";
 import type {
   CanvasNote,
   CanvasNoteColor,
@@ -218,18 +218,26 @@ function DraggableCanvasNode({
   return (
     <Animated.View
       {...panResponder.panHandlers}
-      style={{
-        position: "absolute",
-        left: 0,
-        top: 0,
-        width: CARD_W,
-        zIndex: dragging ? 999 : zOrder,
-        transform: [
-          { translateX: animPos.x },
-          { translateY: animPos.y },
-          { scale: dragging ? 1.02 : 1 },
-        ],
-      }}
+      style={[
+        {
+          position: "absolute",
+          left: 0,
+          top: 0,
+          width: CARD_W,
+          zIndex: dragging ? 999 : zOrder,
+          transform: [
+            { translateX: animPos.x },
+            { translateY: animPos.y },
+            { scale: dragging ? 1.02 : 1 },
+          ],
+        },
+        Platform.OS === "web"
+          ? ({ touchAction: "none", userSelect: "none", WebkitUserSelect: "none" } as Record<
+              string,
+              unknown
+            >)
+          : {},
+      ]}
     >
       <ContextTriggerBox onOpenMenu={onOpenContextMenu}>
         <Pressable
@@ -475,16 +483,24 @@ function DraggableStickyNote({
         {/* Note drag header + color swatches + delete */}
         <View
           {...headerPan.panHandlers}
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            paddingHorizontal: 10,
-            paddingVertical: 7,
-            backgroundColor: palette.header,
-            borderBottomWidth: 1,
-            borderColor: palette.border,
-          }}
+          style={[
+            {
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              paddingHorizontal: 10,
+              paddingVertical: 7,
+              backgroundColor: palette.header,
+              borderBottomWidth: 1,
+              borderColor: palette.border,
+            },
+            Platform.OS === "web"
+              ? ({ touchAction: "none", userSelect: "none", WebkitUserSelect: "none" } as Record<
+                  string,
+                  unknown
+                >)
+              : {},
+          ]}
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
             <Icon name="GripVertical" size={13} color={palette.ink} />
@@ -601,6 +617,7 @@ export function SpatialCanvasView({
   onOpenContextMenu,
   onOpenChatModal,
   onTextInputFocusChange,
+  onDragStateChange,
 }: {
   entries: readonly CanvasCardEntry[];
   canvasState: NonNullable<DeskSnapshot["canvas"]>;
@@ -630,6 +647,7 @@ export function SpatialCanvasView({
   onOpenContextMenu: (target: ContextMenuTarget) => void;
   onOpenChatModal: (chat: ChatModalTarget) => void;
   onTextInputFocusChange?: (focused: boolean) => void;
+  onDragStateChange?: (dragging: boolean) => void;
 }) {
   const [visibleLimit, setVisibleLimit] = useState(24);
   const visibleEntries = useMemo(() => entries.slice(0, visibleLimit), [entries, visibleLimit]);
@@ -649,6 +667,13 @@ export function SpatialCanvasView({
   const [layoutNameDraft, setLayoutNameDraft] = useState("");
   const [saveBadge, setSaveBadge] = useState<"idle" | "saving" | "saved" | "retry">("saved");
   const [isDraggingAny, setIsDraggingAny] = useState(false);
+
+  useEffect(() => {
+    onDragStateChange?.(isDraggingAny);
+    return () => {
+      onDragStateChange?.(false);
+    };
+  }, [isDraggingAny, onDragStateChange]);
   const [zStack, setZStack] = useState<Record<string, number>>({});
   const topZRef = useRef(20);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

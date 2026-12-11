@@ -1,7 +1,7 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useMemo, useRef, useState } from "react";
-import { Animated, PanResponder, Pressable, Text, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Animated, PanResponder, Platform, Pressable, Text, View } from "react-native";
 import type { DeskDeviceSettingsValues, DeskItem, InboxMessage } from "../../shared/contracts";
 import { ClientMonogram, TagPillRow, type RelayTarget, type StartTaskSeed } from "../components";
 import { formatRelativeAge, useLiveAgentStatus } from "../data";
@@ -25,6 +25,7 @@ function KanbanItemCard({
   onWake,
   onDragMove,
   onDragDrop,
+  onDragStateChange,
 }: {
   item: DeskItem;
   hostId: string;
@@ -38,6 +39,7 @@ function KanbanItemCard({
   onWake: (item: DeskItem) => void;
   onDragMove: (dx: number, isWorkingLive: boolean) => void;
   onDragDrop: (dx: number, isWorkingLive: boolean) => void;
+  onDragStateChange?: (dragging: boolean) => void;
 }) {
   const liveStatus = useLiveAgentStatus(item.agentId, hostId, item.agentStatus);
   const isWorking =
@@ -48,42 +50,66 @@ function KanbanItemCard({
   isWorkingRef.current = isWorking;
   const drag = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
   const [dragging, setDragging] = useState(false);
+  const useNative = Platform.OS !== "web";
+  const onDragStateChangeRef = useRef(onDragStateChange);
+  onDragStateChangeRef.current = onDragStateChange;
+
+  useEffect(() => {
+    return () => {
+      onDragStateChangeRef.current?.(false);
+    };
+  }, []);
 
   const panResponder = useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponder: (_, gs) => Math.abs(gs.dx) > 14 && Math.abs(gs.dx) > Math.abs(gs.dy),
-        onPanResponderGrant: () => setDragging(true),
+        onMoveShouldSetPanResponder: (_, gs) =>
+          gs.numberActiveTouches <= 1 &&
+          Math.abs(gs.dx) > 16 &&
+          Math.abs(gs.dx) > Math.abs(gs.dy) * 1.8,
+        onPanResponderTerminationRequest: () => false,
+        onShouldBlockNativeResponder: () => true,
+        onPanResponderGrant: () => {
+          setDragging(true);
+          onDragStateChangeRef.current?.(true);
+        },
         onPanResponderMove: (_, gs) => {
-          drag.setValue({ x: gs.dx * 0.4, y: gs.dy * 0.15 });
+          if (gs.numberActiveTouches > 1) return;
+          drag.setValue({ x: gs.dx * 0.45, y: 0 });
           onDragMove(gs.dx, isWorkingRef.current);
         },
         onPanResponderRelease: (_, gs) => {
           setDragging(false);
+          onDragStateChangeRef.current?.(false);
           Animated.spring(drag, {
             toValue: { x: 0, y: 0 },
-            friction: 7,
-            tension: 90,
-            useNativeDriver: false,
+            velocity: gs.vx,
+            friction: 8,
+            tension: 100,
+            useNativeDriver: useNative,
           }).start();
           onDragDrop(gs.dx, isWorkingRef.current);
         },
         onPanResponderTerminate: () => {
           setDragging(false);
+          onDragStateChangeRef.current?.(false);
           drag.setValue({ x: 0, y: 0 });
           onDragMove(0, isWorkingRef.current);
         },
       }),
-    [drag, onDragMove, onDragDrop],
+    [drag, onDragMove, onDragDrop, useNative],
   );
 
   return (
     <Animated.View
       {...panResponder.panHandlers}
-      style={{
-        transform: [{ translateX: drag.x }, { translateY: drag.y }, { scale: dragging ? 0.98 : 1 }],
-        zIndex: dragging ? 20 : 1,
-      }}
+      style={[
+        {
+          transform: [{ translateX: drag.x }, { translateY: drag.y }, { scale: dragging ? 0.98 : 1 }],
+          zIndex: dragging ? 20 : 1,
+        },
+        Platform.OS === "web" ? ({ touchAction: "pan-y" } as Record<string, unknown>) : {},
+      ]}
     >
       <ContextTriggerBox onOpenMenu={onOpenContextMenu}>
         <Pressable
@@ -302,6 +328,7 @@ export function KanbanBoardView({
   onArchiveEmail,
   onStartTask,
   onWake,
+  onDragStateChange,
 }: {
   needsItems: readonly DeskItem[];
   workingItems: readonly DeskItem[];
@@ -318,6 +345,7 @@ export function KanbanBoardView({
   onArchiveEmail: (target: ArchiveEmailTarget) => void;
   onStartTask: (seed: StartTaskSeed) => void;
   onWake: (item: DeskItem) => void;
+  onDragStateChange?: (dragging: boolean) => void;
 }) {
   const [mobileColumn, setMobileColumn] = useState<KanbanColumnId>("needs-you");
   const [dragHint, setDragHint] = useState<string | null>(null);
@@ -550,7 +578,7 @@ export function KanbanBoardView({
             Clear.
           </Text>
         ) : (
-          <View style={{ gap: 8 }}>
+          <View style={{ gap: 8, overflow: "hidden" }}>
             {itemsForCol.slice(0, 14).map((item) => (
               <KanbanItemCard
                 key={item.id}
@@ -564,6 +592,7 @@ export function KanbanBoardView({
                 onRelay={onRelay}
                 onArchiveEmail={onArchiveEmail}
                 onWake={onWake}
+                onDragStateChange={onDragStateChange}
                 onDragMove={(dx, isWorkingLive) => {
                   if (dx > 60) setDragHint("Release to archive / transition ->");
                   else if (dx < -60) {

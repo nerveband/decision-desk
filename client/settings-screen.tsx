@@ -155,8 +155,32 @@ export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
             onValueChange={(defaultChatMode) => void patch({ defaultChatMode })}
           />
           <SettingsSwitch
-            label="Show tags on each thread"
-            hint="Displays channel, source, draft status, loop ID, and provider pills."
+            label="Show times, ages & overdue labels on list"
+            hint="Display right-side timestamps (4h, 1d late) and due dates on queue and inbox rows."
+            value={settings.values.showListTimes}
+            onValueChange={(showListTimes) => void patch({ showListTimes })}
+          />
+          <SettingsSwitch
+            label="Show origin & draft icons on list"
+            hint="Display Gmail, WhatsApp, Slack, Paseo, Open loop, and Draft micro-icons on list rows."
+            value={settings.values.showListOriginIcons}
+            onValueChange={(showListOriginIcons) => void patch({ showListOriginIcons })}
+          />
+          <SettingsSwitch
+            label="Show client & sender on list"
+            hint="Display the client or sender subtitle beneath each list item title."
+            value={settings.values.showListClientName}
+            onValueChange={(showListClientName) => void patch({ showListClientName })}
+          />
+          <SettingsSwitch
+            label="Show metadata tags on list rows"
+            hint="Display loop IDs, source tags, and provider labels inline in the queue list."
+            value={settings.values.showListTags}
+            onValueChange={(showListTags) => void patch({ showListTags })}
+          />
+          <SettingsSwitch
+            label="Show tags on detail cards"
+            hint="Displays extra source, loop ID, and provider pills inside the thread card."
             value={settings.values.showThreadTags}
             onValueChange={(showThreadTags) => void patch({ showThreadTags })}
           />

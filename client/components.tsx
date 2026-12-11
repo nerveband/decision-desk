@@ -10,7 +10,7 @@ import {
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import type {
   BriefCard,
   CalendarProposal,
@@ -165,6 +165,7 @@ export function DeskButton({
   subtle,
   disabled,
   fullWidth,
+  compact = false,
 }: {
   label: string;
   icon?: string;
@@ -175,6 +176,7 @@ export function DeskButton({
   subtle?: boolean;
   disabled?: boolean;
   fullWidth?: boolean;
+  compact?: boolean;
 }) {
   const bg = primary
     ? theme.colors.accent
@@ -186,30 +188,43 @@ export function DeskButton({
   const fg =
     primary || danger ? "#FFFFFF" : subtle ? theme.colors.foregroundMuted : theme.colors.foreground;
 
+  const webTouchStyle =
+    Platform.OS === "web"
+      ? ({
+          touchAction: "manipulation",
+          userSelect: "none",
+          WebkitUserSelect: "none",
+        } as Record<string, unknown>)
+      : {};
+
   return (
     <Pressable
       disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 6,
-        minHeight: 44,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        borderRadius: 11,
-        backgroundColor: bg,
-        borderWidth: primary || danger || subtle ? 0 : 1,
-        borderColor: theme.colors.border,
-        opacity: disabled ? 0.45 : pressed ? 0.8 : 1,
-        ...(fullWidth ? { flex: 1 } : {}),
-      })}
+      style={({ pressed }) => [
+        {
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: compact ? 4 : 6,
+          minHeight: 44,
+          paddingHorizontal: compact ? 9 : 14,
+          paddingVertical: compact ? 8 : 10,
+          borderRadius: 11,
+          backgroundColor: bg,
+          borderWidth: primary || danger || subtle ? 0 : 1,
+          borderColor: theme.colors.border,
+          opacity: disabled ? 0.45 : pressed ? 0.84 : 1,
+          transform: [{ scale: pressed && !disabled ? 0.97 : 1 }],
+          ...(fullWidth ? { flex: 1 } : {}),
+        },
+        webTouchStyle,
+      ]}
     >
-      {icon ? <Icon name={icon} size={15} color={fg} /> : null}
-      <Text numberOfLines={1} style={{ color: fg, fontSize: 14, fontWeight: "600" }}>
+      {icon ? <Icon name={icon} size={compact ? 14 : 15} color={fg} /> : null}
+      <Text numberOfLines={1} style={{ color: fg, fontSize: compact ? 13 : 14, fontWeight: "600" }}>
         {label}
       </Text>
     </Pressable>
@@ -222,6 +237,9 @@ export function QueueRow({
   handedOff,
   hostId = "",
   showTags = false,
+  showTimes = true,
+  showOriginIcons = true,
+  showClientName = true,
   theme,
   onPress,
   onOpenContextMenu,
@@ -231,6 +249,9 @@ export function QueueRow({
   handedOff: boolean;
   hostId?: string;
   showTags?: boolean;
+  showTimes?: boolean;
+  showOriginIcons?: boolean;
+  showClientName?: boolean;
   theme: PluginHostProps["theme"];
   onPress: () => void;
   onOpenContextMenu?: () => void;
@@ -245,11 +266,24 @@ export function QueueRow({
     : bucketColor(isWorking ? "working" : item.bucket, item.overdue, theme);
   const rightMeta = isWorking
     ? "working"
-    : item.overdue
-      ? `${item.overdueDays}d late`
-      : item.dueDate
-        ? item.dueDate
-        : formatRelativeAge(item.timestamp);
+    : !showTimes
+      ? ""
+      : item.overdue
+        ? `${item.overdueDays}d late`
+        : item.dueDate
+          ? item.dueDate
+          : formatRelativeAge(item.timestamp);
+
+  const subParts: string[] = [];
+  if (handedOff) subParts.push("Sent to orchestrator");
+  if (showClientName) subParts.push(item.clientName);
+  if (showTags) {
+    const cleanTags = filterNonOriginTags(item.tags).slice(0, 2);
+    if (cleanTags.length > 0) subParts.push(...cleanTags);
+  }
+  if (showTimes && item.dueDate) subParts.push(`due ${item.dueDate}`);
+  const subText = subParts.join(" · ");
+  const hasSubRow = showOriginIcons || subText.length > 0;
 
   return (
     <ContextTriggerBox onOpenMenu={onOpenContextMenu}>
@@ -262,9 +296,9 @@ export function QueueRow({
           flexDirection: "row",
           alignItems: "center",
           gap: 10,
-          minHeight: 54,
+          minHeight: hasSubRow ? 54 : 46,
           paddingHorizontal: 12,
-          paddingVertical: 10,
+          paddingVertical: hasSubRow ? 10 : 8,
           borderRadius: 12,
           backgroundColor: selected
             ? theme.colors.surface2
@@ -292,26 +326,27 @@ export function QueueRow({
         >
           {item.title}
         </Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
-          <OriginBadgeStrip input={originInputForItem(item)} theme={theme} mode="compact" />
-          <Text
-            numberOfLines={1}
-            style={{
-              color: theme.colors.foregroundMuted,
-              fontSize: 13,
-              lineHeight: 18,
-              flex: 1,
-              minWidth: 0,
-            }}
-          >
-            {handedOff ? "Sent to orchestrator · " : ""}
-            {item.clientName}
-            {showTags && filterNonOriginTags(item.tags).length > 0
-              ? ` · ${filterNonOriginTags(item.tags).slice(0, 2).join(" · ")}`
-              : ""}
-            {item.dueDate ? ` · due ${item.dueDate}` : ""}
-          </Text>
-        </View>
+        {hasSubRow ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+            {showOriginIcons ? (
+              <OriginBadgeStrip input={originInputForItem(item)} theme={theme} mode="compact" />
+            ) : null}
+            {subText ? (
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: theme.colors.foregroundMuted,
+                  fontSize: 13,
+                  lineHeight: 18,
+                  flex: 1,
+                  minWidth: 0,
+                }}
+              >
+                {subText}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
       </View>
       {rightMeta ? (
         <Text
@@ -449,7 +484,10 @@ export function DecisionCard({
   const useModalChat = Boolean(
     onOpenChatModal &&
       item.agentId &&
-      (prefs.chatPlacement === "modal" || chatDocked || prefs.chatPlacement === "column"),
+      (layout.compact ||
+        prefs.chatPlacement === "modal" ||
+        chatDocked ||
+        prefs.chatPlacement === "column"),
   );
   const canShowInlineChat = !chatDocked && !useModalChat && canEmbedChat && Boolean(item.agentId);
 

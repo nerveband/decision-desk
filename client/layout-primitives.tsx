@@ -186,6 +186,193 @@ export function ThreadChatModal({
       } as Record<string, unknown>)
     : {};
 
+  if (layout.compact) {
+    return (
+      <>
+        <Modal
+          open={Boolean(target) && !isMinimized}
+          onOpenChange={(open) => {
+            if (!open) onClose();
+          }}
+          title={`${target.clientName}: ${target.title}`}
+          icon={
+            isWorking ? (
+              <WorkingPulseIndicator color={theme.colors.statusSuccess} size={15} />
+            ) : (
+              <Icon name="MessageSquare" size={16} color={theme.colors.accent} />
+            )
+          }
+        >
+          <Modal.Content
+            scrollable={false}
+            style={{ flex: 1, minHeight: 0 }}
+            contentContainerStyle={{ padding: 0, gap: 0, flex: 1, minHeight: 0 }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+                backgroundColor: theme.colors.surface1,
+                borderBottomWidth: 1,
+                borderColor: theme.colors.border,
+              }}
+            >
+              <Text
+                numberOfLines={1}
+                style={{ color: theme.colors.foregroundMuted, fontSize: 12, flex: 1 }}
+              >
+                {isWorking ? "Agent is working · steer live below" : "Live Paseo conversation"}
+              </Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Minimize chat to corner pill"
+                  onPress={() => setMinimized(true)}
+                  style={({ pressed }) => ({
+                    minHeight: 40,
+                    paddingHorizontal: 10,
+                    borderRadius: 9,
+                    backgroundColor: theme.colors.surface2,
+                    borderWidth: 1,
+                    borderColor: theme.colors.border,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
+                    opacity: pressed ? 0.78 : 1,
+                  })}
+                >
+                  <Icon name="Minus" size={14} color={theme.colors.foreground} />
+                  <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+                    Minimize
+                  </Text>
+                </Pressable>
+                {navigation?.openAgent ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Open agent full screen"
+                    onPress={() => {
+                      onClose();
+                      navigation.openAgent({
+                        agentId: target.agentId,
+                        serverId: hostId,
+                        ...(navigation.supportsFocusHost ? { focusHost: true } : {}),
+                      });
+                    }}
+                    style={({ pressed }) => ({
+                      minHeight: 40,
+                      minWidth: 40,
+                      paddingHorizontal: 10,
+                      borderRadius: 9,
+                      backgroundColor: theme.colors.surface2,
+                      borderWidth: 1,
+                      borderColor: theme.colors.border,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      opacity: pressed ? 0.78 : 1,
+                    })}
+                  >
+                    <Icon name="ArrowUpRight" size={15} color={theme.colors.foreground} />
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+            <View style={{ flex: 1, minHeight: 420, backgroundColor: theme.colors.surface0 }}>
+              {canEmbed ? (
+                <AgentChat
+                  agentId={target.agentId}
+                  hostId={hostId}
+                  composer={{
+                    controls: "none",
+                    placeholder: isWorking
+                      ? "Steer this running agent..."
+                      : "Message this thread...",
+                  }}
+                />
+              ) : (
+                <View style={{ padding: 20, gap: 10 }}>
+                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: 15 }}>
+                    Embedded AgentChat requires Paseo 0.20+. Tap Full tab to open this thread natively.
+                  </Text>
+                </View>
+              )}
+            </View>
+          </Modal.Content>
+        </Modal>
+
+        {isMinimized ? (
+          <View
+            style={{
+              position: "absolute",
+              right: 12,
+              bottom: 94,
+              zIndex: 85,
+              maxWidth: 320,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              paddingLeft: 14,
+              paddingRight: 6,
+              paddingVertical: 6,
+              borderRadius: 999,
+              backgroundColor: theme.colors.surface0,
+              borderWidth: 1,
+              borderColor: isWorking ? theme.colors.statusSuccess : theme.colors.accent,
+              shadowColor: "#000000",
+              shadowOpacity: 0.14,
+              shadowRadius: 14,
+              shadowOffset: { width: 0, height: 6 },
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Restore minimized chat"
+              onPress={() => setMinimized(false)}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                flexShrink: 1,
+                minHeight: 44,
+              }}
+            >
+              {isWorking ? (
+                <WorkingPulseIndicator color={theme.colors.statusSuccess} size={15} />
+              ) : (
+                <Icon name="MessageSquare" size={15} color={theme.colors.accent} />
+              )}
+              <Text
+                numberOfLines={1}
+                style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600", maxWidth: 200 }}
+              >
+                {target.clientName}: {target.title}
+              </Text>
+              <Icon name="Maximize2" size={13} color={theme.colors.foregroundMuted} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close minimized chat"
+              onPress={onClose}
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 999,
+                backgroundColor: theme.colors.surface2,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Icon name="X" size={14} color={theme.colors.foregroundMuted} />
+            </Pressable>
+          </View>
+        ) : null}
+      </>
+    );
+  }
+
   return (
     <>
       {/* Soft light scrim + wide floating panel (hidden & inert when minimized to preserve draft/scroll) */}
@@ -1241,7 +1428,10 @@ export function DetailFocusModal({
               onClose();
               onRequestArchive(it);
             }}
-            onOpenChatModal={onOpenChatModal}
+            onOpenChatModal={(chat) => {
+              onClose();
+              onOpenChatModal(chat);
+            }}
             waking={waking}
           />
         ) : target?.kind === "inbox" ? (
@@ -1274,7 +1464,10 @@ export function DetailFocusModal({
               onClose();
               onOpenClient(slug);
             }}
-            onOpenChatModal={onOpenChatModal}
+            onOpenChatModal={(chat) => {
+              onClose();
+              onOpenChatModal(chat);
+            }}
           />
         ) : null}
       </Modal.Content>

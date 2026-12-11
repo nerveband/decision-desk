@@ -5,7 +5,14 @@ import {
 } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
+import {
+  Platform,
+  Pressable,
+  Text,
+  View,
+  type ScrollView as NativeScrollView,
+  type TextInput as NativeTextInput,
+} from "react-native";
 import type {
   ChatPlacement,
   DeskItem,
@@ -332,6 +339,9 @@ export function DeskHomeScreen({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [activeDeckEntry, setActiveDeckEntry] = useState<DeckCardEntry | null>(null);
   const [isTypingInInput, setIsTypingInInput] = useState(false);
+  const [gestureLocked, setGestureLocked] = useState(false);
+  const [mobileDeckFiltersOpen, setMobileDeckFiltersOpen] = useState(false);
+  const outerScrollRef = useRef<NativeScrollView | null>(null);
 
   const [clientsModalOpen, setClientsModalOpen] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
@@ -1099,7 +1109,10 @@ export function DeskHomeScreen({
 
   return (
     <View
-      style={{ flex: 1, backgroundColor: theme.colors.surface0 }}
+      style={[
+        { flex: 1, backgroundColor: theme.colors.surface0, overflow: "hidden" },
+        Platform.OS === "web" ? ({ overscrollBehavior: "none" } as Record<string, unknown>) : {},
+      ]}
       onLayout={(e) => {
         const w = Math.round(e.nativeEvent.layout.width);
         if (w > 0 && Math.abs(w - containerWidth) > 8) {
@@ -1130,6 +1143,13 @@ export function DeskHomeScreen({
         />
       ) : null}
       <ScrollView
+        ref={outerScrollRef}
+        scrollEnabled={!gestureLocked}
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
+        bounces={false}
+        overScrollMode="never"
+        showsHorizontalScrollIndicator={false}
         style={{ flex: 1 }}
         contentContainerStyle={{
           paddingHorizontal: isMobile ? 16 : expandFullCanvas ? 22 : isMedium ? 24 : 36,
@@ -1151,37 +1171,55 @@ export function DeskHomeScreen({
             flexWrap: "wrap",
           }}
         >
-          <View style={{ flex: 1, minWidth: 180 }}>
-            <Text
-              style={{
-                color: theme.colors.foreground,
-                fontSize: isMobile ? 26 : isMedium ? 30 : 34,
-                fontWeight: "300",
-                lineHeight: isMobile ? 32 : isMedium ? 36 : 40,
-              }}
-            >
-              {greetingForHour()}
-              {greetingName ? "," : ""}
-            </Text>
-            {greetingName ? (
+          <View style={{ flex: 1, minWidth: isMobile ? 140 : 180 }}>
+            {isMobile ? (
               <Text
+                numberOfLines={1}
                 style={{
-                  color: theme.colors.foregroundMuted,
-                  fontSize: isMobile ? 26 : isMedium ? 30 : 34,
-                  fontWeight: "300",
-                  lineHeight: isMobile ? 32 : isMedium ? 36 : 40,
+                  color: theme.colors.foreground,
+                  fontSize: 20,
+                  fontWeight: "500",
+                  lineHeight: 26,
                 }}
               >
-                {greetingName}
+                {greetingForHour()}
+                {greetingName ? `, ${greetingName}` : ""}
               </Text>
-            ) : null}
+            ) : (
+              <>
+                <Text
+                  style={{
+                    color: theme.colors.foreground,
+                    fontSize: isMedium ? 30 : 34,
+                    fontWeight: "300",
+                    lineHeight: isMedium ? 36 : 40,
+                  }}
+                >
+                  {greetingForHour()}
+                  {greetingName ? "," : ""}
+                </Text>
+                {greetingName ? (
+                  <Text
+                    style={{
+                      color: theme.colors.foregroundMuted,
+                      fontSize: isMedium ? 30 : 34,
+                      fontWeight: "300",
+                      lineHeight: isMedium ? 36 : 40,
+                    }}
+                  >
+                    {greetingName}
+                  </Text>
+                ) : null}
+              </>
+            )}
           </View>
 
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: isMobile ? 6 : 8, flexWrap: "wrap" }}>
             <DeskButton
-              label="Start task"
+              label={isMobile ? "Task" : "Start task"}
               icon="Sparkles"
               primary
+              compact={isMobile}
               theme={theme}
               onPress={() => setStartSeed({})}
             />
@@ -1189,6 +1227,7 @@ export function DeskHomeScreen({
               <DeskButton
                 label={isMobile ? "Boss" : data.orchestratorName ?? "Orchestrator"}
                 icon="MessageSquare"
+                compact={isMobile}
                 theme={theme}
                 onPress={() =>
                   openFloatingChat({
@@ -1323,6 +1362,7 @@ export function DeskHomeScreen({
         ) : null}
 
         {/* Top Utility Toolbar: Search + Clients Quick-Filter + Customize + Copy */}
+        {!(isMobile && viewMode === "deck" && !mobileDeckFiltersOpen && !searchQuery && clientFilter === "all") ? (
         <View
           style={{
             flexDirection: isMobile ? "column" : "row",
@@ -1361,7 +1401,7 @@ export function DeskHomeScreen({
                 flex: 1,
                 minHeight: 40,
                 color: theme.colors.foreground,
-                fontSize: 15,
+                fontSize: 16,
               }}
             />
             {searchQuery.length > 0 ? (
@@ -1538,6 +1578,7 @@ export function DeskHomeScreen({
             ) : null}
           </View>
         </View>
+        ) : null}
 
         {/* View Mode + Chat Placement Workbench Bar (Desktop, Tablet, and Mobile) */}
         {isMultiViewSection ? (
@@ -1596,6 +1637,41 @@ export function DeskHomeScreen({
                 );
               })}
             </View>
+
+            {/* Quick Filter toggle on mobile Deck mode so the card sits right above the fold */}
+            {isMobile && viewMode === "deck" ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={mobileDeckFiltersOpen ? "Hide filters" : "Show search and filters"}
+                onPress={() => setMobileDeckFiltersOpen((v) => !v)}
+                style={{
+                  minHeight: 42,
+                  paddingHorizontal: 11,
+                  borderRadius: 11,
+                  backgroundColor: mobileDeckFiltersOpen ? theme.colors.accent : theme.colors.surface1,
+                  borderWidth: 1,
+                  borderColor: mobileDeckFiltersOpen ? theme.colors.accent : theme.colors.border,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                }}
+              >
+                <Icon
+                  name="SlidersHorizontal"
+                  size={14}
+                  color={mobileDeckFiltersOpen ? "#FFFFFF" : theme.colors.foregroundMuted}
+                />
+                <Text
+                  style={{
+                    color: mobileDeckFiltersOpen ? "#FFFFFF" : theme.colors.foreground,
+                    fontSize: 13,
+                    fontWeight: "600",
+                  }}
+                >
+                  Filters
+                </Text>
+              </Pressable>
+            ) : null}
 
             {/* Chat Placement Switcher (Inline | Modal | 3-Col) */}
             {viewMode === "split" ? (
@@ -1844,6 +1920,8 @@ export function DeskHomeScreen({
             theme={theme}
             prefs={effectivePrefs}
             isMobile={isMobile}
+            orchestratorId={data.orchestratorId}
+            orchestratorName={data.orchestratorName}
             onRelay={setRelayTarget}
             onArchiveEmail={setArchiveEmailTarget}
             onRetag={setRetagTarget}
@@ -1852,6 +1930,7 @@ export function DeskHomeScreen({
             onOpenDetail={setDetailModalTarget}
             onOpenContextMenu={setContextTarget}
             onActiveEntryChange={setActiveDeckEntry}
+            onDragStateChange={setGestureLocked}
           />
         ) : null}
 
@@ -1872,6 +1951,7 @@ export function DeskHomeScreen({
             onArchiveEmail={setArchiveEmailTarget}
             onStartTask={setStartSeed}
             onWake={handleWake}
+            onDragStateChange={setGestureLocked}
           />
         ) : null}
 
@@ -1916,6 +1996,7 @@ export function DeskHomeScreen({
             onOpenContextMenu={setContextTarget}
             onOpenChatModal={openFloatingChat}
             onTextInputFocusChange={setIsTypingInInput}
+            onDragStateChange={setGestureLocked}
           />
         ) : null}
 
@@ -2013,7 +2094,10 @@ export function DeskHomeScreen({
                         message={msg}
                         selected={selectedInbox?.id === msg.id}
                         handedOff={Boolean(handedOff[msg.id])}
-                        showTags={prefs.showThreadTags}
+                        showTags={prefs.showListTags}
+                        showTimes={prefs.showListTimes}
+                        showOriginIcons={prefs.showListOriginIcons}
+                        showClientName={prefs.showListClientName}
                         theme={theme}
                         onPress={() => {
                           setSelectedInboxId(msg.id);
@@ -2164,9 +2248,17 @@ export function DeskHomeScreen({
                     message={msg}
                     selected={selectedInbox?.id === msg.id}
                     handedOff={Boolean(handedOff[msg.id])}
-                    showTags={prefs.showThreadTags}
+                    showTags={prefs.showListTags}
+                        showTimes={prefs.showListTimes}
+                        showOriginIcons={prefs.showListOriginIcons}
+                        showClientName={prefs.showListClientName}
                     theme={theme}
-                    onPress={() => setSelectedInboxId(msg.id)}
+                    onPress={() => {
+                      setSelectedInboxId(msg.id);
+                      if (isMobile) {
+                        outerScrollRef.current?.scrollTo?.({ y: 0, animated: true });
+                      }
+                    }}
                     onOpenContextMenu={() => setContextTarget({ kind: "inbox", message: msg })}
                   />
                 ))}
@@ -2361,7 +2453,10 @@ export function DeskHomeScreen({
                         selected={selectedItem?.id === item.id}
                         handedOff={Boolean(handedOff[item.id])}
                         hostId={host.id}
-                        showTags={prefs.showThreadTags}
+                        showTags={prefs.showListTags}
+                        showTimes={prefs.showListTimes}
+                        showOriginIcons={prefs.showListOriginIcons}
+                        showClientName={prefs.showListClientName}
                         theme={theme}
                         onPress={() => {
                           setSelectedId(item.id);
@@ -2509,9 +2604,17 @@ export function DeskHomeScreen({
                     selected={selectedItem?.id === item.id}
                     handedOff={Boolean(handedOff[item.id])}
                     hostId={host.id}
-                    showTags={prefs.showThreadTags}
+                    showTags={prefs.showListTags}
+                        showTimes={prefs.showListTimes}
+                        showOriginIcons={prefs.showListOriginIcons}
+                        showClientName={prefs.showListClientName}
                     theme={theme}
-                    onPress={() => setSelectedId(item.id)}
+                    onPress={() => {
+                      setSelectedId(item.id);
+                      if (isMobile) {
+                        outerScrollRef.current?.scrollTo?.({ y: 0, animated: true });
+                      }
+                    }}
                     onOpenContextMenu={() => setContextTarget({ kind: "item", item })}
                   />
                 ))}
@@ -2623,20 +2726,21 @@ export function DeskHomeScreen({
             left: 0,
             right: 0,
             bottom: 0,
-            paddingHorizontal: 14,
-            paddingTop: 10,
-            paddingBottom: 22,
+            paddingHorizontal: 10,
+            paddingTop: 9,
+            paddingBottom: 20,
             backgroundColor: theme.colors.surface1,
             borderTopWidth: 1,
             borderColor: theme.colors.border,
             flexDirection: "row",
-            gap: 8,
+            gap: 6,
           }}
         >
           <DeskButton
             label={selectedItemWorking ? "Working..." : "Approve"}
             icon={selectedItemWorking ? "Loader" : "Check"}
             primary
+            compact
             disabled={selectedItemWorking}
             fullWidth
             theme={theme}
@@ -2660,6 +2764,7 @@ export function DeskHomeScreen({
           <DeskButton
             label="Edit"
             icon="Pencil"
+            compact
             fullWidth
             theme={theme}
             onPress={() =>
@@ -2682,6 +2787,7 @@ export function DeskHomeScreen({
           <DeskButton
             label="Dismiss"
             icon="X"
+            compact
             fullWidth
             theme={theme}
             onPress={() =>
@@ -2698,6 +2804,40 @@ export function DeskHomeScreen({
               })
             }
           />
+          {selectedItem.agentId || data?.orchestratorId ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open live chat"
+              onPress={() =>
+                openFloatingChat({
+                  agentId: selectedItem.agentId ?? data!.orchestratorId!,
+                  title: selectedItem.agentId
+                    ? selectedItem.title
+                    : data?.orchestratorName ?? "Orchestrator",
+                  clientName: selectedItem.clientName,
+                  fallbackStatus: selectedItem.agentId ? selectedItem.agentStatus : null,
+                })
+              }
+              style={({ pressed }) => ({
+                width: 48,
+                minHeight: 44,
+                borderRadius: 11,
+                backgroundColor: selectedItemWorking ? theme.colors.accent : theme.colors.surface2,
+                borderWidth: selectedItemWorking ? 0 : 1,
+                borderColor: theme.colors.border,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.8 : 1,
+                transform: [{ scale: pressed ? 0.96 : 1 }],
+              })}
+            >
+              <Icon
+                name="MessageSquare"
+                size={18}
+                color={selectedItemWorking ? "#FFFFFF" : theme.colors.accent}
+              />
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
 
@@ -2709,14 +2849,14 @@ export function DeskHomeScreen({
             left: 0,
             right: 0,
             bottom: 0,
-            paddingHorizontal: 14,
-            paddingTop: 10,
-            paddingBottom: 22,
+            paddingHorizontal: 10,
+            paddingTop: 9,
+            paddingBottom: 20,
             backgroundColor: theme.colors.surface1,
             borderTopWidth: 1,
             borderColor: theme.colors.border,
             flexDirection: "row",
-            gap: 8,
+            gap: 6,
           }}
         >
           {selectedInbox.draft ? (
@@ -2724,6 +2864,7 @@ export function DeskHomeScreen({
               label={selectedInboxWorking ? "Working..." : "Approve"}
               icon={selectedInboxWorking ? "Loader" : "Check"}
               primary
+              compact
               disabled={selectedInboxWorking}
               fullWidth
               theme={theme}
@@ -2749,6 +2890,7 @@ export function DeskHomeScreen({
               label="Start"
               icon="Sparkles"
               primary
+              compact
               fullWidth
               theme={theme}
               onPress={() =>
@@ -2768,6 +2910,7 @@ export function DeskHomeScreen({
           <DeskButton
             label={selectedInbox.draft ? "Edit" : "Draft"}
             icon="Pencil"
+            compact
             fullWidth
             theme={theme}
             onPress={() =>
@@ -2790,6 +2933,7 @@ export function DeskHomeScreen({
           <DeskButton
             label="Dismiss"
             icon="X"
+            compact
             fullWidth
             theme={theme}
             onPress={() =>
@@ -2806,6 +2950,40 @@ export function DeskHomeScreen({
               })
             }
           />
+          {selectedInbox.linkedAgentId || data?.orchestratorId ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open live chat"
+              onPress={() =>
+                openFloatingChat({
+                  agentId: selectedInbox.linkedAgentId ?? data!.orchestratorId!,
+                  title: selectedInbox.linkedAgentId
+                    ? selectedInbox.subject
+                    : data?.orchestratorName ?? "Orchestrator",
+                  clientName: selectedInbox.clientName,
+                  fallbackStatus: null,
+                })
+              }
+              style={({ pressed }) => ({
+                width: 48,
+                minHeight: 44,
+                borderRadius: 11,
+                backgroundColor: selectedInboxWorking ? theme.colors.accent : theme.colors.surface2,
+                borderWidth: selectedInboxWorking ? 0 : 1,
+                borderColor: theme.colors.border,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.8 : 1,
+                transform: [{ scale: pressed ? 0.96 : 1 }],
+              })}
+            >
+              <Icon
+                name="MessageSquare"
+                size={18}
+                color={selectedInboxWorking ? "#FFFFFF" : theme.colors.accent}
+              />
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
 

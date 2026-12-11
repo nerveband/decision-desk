@@ -626,9 +626,29 @@ export function CustomizeViewModal({
       hint: "Turn off to keep a single Decision Desk row in the sidebar.",
     },
     {
+      key: "showListTimes",
+      label: "List times, ages & overdue labels",
+      hint: "Shows 4h, 2d late, and due dates on the right of each list row.",
+    },
+    {
+      key: "showListOriginIcons",
+      label: "List origin & draft icons",
+      hint: "Shows Gmail, WhatsApp, Slack, Paseo, Open loop, and Draft badges on list rows.",
+    },
+    {
+      key: "showListClientName",
+      label: "List client & sender subtitle",
+      hint: "Shows the client or sender name under each thread title in the list.",
+    },
+    {
+      key: "showListTags",
+      label: "List metadata tags (OL IDs, source, provider)",
+      hint: "Shows extra loop IDs, source labels, and tags inline in the queue list.",
+    },
+    {
       key: "showThreadTags",
-      label: "Show tags on each thread",
-      hint: "Displays channel, source, draft, loop ID, and provider tags.",
+      label: "Detail card tags",
+      hint: "Displays extra channel, source, loop ID, and provider pills on the thread card.",
     },
     {
       key: "showRefresher",
