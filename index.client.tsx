@@ -3,6 +3,7 @@ import { ClientSpaceScreen } from "./client/client-screen";
 import { DeskHomeScreen } from "./client/home-screen";
 import {
   DeskDisplaySettingsScreen,
+  DeskShortcutsSettingsScreen,
   DeskSourcesSettingsScreen,
 } from "./client/settings-screen";
 import {
@@ -196,35 +197,52 @@ export default function contribute(client: PluginClientContext) {
           openScreen({ screenId: "home", params: { section: "calendar" } }),
       }),
     );
-    cleanups.push(
-      client.addAction({
-        id: "item.next",
-        title: "Decision Desk: Next Item",
-        icon: "ChevronDown",
-        context: "global",
-      }),
-    );
-    cleanups.push(
-      client.addAction({
-        id: "item.prev",
-        title: "Decision Desk: Previous Item",
-        icon: "ChevronUp",
-        context: "global",
-      }),
-    );
+    const scopedActions: ReadonlyArray<{ id: string; title: string; icon: string; combo: string }> = [
+      { id: "item.next", title: "Decision Desk: Next Item", icon: "ChevronDown", combo: "J" },
+      { id: "item.prev", title: "Decision Desk: Previous Item", icon: "ChevronUp", combo: "K" },
+      { id: "item.approve", title: "Decision Desk: Approve Active Item", icon: "Check", combo: "A" },
+      { id: "item.archive", title: "Decision Desk: Archive Email or Dismiss", icon: "Archive", combo: "E" },
+      { id: "item.chat", title: "Decision Desk: Open or Toggle Live Chat", icon: "MessageSquare", combo: "C" },
+      { id: "item.chat.minimize", title: "Decision Desk: Minimize or Restore Chat", icon: "Minus", combo: "M" },
+      { id: "item.edit", title: "Decision Desk: Edit Draft or Queue Note", icon: "Pencil", combo: "R" },
+      { id: "item.retag", title: "Decision Desk: Change Client Tag", icon: "Tag", combo: "T" },
+      { id: "item.menu", title: "Decision Desk: Open Quick Actions Menu", icon: "MoreHorizontal", combo: "." },
+      { id: "desk.search", title: "Decision Desk: Focus Search Bar", icon: "Search", combo: "/" },
+      { id: "desk.clients", title: "Decision Desk: Open Clients Filter", icon: "Building2", combo: "F" },
+      { id: "view.split", title: "Decision Desk: Switch to Split View", icon: "Columns2", combo: "1" },
+      { id: "view.deck", title: "Decision Desk: Switch to Swipe Deck", icon: "Layers", combo: "2" },
+      { id: "view.kanban", title: "Decision Desk: Switch to Kanban Board", icon: "Columns3", combo: "3" },
+      { id: "view.grid", title: "Decision Desk: Switch to Bento Grid", icon: "LayoutGrid", combo: "4" },
+      { id: "view.canvas", title: "Decision Desk: Switch to Spatial Canvas", icon: "Move", combo: "5" },
+      { id: "desk.shortcuts", title: "Decision Desk: Show Shortcuts Guide", icon: "Keyboard", combo: "Shift+/" },
+    ];
+
+    for (const act of scopedActions) {
+      cleanups.push(
+        client.addAction({
+          id: act.id,
+          title: act.title,
+          icon: act.icon,
+          context: "global",
+        }),
+      );
+    }
 
     if (typeof (client as { addKeybinding?: unknown }).addKeybinding === "function") {
       cleanups.push(client.addKeybinding({ action: "open-desk", combo: "Mod+Shift+D" }));
       cleanups.push(client.addKeybinding({ action: "open-inbox", combo: "Mod+Shift+I" }));
       cleanups.push(
-        client.addKeybinding({ action: "item.next", combo: "J", when: { scope: "decision-desk" } }),
-      );
-      cleanups.push(
-        client.addKeybinding({ action: "item.prev", combo: "K", when: { scope: "decision-desk" } }),
-      );
-      cleanups.push(
         client.addKeybinding({ action: "task.start", combo: "N", when: { scope: "decision-desk" } }),
       );
+      for (const act of scopedActions) {
+        cleanups.push(
+          client.addKeybinding({
+            action: act.id,
+            combo: act.combo,
+            when: { scope: "decision-desk" },
+          }),
+        );
+      }
     }
 
     cleanups.push(
@@ -362,6 +380,14 @@ export default function contribute(client: PluginClientContext) {
       title: "Display",
       icon: "SlidersHorizontal",
       Component: DeskDisplaySettingsScreen,
+    }),
+  );
+  cleanups.push(
+    client.addSettingsScreen({
+      id: "shortcuts",
+      title: "Shortcuts",
+      icon: "Keyboard",
+      Component: DeskShortcutsSettingsScreen,
     }),
   );
   cleanups.push(

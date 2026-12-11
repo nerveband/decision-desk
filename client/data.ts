@@ -17,6 +17,7 @@ import {
   deskSyncRpc,
   deskWatchSub,
   type ArchiveDisposition,
+  type CanvasNote,
   type DeskDeviceSettingsValues,
   type DeskItem,
   type RelayAction,
@@ -26,6 +27,8 @@ export const DEFAULT_DEVICE_PREFS: DeskDeviceSettingsValues = {
   defaultSection: "needs-you",
   viewMode: "split",
   chatPlacement: "inline",
+  chatModalWide: true,
+  enableKeyboardShortcuts: true,
   queuePaneWidth: 340,
   chatPaneWidth: 380,
   gridGroupBy: "client",
@@ -200,11 +203,15 @@ export function useDeskActions() {
     return retagRpc(input);
   }
 
-  async function saveCanvasLayout(
-    positions: Record<string, { x: number; y: number }>,
-    reset = false,
-  ) {
-    return canvasRpc({ positions, reset });
+  async function saveCanvasLayout(input: {
+    positions?: Record<string, { x: number; y: number }>;
+    notes?: CanvasNote[];
+    reset?: boolean;
+    saveLayoutAs?: string;
+    loadLayoutId?: string;
+    deleteLayoutId?: string;
+  }) {
+    return canvasRpc(input);
   }
 
   async function syncFeeds(force = false) {

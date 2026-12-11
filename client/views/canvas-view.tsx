@@ -1,8 +1,15 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
-import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, PanResponder, Pressable, Text, View } from "react-native";
-import type { DeskDeviceSettingsValues, DeskItem, InboxMessage } from "../../shared/contracts";
+import type {
+  CanvasNote,
+  CanvasNoteColor,
+  DeskDeviceSettingsValues,
+  DeskItem,
+  DeskSnapshot,
+  InboxMessage,
+} from "../../shared/contracts";
 import { ClientMonogram, StatePill } from "../components";
 import { bucketColor, bucketLabel, formatRelativeAge, useLiveAgentStatus } from "../data";
 import type { ContextMenuTarget } from "../layout-primitives";
@@ -13,11 +20,45 @@ export type CanvasCardEntry =
   | { kind: "inbox"; id: string; message: InboxMessage };
 
 const CARD_W = 264;
-const CARD_STEP_Y = 208;
+const CARD_STEP_Y = 204;
 const MIN_BOARD_W = 1480;
-const MIN_BOARD_H = 980;
+const MIN_BOARD_H = 920;
 
-function computeDefaultPositions(
+const NOTE_PALETTES: Record<
+  CanvasNoteColor,
+  { bg: string; border: string; header: string; swatch: string; ink: string }
+> = {
+  sand: {
+    bg: "#FCF8EC",
+    border: "#E5D8B3",
+    header: "#F6EED6",
+    swatch: "#E3C87D",
+    ink: "#262118",
+  },
+  sage: {
+    bg: "#EEF6F0",
+    border: "#BFD8C5",
+    header: "#E1EFE4",
+    swatch: "#6EA37D",
+    ink: "#18261C",
+  },
+  amber: {
+    bg: "#FEF3E7",
+    border: "#ECCBA7",
+    header: "#FBE5CD",
+    swatch: "#DF9A57",
+    ink: "#2B1E12",
+  },
+  sky: {
+    bg: "#EEF4FA",
+    border: "#C2D5E8",
+    header: "#E0ECF7",
+    swatch: "#6B9CC9",
+    ink: "#16212C",
+  },
+};
+
+function computeClusterPositions(
   entries: readonly CanvasCardEntry[],
   mode: "client" | "stage",
 ): Record<string, { x: number; y: number }> {
@@ -60,6 +101,7 @@ function DraggableCanvasNode({
   theme,
   prefs,
   zOrder,
+  onDragStateChange,
   onBringToFront,
   onCommitPosition,
   onOpenDetail,
@@ -74,6 +116,7 @@ function DraggableCanvasNode({
   theme: PluginHostProps["theme"];
   prefs: DeskDeviceSettingsValues;
   zOrder: number;
+  onDragStateChange: (dragging: boolean) => void;
   onBringToFront: () => void;
   onCommitPosition: (next: { x: number; y: number }) => void;
   onOpenDetail: () => void;
@@ -113,39 +156,44 @@ function DraggableCanvasNode({
 
   const animPos = useRef(new Animated.ValueXY(point)).current;
   const originRef = useRef(point);
-  const movedRef = useRef(false);
+  const draggingRef = useRef(false);
+  const lastDragEndRef = useRef(0);
   const [dragging, setDragging] = useState(false);
 
+  // Sync smoothly ONLY when external layout changes (e.g., Cluster or Load Layout), never fighting drag
   useEffect(() => {
-    if (!dragging) {
+    if (draggingRef.current) return;
+    if (
+      Math.abs(originRef.current.x - point.x) > 1 ||
+      Math.abs(originRef.current.y - point.y) > 1
+    ) {
       originRef.current = point;
-      Animated.spring(animPos, {
-        toValue: point,
-        friction: 8,
-        tension: 75,
-        useNativeDriver: false,
-      }).start();
+      animPos.setValue(point);
     }
-  }, [point.x, point.y, dragging, animPos]);
+  }, [point.x, point.y, animPos]);
 
   const panResponder = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponder: (_, gs) => Math.abs(gs.dx) > 5 || Math.abs(gs.dy) > 5,
+        onMoveShouldSetPanResponder: (_, gs) => Math.abs(gs.dx) > 6 || Math.abs(gs.dy) > 6,
+        onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: () => {
-          movedRef.current = false;
+          draggingRef.current = true;
           setDragging(true);
+          onDragStateChange(true);
           onBringToFront();
         },
         onPanResponderMove: (_, gs) => {
-          if (Math.abs(gs.dx) > 5 || Math.abs(gs.dy) > 5) movedRef.current = true;
           const nx = Math.max(12, Math.min(boardWidth - CARD_W - 12, originRef.current.x + gs.dx));
           const ny = Math.max(12, Math.min(boardHeight - CARD_STEP_Y, originRef.current.y + gs.dy));
           animPos.setValue({ x: nx, y: ny });
         },
         onPanResponderRelease: (_, gs) => {
+          draggingRef.current = false;
           setDragging(false);
+          onDragStateChange(false);
+          lastDragEndRef.current = Date.now();
           const nx = Math.round(
             Math.max(12, Math.min(boardWidth - CARD_W - 12, originRef.current.x + gs.dx)),
           );
@@ -153,13 +201,17 @@ function DraggableCanvasNode({
             Math.max(12, Math.min(boardHeight - CARD_STEP_Y, originRef.current.y + gs.dy)),
           );
           originRef.current = { x: nx, y: ny };
-          if (movedRef.current) {
-            onCommitPosition({ x: nx, y: ny });
-          }
+          animPos.setValue({ x: nx, y: ny });
+          onCommitPosition({ x: nx, y: ny });
         },
-        onPanResponderTerminate: () => setDragging(false),
+        onPanResponderTerminate: () => {
+          draggingRef.current = false;
+          setDragging(false);
+          onDragStateChange(false);
+          animPos.setValue(originRef.current);
+        },
       }),
-    [animPos, boardWidth, boardHeight, onBringToFront, onCommitPosition],
+    [animPos, boardWidth, boardHeight, onDragStateChange, onBringToFront, onCommitPosition],
   );
 
   return (
@@ -174,7 +226,7 @@ function DraggableCanvasNode({
         transform: [
           { translateX: animPos.x },
           { translateY: animPos.y },
-          { scale: dragging ? 1.03 : 1 },
+          { scale: dragging ? 1.02 : 1 },
         ],
       }}
     >
@@ -183,7 +235,8 @@ function DraggableCanvasNode({
           accessibilityRole="button"
           accessibilityLabel={`Canvas card ${clientName}: ${title}`}
           onPress={() => {
-            if (!movedRef.current) onOpenDetail();
+            if (Date.now() - lastDragEndRef.current < 260) return;
+            onOpenDetail();
           }}
           onLongPress={onOpenContextMenu}
           style={{
@@ -197,6 +250,10 @@ function DraggableCanvasNode({
                 : theme.colors.border,
             padding: 13,
             gap: 8,
+            shadowColor: "#000000",
+            shadowOpacity: dragging ? 0.14 : 0.04,
+            shadowRadius: dragging ? 16 : 6,
+            shadowOffset: { width: 0, height: dragging ? 8 : 2 },
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
@@ -207,19 +264,28 @@ function DraggableCanvasNode({
               ) : (
                 <ClientMonogram monogram={monogram} theme={theme} size={20} />
               )}
-              <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600", flex: 1 }}>
+              <Text
+                numberOfLines={1}
+                style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600", flex: 1 }}
+              >
                 {clientName}
               </Text>
             </View>
             <StatePill label={pillText} color={pillColor} working={isWorking} theme={theme} />
           </View>
 
-          <Text numberOfLines={2} style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600", lineHeight: 19 }}>
+          <Text
+            numberOfLines={2}
+            style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600", lineHeight: 19 }}
+          >
             {title}
           </Text>
 
           {prefs.showRefresher ? (
-            <Text numberOfLines={2} style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 16 }}>
+            <Text
+              numberOfLines={2}
+              style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 16 }}
+            >
               {refresher}
             </Text>
           ) : null}
@@ -278,41 +344,412 @@ function DraggableCanvasNode({
   );
 }
 
+function DraggableStickyNote({
+  note,
+  boardWidth,
+  boardHeight,
+  zOrder,
+  autoEdit,
+  onDragStateChange,
+  onBringToFront,
+  onUpdate,
+  onDelete,
+}: {
+  note: CanvasNote;
+  boardWidth: number;
+  boardHeight: number;
+  zOrder: number;
+  autoEdit?: boolean;
+  onDragStateChange: (dragging: boolean) => void;
+  onBringToFront: () => void;
+  onUpdate: (patch: Partial<CanvasNote>) => void;
+  onDelete: () => void;
+}) {
+  const palette = NOTE_PALETTES[note.color] ?? NOTE_PALETTES.sand;
+  const [editing, setEditing] = useState(Boolean(autoEdit || !note.text.trim()));
+  const [draftText, setDraftText] = useState(note.text);
+  const [dragging, setDragging] = useState(false);
+
+  const animPos = useRef(new Animated.ValueXY({ x: note.x, y: note.y })).current;
+  const originRef = useRef({ x: note.x, y: note.y });
+  const draggingRef = useRef(false);
+
+  useEffect(() => {
+    setDraftText(note.text);
+  }, [note.text]);
+
+  useEffect(() => {
+    if (draggingRef.current) return;
+    if (Math.abs(originRef.current.x - note.x) > 1 || Math.abs(originRef.current.y - note.y) > 1) {
+      originRef.current = { x: note.x, y: note.y };
+      animPos.setValue({ x: note.x, y: note.y });
+    }
+  }, [note.x, note.y, animPos]);
+
+  // Drag only from the note's top header bar so text selection/editing inside the note stays silky!
+  const headerPan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_, gs) => Math.abs(gs.dx) > 4 || Math.abs(gs.dy) > 4,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: () => {
+          draggingRef.current = true;
+          setDragging(true);
+          onDragStateChange(true);
+          onBringToFront();
+        },
+        onPanResponderMove: (_, gs) => {
+          const nx = Math.max(12, Math.min(boardWidth - note.width - 12, originRef.current.x + gs.dx));
+          const ny = Math.max(12, Math.min(boardHeight - 140, originRef.current.y + gs.dy));
+          animPos.setValue({ x: nx, y: ny });
+        },
+        onPanResponderRelease: (_, gs) => {
+          draggingRef.current = false;
+          setDragging(false);
+          onDragStateChange(false);
+          const nx = Math.round(
+            Math.max(12, Math.min(boardWidth - note.width - 12, originRef.current.x + gs.dx)),
+          );
+          const ny = Math.round(
+            Math.max(12, Math.min(boardHeight - 140, originRef.current.y + gs.dy)),
+          );
+          originRef.current = { x: nx, y: ny };
+          animPos.setValue({ x: nx, y: ny });
+          onUpdate({ x: nx, y: ny });
+        },
+        onPanResponderTerminate: () => {
+          draggingRef.current = false;
+          setDragging(false);
+          onDragStateChange(false);
+          animPos.setValue(originRef.current);
+        },
+      }),
+    [animPos, boardWidth, boardHeight, note.width, onDragStateChange, onBringToFront, onUpdate],
+  );
+
+  return (
+    <Animated.View
+      style={{
+        position: "absolute",
+        left: 0,
+        top: 0,
+        width: note.width,
+        zIndex: dragging ? 999 : zOrder,
+        transform: [
+          { translateX: animPos.x },
+          { translateY: animPos.y },
+          { scale: dragging ? 1.02 : 1 },
+        ],
+      }}
+    >
+      <View
+        style={{
+          borderRadius: 14,
+          backgroundColor: palette.bg,
+          borderWidth: dragging ? 2 : 1,
+          borderColor: palette.border,
+          overflow: "hidden",
+          shadowColor: "#000000",
+          shadowOpacity: dragging ? 0.14 : 0.06,
+          shadowRadius: dragging ? 16 : 8,
+          shadowOffset: { width: 0, height: dragging ? 8 : 3 },
+        }}
+      >
+        {/* Note drag header + color swatches + delete */}
+        <View
+          {...headerPan.panHandlers}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingHorizontal: 10,
+            paddingVertical: 7,
+            backgroundColor: palette.header,
+            borderBottomWidth: 1,
+            borderColor: palette.border,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+            <Icon name="GripVertical" size={13} color={palette.ink} />
+            {(["sand", "sage", "amber", "sky"] as const).map((c) => (
+              <Pressable
+                key={c}
+                accessibilityRole="button"
+                accessibilityLabel={`Note color ${c}`}
+                onPress={() => onUpdate({ color: c })}
+                style={{
+                  width: 14,
+                  height: 14,
+                  borderRadius: 7,
+                  backgroundColor: NOTE_PALETTES[c].swatch,
+                  borderWidth: note.color === c ? 2 : 1,
+                  borderColor: note.color === c ? palette.ink : "rgba(0,0,0,0.15)",
+                }}
+              />
+            ))}
+          </View>
+
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={editing ? "Save note" : "Edit note"}
+              onPress={() => {
+                if (editing) {
+                  onUpdate({ text: draftText });
+                }
+                setEditing((v) => !v);
+              }}
+              style={{
+                paddingHorizontal: 7,
+                paddingVertical: 3,
+                borderRadius: 6,
+                backgroundColor: "rgba(0,0,0,0.06)",
+              }}
+            >
+              <Text style={{ color: palette.ink, fontSize: 11, fontWeight: "600" }}>
+                {editing ? "Done" : "Edit"}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Delete note"
+              onPress={onDelete}
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: 6,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Icon name="X" size={13} color={palette.ink} />
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Note body */}
+        <View style={{ padding: 11, minHeight: 86 }}>
+          {editing ? (
+            <TextInput
+              multiline
+              autoFocus={Boolean(autoEdit)}
+              value={draftText}
+              onChangeText={(txt) => {
+                setDraftText(txt);
+                onUpdate({ text: txt });
+              }}
+              placeholder="Write a note, priority, or reminder..."
+              placeholderTextColor="rgba(38,33,24,0.45)"
+              style={{
+                minHeight: 74,
+                color: palette.ink,
+                fontSize: 14,
+                lineHeight: 20,
+                textAlignVertical: "top",
+              }}
+            />
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                onBringToFront();
+                setEditing(true);
+              }}
+            >
+              <Text style={{ color: palette.ink, fontSize: 14, lineHeight: 20 }}>
+                {note.text.trim() || "Tap to write a note..."}
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      </View>
+    </Animated.View>
+  );
+}
+
 export function SpatialCanvasView({
   entries,
-  savedPositions,
+  canvasState,
   hostId,
   theme,
   prefs,
-  onSavePositions,
+  onSaveCanvas,
   onOpenDetail,
   onOpenContextMenu,
   onOpenChatModal,
 }: {
   entries: readonly CanvasCardEntry[];
-  savedPositions: Readonly<Record<string, { x: number; y: number }>>;
+  canvasState: NonNullable<DeskSnapshot["canvas"]>;
   hostId: string;
   theme: PluginHostProps["theme"];
   prefs: DeskDeviceSettingsValues;
-  onSavePositions: (positions: Record<string, { x: number; y: number }>, reset?: boolean) => void;
+  onSaveCanvas: (input: {
+    positions?: Record<string, { x: number; y: number }>;
+    notes?: CanvasNote[];
+    reset?: boolean;
+    saveLayoutAs?: string;
+    loadLayoutId?: string;
+    deleteLayoutId?: string;
+  }) => Promise<{
+    ok: boolean;
+    activeLayoutId?: string | null;
+    activeLayoutName?: string;
+    positions?: Record<string, { x: number; y: number }>;
+    notes?: CanvasNote[];
+    savedLayouts?: NonNullable<DeskSnapshot["canvas"]>["savedLayouts"];
+  }>;
   onOpenDetail: (target: ContextMenuTarget) => void;
   onOpenContextMenu: (target: ContextMenuTarget) => void;
   onOpenChatModal: (chat: ChatModalTarget) => void;
 }) {
   const visibleEntries = useMemo(() => entries.slice(0, 24), [entries]);
   const [localPositions, setLocalPositions] = useState<Record<string, { x: number; y: number }>>(
-    () => ({ ...computeDefaultPositions(visibleEntries, "client"), ...savedPositions }),
+    () => ({ ...computeClusterPositions(visibleEntries, "client"), ...canvasState.positions }),
   );
+  const [localNotes, setLocalNotes] = useState<CanvasNote[]>(() => canvasState.notes ?? []);
+  const [activeLayoutName, setActiveLayoutName] = useState(
+    canvasState.activeLayoutName || "Workspace",
+  );
+  const [savedLayouts, setSavedLayouts] = useState(canvasState.savedLayouts ?? []);
+  const [newNoteId, setNewNoteId] = useState<string | null>(null);
+  const [saveInputOpen, setSaveInputOpen] = useState(false);
+  const [layoutNameDraft, setLayoutNameDraft] = useState("");
+  const [saveBadge, setSaveBadge] = useState<"idle" | "saving" | "saved">("saved");
+  const [isDraggingAny, setIsDraggingAny] = useState(false);
   const [zStack, setZStack] = useState<Record<string, number>>({});
-  const topZRef = useRef(10);
+  const topZRef = useRef(20);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const initializedLayoutRef = useRef<string | null>(canvasState.activeLayoutId);
+
+  // Merge newly appeared cards without clobbering user's local dragged positions
+  useEffect(() => {
+    setLocalPositions((prev) => {
+      const defaults = computeClusterPositions(visibleEntries, "client");
+      const merged: Record<string, { x: number; y: number }> = { ...defaults, ...prev };
+      return merged;
+    });
+  }, [visibleEntries]);
+
+  // Sync savedLayouts list when backend updates
+  useEffect(() => {
+    setSavedLayouts(canvasState.savedLayouts ?? []);
+    if (canvasState.activeLayoutId !== initializedLayoutRef.current) {
+      initializedLayoutRef.current = canvasState.activeLayoutId;
+      setActiveLayoutName(canvasState.activeLayoutName || "Workspace");
+      setLocalPositions({
+        ...computeClusterPositions(visibleEntries, "client"),
+        ...canvasState.positions,
+      });
+      setLocalNotes(canvasState.notes ?? []);
+    }
+  }, [canvasState, visibleEntries]);
 
   useEffect(() => {
-    setLocalPositions((prev) => ({
-      ...computeDefaultPositions(visibleEntries, "client"),
-      ...prev,
-      ...savedPositions,
-    }));
-  }, [visibleEntries, savedPositions]);
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
+  function scheduleAutoSave(next: {
+    positions?: Record<string, { x: number; y: number }>;
+    notes?: CanvasNote[];
+    reset?: boolean;
+  }) {
+    setSaveBadge("saving");
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      void onSaveCanvas(next)
+        .then((res) => {
+          if (res.savedLayouts) setSavedLayouts(res.savedLayouts);
+          setSaveBadge("saved");
+        })
+        .catch(() => setSaveBadge("idle"));
+    }, 320);
+  }
+
+  function cluster(mode: "client" | "stage") {
+    const next = computeClusterPositions(visibleEntries, mode);
+    setLocalPositions(next);
+    scheduleAutoSave({ positions: next, notes: localNotes, reset: true });
+  }
+
+  function addStickyNote() {
+    const id = `note-${Date.now()}`;
+    const offset = (localNotes.length % 5) * 28;
+    const created: CanvasNote = {
+      id,
+      text: "",
+      x: 42 + offset,
+      y: 36 + offset,
+      color: (["sand", "sage", "amber", "sky"] as const)[localNotes.length % 4],
+      width: 248,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextNotes = [...localNotes, created];
+    topZRef.current += 1;
+    setZStack((prev) => ({ ...prev, [id]: topZRef.current }));
+    setNewNoteId(id);
+    setLocalNotes(nextNotes);
+    scheduleAutoSave({ notes: nextNotes });
+  }
+
+  function updateNote(id: string, patch: Partial<CanvasNote>) {
+    const nextNotes = localNotes.map((n) =>
+      n.id === id ? { ...n, ...patch, updatedAt: new Date().toISOString() } : n,
+    );
+    setLocalNotes(nextNotes);
+    scheduleAutoSave({ notes: nextNotes });
+  }
+
+  function deleteNote(id: string) {
+    const nextNotes = localNotes.filter((n) => n.id !== id);
+    setLocalNotes(nextNotes);
+    scheduleAutoSave({ notes: nextNotes });
+  }
+
+  async function handleSaveNamedLayout() {
+    const name = layoutNameDraft.trim();
+    if (!name) return;
+    setSaveBadge("saving");
+    const res = await onSaveCanvas({
+      positions: localPositions,
+      notes: localNotes,
+      saveLayoutAs: name,
+    });
+    if (res.ok) {
+      setActiveLayoutName(res.activeLayoutName ?? name);
+      if (res.savedLayouts) setSavedLayouts(res.savedLayouts);
+      setLayoutNameDraft("");
+      setSaveInputOpen(false);
+      setSaveBadge("saved");
+    }
+  }
+
+  async function handleLoadLayout(id: string) {
+    setSaveBadge("saving");
+    const res = await onSaveCanvas({ loadLayoutId: id });
+    if (res.ok) {
+      if (res.activeLayoutName) setActiveLayoutName(res.activeLayoutName);
+      if (res.positions) {
+        setLocalPositions({
+          ...computeClusterPositions(visibleEntries, "client"),
+          ...res.positions,
+        });
+      }
+      if (res.notes) setLocalNotes(res.notes);
+      if (res.savedLayouts) setSavedLayouts(res.savedLayouts);
+      setSaveBadge("saved");
+    }
+  }
+
+  async function handleDeleteLayout(id: string) {
+    const res = await onSaveCanvas({ deleteLayoutId: id });
+    if (res.ok && res.savedLayouts) {
+      setSavedLayouts(res.savedLayouts);
+      if (res.activeLayoutName) setActiveLayoutName(res.activeLayoutName);
+    }
+  }
 
   const boardDims = useMemo(() => {
     let maxX = MIN_BOARD_W;
@@ -321,20 +758,18 @@ export function SpatialCanvasView({
       if (pt.x + CARD_W + 48 > maxX) maxX = pt.x + CARD_W + 48;
       if (pt.y + CARD_STEP_Y + 48 > maxY) maxY = pt.y + CARD_STEP_Y + 48;
     }
+    for (const n of localNotes) {
+      if (n.x + n.width + 48 > maxX) maxX = n.x + n.width + 48;
+      if (n.y + 220 > maxY) maxY = n.y + 220;
+    }
     return { width: maxX, height: maxY };
-  }, [localPositions]);
+  }, [localPositions, localNotes]);
 
   const guideCols = Math.max(5, Math.ceil((boardDims.width - 24) / (CARD_W + 24)));
 
-  function cluster(mode: "client" | "stage") {
-    const next = computeDefaultPositions(visibleEntries, mode);
-    setLocalPositions(next);
-    onSavePositions(next, true);
-  }
-
   return (
     <View style={{ gap: 10 }}>
-      {/* Canvas controls */}
+      {/* Canvas action toolbar: Add note, Cluster presets, Auto-save badge, Named layouts */}
       <View
         style={{
           flexDirection: "row",
@@ -344,15 +779,31 @@ export function SpatialCanvasView({
           gap: 8,
         }}
       >
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>
-          Drag cards anywhere to organize · Tap to inspect · Right-click for actions
-        </Text>
-        <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Add sticky note to canvas"
+            onPress={addStickyNote}
+            style={({ pressed }) => ({
+              minHeight: 36,
+              paddingHorizontal: 12,
+              borderRadius: 9,
+              backgroundColor: theme.colors.accent,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              opacity: pressed ? 0.85 : 1,
+            })}
+          >
+            <Icon name="StickyNote" size={14} color="#FFFFFF" />
+            <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "600" }}>Add note</Text>
+          </Pressable>
+
           <Pressable
             accessibilityRole="button"
             onPress={() => cluster("client")}
             style={{
-              minHeight: 34,
+              minHeight: 36,
               paddingHorizontal: 11,
               borderRadius: 9,
               backgroundColor: theme.colors.surface1,
@@ -365,11 +816,12 @@ export function SpatialCanvasView({
               Cluster by Client
             </Text>
           </Pressable>
+
           <Pressable
             accessibilityRole="button"
             onPress={() => cluster("stage")}
             style={{
-              minHeight: 34,
+              minHeight: 36,
               paddingHorizontal: 11,
               borderRadius: 9,
               backgroundColor: theme.colors.surface1,
@@ -382,13 +834,138 @@ export function SpatialCanvasView({
               Cluster by Stage
             </Text>
           </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Save named canvas layout"
+            onPress={() => setSaveInputOpen((v) => !v)}
+            style={{
+              minHeight: 36,
+              paddingHorizontal: 11,
+              borderRadius: 9,
+              backgroundColor: saveInputOpen ? theme.colors.surface2 : theme.colors.surface1,
+              borderWidth: 1,
+              borderColor: saveInputOpen ? theme.colors.accent : theme.colors.border,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 5,
+            }}
+          >
+            <Icon name="Bookmark" size={13} color={theme.colors.foregroundMuted} />
+            <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+              Save layout
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: 4,
+              backgroundColor:
+                saveBadge === "saving" ? theme.colors.statusWarning : theme.colors.statusSuccess,
+            }}
+          />
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "500" }}>
+            {activeLayoutName} · {saveBadge === "saving" ? "Saving..." : "Auto-saved"}
+          </Text>
         </View>
       </View>
 
-      {/* Scrollable spatial board (works on desktop, tablet, and mobile!) */}
+      {/* Inline Save Layout form + saved layout chips */}
+      {saveInputOpen || savedLayouts.length > 0 ? (
+        <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+          {saveInputOpen ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <TextInput
+                value={layoutNameDraft}
+                onChangeText={setLayoutNameDraft}
+                placeholder="Layout name (e.g. Morning Blitz)..."
+                placeholderTextColor={theme.colors.foregroundMuted}
+                style={{
+                  minWidth: 210,
+                  minHeight: 36,
+                  paddingHorizontal: 10,
+                  borderRadius: 9,
+                  borderWidth: 1,
+                  borderColor: theme.colors.accent,
+                  backgroundColor: theme.colors.surface0,
+                  color: theme.colors.foreground,
+                  fontSize: 13,
+                }}
+              />
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void handleSaveNamedLayout()}
+                style={{
+                  minHeight: 36,
+                  paddingHorizontal: 12,
+                  borderRadius: 9,
+                  backgroundColor: theme.colors.accent,
+                  justifyContent: "center",
+                }}
+              >
+                <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "600" }}>Save</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {savedLayouts.map((layoutItem) => {
+            const isCurrent = layoutItem.name === activeLayoutName;
+            return (
+              <View
+                key={layoutItem.id}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  borderRadius: 999,
+                  backgroundColor: isCurrent ? theme.colors.foreground : theme.colors.surface1,
+                  borderWidth: 1,
+                  borderColor: isCurrent ? theme.colors.foreground : theme.colors.border,
+                  paddingLeft: 10,
+                  paddingRight: 6,
+                  minHeight: 32,
+                  gap: 5,
+                }}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void handleLoadLayout(layoutItem.id)}
+                >
+                  <Text
+                    style={{
+                      color: isCurrent ? theme.colors.surface0 : theme.colors.foreground,
+                      fontSize: 12,
+                      fontWeight: "600",
+                    }}
+                  >
+                    {layoutItem.name} ({layoutItem.noteCount}n)
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Delete layout ${layoutItem.name}`}
+                  onPress={() => void handleDeleteLayout(layoutItem.id)}
+                  style={{ padding: 2 }}
+                >
+                  <Icon
+                    name="X"
+                    size={12}
+                    color={isCurrent ? theme.colors.surface0 : theme.colors.foregroundMuted}
+                  />
+                </Pressable>
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
+
+      {/* Scrollable spatial board (scroll pauses while actively dragging any card or note!) */}
       <View
         style={{
-          height: 620,
+          height: 640,
           borderRadius: 18,
           borderWidth: 1,
           borderColor: theme.colors.border,
@@ -396,8 +973,8 @@ export function SpatialCanvasView({
           overflow: "hidden",
         }}
       >
-        <ScrollView horizontal showsHorizontalScrollIndicator>
-          <ScrollView showsVerticalScrollIndicator>
+        <ScrollView horizontal scrollEnabled={!isDraggingAny} showsHorizontalScrollIndicator>
+          <ScrollView scrollEnabled={!isDraggingAny} showsVerticalScrollIndicator>
             <View
               style={{
                 width: boardDims.width,
@@ -406,7 +983,6 @@ export function SpatialCanvasView({
                 backgroundColor: theme.colors.surface1,
               }}
             >
-              {/* Subtle vertical guide columns for spatial orientation */}
               {Array.from({ length: guideCols }, (_, c) => (
                 <View
                   key={`guide-${c}`}
@@ -426,6 +1002,7 @@ export function SpatialCanvasView({
                 />
               ))}
 
+              {/* Thread & inbox cards */}
               {visibleEntries.map((entry, idx) => {
                 const pt = localPositions[entry.id] ?? {
                   x: 24 + (idx % 5) * (CARD_W + 24),
@@ -442,14 +1019,16 @@ export function SpatialCanvasView({
                     theme={theme}
                     prefs={prefs}
                     zOrder={zStack[entry.id] ?? idx + 1}
+                    onDragStateChange={setIsDraggingAny}
                     onBringToFront={() => {
                       topZRef.current += 1;
                       const nextZ = topZRef.current;
                       setZStack((prev) => ({ ...prev, [entry.id]: nextZ }));
                     }}
                     onCommitPosition={(next) => {
-                      setLocalPositions((prev) => ({ ...prev, [entry.id]: next }));
-                      onSavePositions({ [entry.id]: next }, false);
+                      const updated = { ...localPositions, [entry.id]: next };
+                      setLocalPositions(updated);
+                      scheduleAutoSave({ positions: { [entry.id]: next } });
                     }}
                     onOpenDetail={() =>
                       onOpenDetail(
@@ -469,6 +1048,26 @@ export function SpatialCanvasView({
                   />
                 );
               })}
+
+              {/* Freeform editable sticky notes */}
+              {localNotes.map((note, idx) => (
+                <DraggableStickyNote
+                  key={note.id}
+                  note={note}
+                  boardWidth={boardDims.width}
+                  boardHeight={boardDims.height}
+                  zOrder={zStack[note.id] ?? 100 + idx}
+                  autoEdit={note.id === newNoteId}
+                  onDragStateChange={setIsDraggingAny}
+                  onBringToFront={() => {
+                    topZRef.current += 1;
+                    const nextZ = topZRef.current;
+                    setZStack((prev) => ({ ...prev, [note.id]: nextZ }));
+                  }}
+                  onUpdate={(patch) => updateNote(note.id, patch)}
+                  onDelete={() => deleteNote(note.id)}
+                />
+              ))}
             </View>
           </ScrollView>
         </ScrollView>

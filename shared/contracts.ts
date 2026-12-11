@@ -262,6 +262,45 @@ export const DeskSnapshotSchema = z.object({
       }),
     )
     .default({}),
+  canvas: z
+    .object({
+      activeLayoutId: z.string().nullable().default(null),
+      activeLayoutName: z.string().default("Workspace"),
+      positions: z
+        .record(
+          z.string(),
+          z.object({
+            x: z.number(),
+            y: z.number(),
+          }),
+        )
+        .default({}),
+      notes: z
+        .array(
+          z.object({
+            id: z.string(),
+            text: z.string(),
+            x: z.number(),
+            y: z.number(),
+            color: z.enum(["sand", "sage", "amber", "sky"]).default("sand"),
+            width: z.number().default(240),
+            updatedAt: z.string(),
+          }),
+        )
+        .default([]),
+      savedLayouts: z
+        .array(
+          z.object({
+            id: z.string(),
+            name: z.string(),
+            updatedAt: z.string(),
+            cardCount: z.number(),
+            noteCount: z.number(),
+          }),
+        )
+        .default([]),
+    })
+    .optional(),
   sources: z.object({
     configLoaded: z.boolean(),
     paseoAgentsCount: z.number(),
@@ -349,21 +388,64 @@ export const deskRetagRpc = defineRpc({
   }),
 });
 
+export const CanvasNoteColorSchema = z.enum(["sand", "sage", "amber", "sky"]);
+export type CanvasNoteColor = z.infer<typeof CanvasNoteColorSchema>;
+
+export const CanvasNoteSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  x: z.number(),
+  y: z.number(),
+  color: CanvasNoteColorSchema.default("sand"),
+  width: z.number().default(240),
+  updatedAt: z.string(),
+});
+export type CanvasNote = z.infer<typeof CanvasNoteSchema>;
+
 export const deskSaveCanvasRpc = defineRpc({
   name: "desk.canvas",
   input: z.object({
-    positions: z.record(
-      z.string(),
-      z.object({
-        x: z.number(),
-        y: z.number(),
-      }),
-    ),
+    positions: z
+      .record(
+        z.string(),
+        z.object({
+          x: z.number(),
+          y: z.number(),
+        }),
+      )
+      .optional(),
+    notes: z.array(CanvasNoteSchema).optional(),
     reset: z.boolean().optional(),
+    saveLayoutAs: z.string().optional(),
+    loadLayoutId: z.string().optional(),
+    deleteLayoutId: z.string().optional(),
   }),
   output: z.object({
     ok: z.boolean(),
     count: z.number(),
+    activeLayoutId: z.string().nullable().optional(),
+    activeLayoutName: z.string().optional(),
+    positions: z
+      .record(
+        z.string(),
+        z.object({
+          x: z.number(),
+          y: z.number(),
+        }),
+      )
+      .optional(),
+    notes: z.array(CanvasNoteSchema).optional(),
+    savedLayouts: z
+      .array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          updatedAt: z.string(),
+          cardCount: z.number(),
+          noteCount: z.number(),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -442,11 +524,13 @@ export type GridGroupBy = z.infer<typeof GridGroupBySchema>;
 export const deskDeviceSettings = defineSettings({
   id: "preferences",
   scope: "device",
-  version: 5,
+  version: 6,
   schema: z.object({
     defaultSection: DeskSectionSchema.default("needs-you"),
     viewMode: DeskViewModeSchema.default("split"),
     chatPlacement: ChatPlacementSchema.default("inline"),
+    chatModalWide: z.boolean().default(true),
+    enableKeyboardShortcuts: z.boolean().default(true),
     queuePaneWidth: z.number().min(220).max(560).default(340),
     chatPaneWidth: z.number().min(280).max(600).default(380),
     gridGroupBy: GridGroupBySchema.default("client"),

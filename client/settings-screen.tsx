@@ -7,6 +7,7 @@ import {
   SettingsSection,
   SettingsSelect,
   SettingsSwitch,
+  Shortcut,
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
@@ -17,6 +18,7 @@ import {
   type DeskDeviceSettingsValues,
   type DeskHostSettingsValues,
 } from "../shared/contracts";
+import { DESK_SHORTCUT_CATALOG } from "./layout-primitives";
 
 export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
   const settings = useSettings(deskDeviceSettings);
@@ -96,6 +98,18 @@ export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
             onValueChange={(sidebarBadgeMode) => void patch({ sidebarBadgeMode })}
           />
           <SettingsSwitch
+            label="Wide floating chat sheet"
+            hint="Use up to 94% screen width over a light veil instead of a narrow dark modal."
+            value={settings.values.chatModalWide}
+            onValueChange={(chatModalWide) => void patch({ chatModalWide })}
+          />
+          <SettingsSwitch
+            label="Enable Decision Desk keyboard shortcuts"
+            hint="Single-key shortcuts (J/K, A, E, C, M, 1-5) while inside Decision Desk. Rebind any key in Settings > Shortcuts."
+            value={settings.values.enableKeyboardShortcuts}
+            onValueChange={(enableKeyboardShortcuts) => void patch({ enableKeyboardShortcuts })}
+          />
+          <SettingsSwitch
             label="Show separate Inbox row in sidebar"
             hint="Turn off to keep a single Decision Desk row (Inbox stays a tab inside)."
             value={settings.values.showInboxSidebarRow}
@@ -169,6 +183,66 @@ export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
           />
         </SettingsCard>
       </SettingsSection>
+    </View>
+  );
+}
+
+export function DeskShortcutsSettingsScreen({ theme }: PluginSurfaceProps) {
+  const settings = useSettings(deskDeviceSettings);
+  const toast = useToast();
+  const canShowShortcut = typeof Shortcut === "function";
+
+  if (settings.status === "loading") {
+    return <Text style={{ color: theme.colors.foregroundMuted }}>Loading shortcuts...</Text>;
+  }
+  if (settings.status !== "ready") {
+    return (
+      <SettingsSection title="Keyboard Shortcuts">
+        <SettingsCard>
+          <SettingsRow label="Status" error={settings.error} />
+        </SettingsCard>
+      </SettingsSection>
+    );
+  }
+
+  async function toggleEnabled(enableKeyboardShortcuts: boolean) {
+    if (settings.status !== "ready") return;
+    const ok = await settings.save({ ...settings.values, enableKeyboardShortcuts }, settings.revision);
+    if (!ok) toast.error(settings.saveError ?? "Could not update shortcut preference.");
+  }
+
+  return (
+    <View style={{ gap: 16 }}>
+      <SettingsSection title="Decision Desk Shortcuts (this device)">
+        <SettingsCard>
+          <SettingsSwitch
+            label="Enable single-key shortcuts in Decision Desk"
+            hint="To customize any key combo, open Paseo Settings > Shortcuts and search 'Decision Desk'."
+            value={settings.values.enableKeyboardShortcuts}
+            onValueChange={(v) => void toggleEnabled(v)}
+          />
+        </SettingsCard>
+      </SettingsSection>
+
+      {(["Navigation", "Actions", "Views"] as const).map((group) => (
+        <SettingsSection key={group} title={group}>
+          <SettingsCard>
+            {DESK_SHORTCUT_CATALOG.filter((s) => s.group === group).map((s) => (
+              <SettingsRow key={s.action} label={s.label} hint={`Default: ${s.defaultKey}`}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  {canShowShortcut ? (
+                    <Shortcut action={s.action} />
+                  ) : (
+                    <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
+                      {s.defaultKey}
+                    </Text>
+                  )}
+                </View>
+              </SettingsRow>
+            ))}
+          </SettingsCard>
+        </SettingsSection>
+      ))}
     </View>
   );
 }

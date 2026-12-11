@@ -11,7 +11,7 @@ import type {
 import { matchesPrivacyPattern, resolveClientIdentity } from "./clients";
 import type { DeskRuntimeConfig } from "./config";
 import { checkDraftHygiene, extractPreviewUrls } from "./html-sanitize";
-import type { ClientOverrideEntry } from "./overrides";
+import type { CanvasStateData, ClientOverrideEntry } from "./overrides";
 import type {
   CampaignAlertRecord,
   ExplicitDecisionRecord,
@@ -66,6 +66,7 @@ export interface BuildDeskSnapshotInput {
   routes: readonly RouteEntry[];
   clientOverrides?: Readonly<Record<string, ClientOverrideEntry>>;
   canvasPositions?: Readonly<Record<string, { x: number; y: number }>>;
+  canvasState?: CanvasStateData;
   sources: DeskSnapshot["sources"];
   options?: {
     includeDone?: boolean;
@@ -1153,7 +1154,14 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       plainText: plainLines.join("\n"),
     },
     workspaceBadges,
-    canvasPositions: { ...(input.canvasPositions ?? {}) },
+    canvasPositions: { ...(input.canvasState?.positions ?? input.canvasPositions ?? {}) },
+    canvas: input.canvasState ?? {
+      activeLayoutId: null,
+      activeLayoutName: "Workspace",
+      positions: { ...(input.canvasPositions ?? {}) },
+      notes: [],
+      savedLayouts: [],
+    },
     sources: input.sources,
   };
 }

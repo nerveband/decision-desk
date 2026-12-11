@@ -22,11 +22,11 @@ import { buildDeskSnapshot, type RawPaseoAgent, type RawPaseoWorkspace } from ".
 import { resolveClientIdentity } from "./clients";
 import { loadRuntimeConfig, type DeskRuntimeConfig } from "./config";
 import {
-  loadCanvasPositions,
+  loadCanvasState,
   loadClientOverrides,
   resolveOverridesPath,
-  saveCanvasPositions,
   saveClientOverride,
+  updateCanvasState,
 } from "./overrides";
 import {
   parseBriefsJsonOrMarkdown,
@@ -267,7 +267,7 @@ export function createDeskHandlers(
         healthFile,
         briefsRes,
         clientOverrides,
-        canvasPositions,
+        canvasState,
         live,
       ] = await Promise.all([
         readTextSafe(config.openLoopsPath),
@@ -282,7 +282,7 @@ export function createDeskHandlers(
         readTextSafe(config.collectorHealthPath),
         readBriefsSafe(config.briefsPath),
         loadClientOverrides(),
-        loadCanvasPositions(),
+        loadCanvasState(),
         fetchLivePaseo(ctx.paseo),
       ]);
 
@@ -312,7 +312,7 @@ export function createDeskHandlers(
         fileBriefs: briefsRes.briefs,
         collectorWarnings: healthFile.ok ? parseCollectorWarnings(healthFile.text) : [],
         clientOverrides,
-        canvasPositions,
+        canvasState,
         sources: {
           configLoaded: config.configLoaded,
           paseoAgentsCount: live.agents.length,
@@ -399,10 +399,15 @@ export function createDeskHandlers(
   }
 
   async function saveCanvas(input: RpcInput<typeof deskSaveCanvasRpc>) {
-    const saved = await saveCanvasPositions(input.positions, Boolean(input.reset));
+    const state = await updateCanvasState(input);
     return {
       ok: true,
-      count: Object.keys(saved).length,
+      count: Object.keys(state.positions).length + state.notes.length,
+      activeLayoutId: state.activeLayoutId,
+      activeLayoutName: state.activeLayoutName,
+      positions: state.positions,
+      notes: state.notes,
+      savedLayouts: state.savedLayouts,
     };
   }
 

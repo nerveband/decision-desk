@@ -597,6 +597,16 @@ export function CustomizeViewModal({
 
   const toggles: { key: keyof DeskDeviceSettingsValues; label: string; hint: string }[] = [
     {
+      key: "chatModalWide",
+      label: "Wide floating chat overlay",
+      hint: "Expands pop-out chat across the screen with a light backdrop and minimize pill.",
+    },
+    {
+      key: "enableKeyboardShortcuts",
+      label: "Keyboard shortcuts in Decision Desk",
+      hint: "Single-key navigation (J/K, A, E, C, M, 1-5). Rebind keys in Settings > Shortcuts.",
+    },
+    {
       key: "showInboxSidebarRow",
       label: "Separate Inbox row in sidebar",
       hint: "Turn off to keep a single Decision Desk row in the sidebar.",

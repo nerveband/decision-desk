@@ -1,6 +1,6 @@
 import type { PluginHostProps, PluginScreenProps } from "@getpaseo/plugin/client";
-import { AgentChat, Icon, Modal, copyText, useToast } from "@getpaseo/plugin/client/ui";
-import { useMemo, useRef, useState } from "react";
+import { AgentChat, Icon, Modal, Shortcut, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Pressable, Text, View } from "react-native";
 import type {
   DeskDeviceSettingsValues,
@@ -133,8 +133,10 @@ export function ResizableSplitter({
 }
 
 /**
- * Full-focus Modal hosting live interactive AgentChat for any worker thread.
- * Gives maximum reading/typing comfort on desktop, tablet, and mobile.
+ * Wide, bright, minimizable floating AgentChat overlay.
+ * Avoids narrow modal widths and heavy dark scrims: expands up to 1140px (92% viewport)
+ * over a soft translucent veil, collapses to a persistent bottom-right pill without
+ * unmounting the live chat composer, and works cleanly on desktop, tablet, and mobile.
  */
 export function ThreadChatModal({
   target,
@@ -142,6 +144,10 @@ export function ThreadChatModal({
   theme,
   layout,
   navigation,
+  wide = true,
+  minimized = false,
+  onToggleWide,
+  onMinimizedChange,
   onClose,
 }: {
   target: ChatModalTarget | null;
@@ -149,58 +155,181 @@ export function ThreadChatModal({
   theme: PluginHostProps["theme"];
   layout: PluginHostProps["layout"];
   navigation: PluginScreenProps["navigation"];
+  wide?: boolean;
+  minimized?: boolean;
+  onToggleWide?: () => void;
+  onMinimizedChange?: (next: boolean) => void;
   onClose: () => void;
 }) {
   const canEmbed = typeof AgentChat === "function";
   const liveStatus = useLiveAgentStatus(target?.agentId, hostId, target?.fallbackStatus ?? null);
   const isWorking = liveStatus === "running" || liveStatus === "initializing";
+  const [localMin, setLocalMin] = useState(minimized);
+
+  useEffect(() => {
+    setLocalMin(minimized);
+  }, [minimized]);
+
+  const isMinimized = onMinimizedChange ? minimized : localMin;
+  const setMinimized = (next: boolean) => {
+    setLocalMin(next);
+    onMinimizedChange?.(next);
+  };
+
+  if (!target) return null;
 
   return (
-    <Modal
-      open={Boolean(target)}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      title={target ? `${target.clientName}: ${target.title}` : "Live agent chat"}
-      icon={
-        isWorking ? (
-          <WorkingPulseIndicator color={theme.colors.statusSuccess} size={15} />
-        ) : (
-          <Icon name="MessageSquare" size={16} color={theme.colors.accent} />
-        )
-      }
-    >
-      <Modal.Content scrollable={false}>
-        {target ? (
-          <View style={{ height: layout.compact ? 460 : 580, gap: 10 }}>
-            <View
-              style={{
-                flexDirection: "row",
+    <>
+      {/* Soft light scrim + wide floating panel (hidden via zero-size mount when minimized to preserve draft/scroll) */}
+      <View
+        pointerEvents={isMinimized ? "none" : "box-none"}
+        style={
+          isMinimized
+            ? {
+                position: "absolute",
+                width: 0,
+                height: 0,
+                opacity: 0,
+                overflow: "hidden",
+              }
+            : {
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                zIndex: 80,
+                justifyContent: "center",
                 alignItems: "center",
-                justifyContent: "space-between",
-                gap: 8,
-              }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
-                {isWorking ? (
-                  <WorkingPulseIndicator color={theme.colors.statusSuccess} size={14} />
-                ) : (
-                  <View
-                    style={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: 4,
-                      backgroundColor: theme.colors.foregroundMuted,
-                    }}
-                  />
-                )}
-                <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
-                  {isWorking ? "Working now · steer below" : "Live Paseo thread"}
+                padding: layout.compact ? 8 : 20,
+              }
+        }
+      >
+        {/* Ultra-light translucent backdrop (clicking outside minimizes instead of losing chat) */}
+        {!isMinimized ? (
+          <Pressable
+            accessibilityLabel="Minimize floating chat"
+            onPress={() => setMinimized(true)}
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              backgroundColor: "rgba(24, 24, 22, 0.14)",
+            }}
+          />
+        ) : null}
+
+        <View
+          style={{
+            width: layout.compact ? "100%" : wide ? "94%" : "72%",
+            maxWidth: layout.compact ? 640 : wide ? 1160 : 780,
+            height: layout.compact ? "90%" : wide ? "88%" : "78%",
+            minHeight: 420,
+            borderRadius: 18,
+            backgroundColor: theme.colors.surface0,
+            borderWidth: 1,
+            borderColor: isWorking ? theme.colors.statusSuccess : theme.colors.border,
+            overflow: "hidden",
+            shadowColor: "#000000",
+            shadowOpacity: 0.14,
+            shadowRadius: 24,
+            shadowOffset: { width: 0, height: 10 },
+          }}
+        >
+          {/* Floating chat header */}
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+              paddingHorizontal: 16,
+              paddingVertical: 11,
+              backgroundColor: theme.colors.surface1,
+              borderBottomWidth: 1,
+              borderColor: theme.colors.border,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
+              {isWorking ? (
+                <WorkingPulseIndicator color={theme.colors.statusSuccess} size={16} />
+              ) : (
+                <Icon name="MessageSquare" size={16} color={theme.colors.accent} />
+              )}
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text
+                  numberOfLines={1}
+                  style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}
+                >
+                  {target.clientName}: {target.title}
+                </Text>
+                <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+                  {isWorking
+                    ? "Agent is working · steer live below"
+                    : "Live Paseo conversation · click outside or press M to minimize"}
                 </Text>
               </View>
+            </View>
+
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              {!layout.compact && onToggleWide ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={wide ? "Use standard chat width" : "Expand chat wide"}
+                  onPress={onToggleWide}
+                  style={{
+                    minHeight: 34,
+                    paddingHorizontal: 10,
+                    borderRadius: 9,
+                    backgroundColor: theme.colors.surface2,
+                    borderWidth: 1,
+                    borderColor: theme.colors.border,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 5,
+                  }}
+                >
+                  <Icon
+                    name={wide ? "Minimize2" : "Maximize2"}
+                    size={13}
+                    color={theme.colors.foreground}
+                  />
+                  <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+                    {wide ? "Compact" : "Wide"}
+                  </Text>
+                </Pressable>
+              ) : null}
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Minimize chat to corner pill"
+                onPress={() => setMinimized(true)}
+                style={{
+                  minHeight: 34,
+                  paddingHorizontal: 10,
+                  borderRadius: 9,
+                  backgroundColor: theme.colors.surface2,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                }}
+              >
+                <Icon name="Minus" size={14} color={theme.colors.foreground} />
+                {!layout.compact ? (
+                  <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+                    Minimize
+                  </Text>
+                ) : null}
+              </Pressable>
+
               {navigation?.openAgent ? (
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel="Open agent full screen"
                   onPress={() => {
                     onClose();
                     navigation.openAgent({
@@ -212,7 +341,7 @@ export function ThreadChatModal({
                   style={{
                     minHeight: 34,
                     paddingHorizontal: 10,
-                    borderRadius: 8,
+                    borderRadius: 9,
                     backgroundColor: theme.colors.surface2,
                     borderWidth: 1,
                     borderColor: theme.colors.border,
@@ -222,44 +351,270 @@ export function ThreadChatModal({
                   }}
                 >
                   <Icon name="ArrowUpRight" size={14} color={theme.colors.foreground} />
-                  <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
-                    Full screen
-                  </Text>
+                  {!layout.compact ? (
+                    <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+                      Full tab
+                    </Text>
+                  ) : null}
                 </Pressable>
               ) : null}
-            </View>
 
-            <View
-              style={{
-                flex: 1,
-                borderRadius: 12,
-                borderWidth: 1,
-                borderColor: isWorking ? theme.colors.statusSuccess : theme.colors.border,
-                overflow: "hidden",
-                backgroundColor: theme.colors.surface0,
-              }}
-            >
-              {canEmbed ? (
-                <AgentChat
-                  agentId={target.agentId}
-                  hostId={hostId}
-                  composer={{
-                    controls: "none",
-                    placeholder: isWorking
-                      ? "Steer this running agent..."
-                      : "Message this thread...",
-                  }}
-                />
-              ) : (
-                <View style={{ padding: 18, gap: 10 }}>
-                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: 15 }}>
-                    Embedded AgentChat requires Paseo 0.20+. Tap Full screen to open this thread natively.
-                  </Text>
-                </View>
-              )}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close floating chat"
+                onPress={onClose}
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 9,
+                  backgroundColor: theme.colors.surface2,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Icon name="X" size={15} color={theme.colors.foreground} />
+              </Pressable>
             </View>
           </View>
-        ) : null}
+
+          <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
+            {canEmbed ? (
+              <AgentChat
+                agentId={target.agentId}
+                hostId={hostId}
+                composer={{
+                  controls: "none",
+                  placeholder: isWorking
+                    ? "Steer this running agent..."
+                    : "Message this thread...",
+                }}
+              />
+            ) : (
+              <View style={{ padding: 20, gap: 10 }}>
+                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 15 }}>
+                  Embedded AgentChat requires Paseo 0.20+. Tap Full tab to open this thread natively.
+                </Text>
+              </View>
+            )}
+          </View>
+        </View>
+      </View>
+
+      {/* Persistent minimized corner pill (stays live while you keep working in Decision Desk!) */}
+      {isMinimized ? (
+        <View
+          style={{
+            position: "absolute",
+            right: layout.compact ? 12 : 22,
+            bottom: layout.compact ? 82 : 20,
+            zIndex: 85,
+            maxWidth: layout.compact ? 320 : 400,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 12,
+            paddingRight: 8,
+            paddingVertical: 8,
+            borderRadius: 999,
+            backgroundColor: theme.colors.surface0,
+            borderWidth: 1,
+            borderColor: isWorking ? theme.colors.statusSuccess : theme.colors.accent,
+            shadowColor: "#000000",
+            shadowOpacity: 0.14,
+            shadowRadius: 14,
+            shadowOffset: { width: 0, height: 6 },
+          }}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Restore minimized chat"
+            onPress={() => setMinimized(false)}
+            style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, minHeight: 32 }}
+          >
+            {isWorking ? (
+              <WorkingPulseIndicator color={theme.colors.statusSuccess} size={15} />
+            ) : (
+              <Icon name="MessageSquare" size={15} color={theme.colors.accent} />
+            )}
+            <Text
+              numberOfLines={1}
+              style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600", maxWidth: 220 }}
+            >
+              {target.clientName}: {target.title}
+            </Text>
+            <Icon name="Maximize2" size={13} color={theme.colors.foregroundMuted} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close minimized chat"
+            onPress={onClose}
+            style={{
+              width: 28,
+              height: 28,
+              borderRadius: 999,
+              backgroundColor: theme.colors.surface2,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
+          </Pressable>
+        </View>
+      ) : null}
+    </>
+  );
+}
+
+export const DESK_SHORTCUT_CATALOG: ReadonlyArray<{
+  action: string;
+  defaultKey: string;
+  label: string;
+  group: "Navigation" | "Actions" | "Views";
+}> = [
+  { action: "item.next", defaultKey: "J", label: "Next thread / message", group: "Navigation" },
+  { action: "item.prev", defaultKey: "K", label: "Previous thread / message", group: "Navigation" },
+  { action: "desk.search", defaultKey: "/", label: "Focus search bar", group: "Navigation" },
+  { action: "desk.clients", defaultKey: "F", label: "Open Clients filter", group: "Navigation" },
+  { action: "item.approve", defaultKey: "A", label: "Approve & send active item", group: "Actions" },
+  { action: "item.archive", defaultKey: "E", label: "Archive email / Dismiss item", group: "Actions" },
+  { action: "item.chat", defaultKey: "C", label: "Open / toggle live chat", group: "Actions" },
+  { action: "item.chat.minimize", defaultKey: "M", label: "Minimize / restore floating chat", group: "Actions" },
+  { action: "item.edit", defaultKey: "R", label: "Edit draft or queue note", group: "Actions" },
+  { action: "item.retag", defaultKey: "T", label: "Change client tag", group: "Actions" },
+  { action: "item.menu", defaultKey: ".", label: "Open Quick Actions menu", group: "Actions" },
+  { action: "task.start", defaultKey: "N", label: "Start new task", group: "Actions" },
+  { action: "view.split", defaultKey: "1", label: "Split view", group: "Views" },
+  { action: "view.deck", defaultKey: "2", label: "Swipe Triage Deck", group: "Views" },
+  { action: "view.kanban", defaultKey: "3", label: "Kanban board", group: "Views" },
+  { action: "view.grid", defaultKey: "4", label: "Bento Grid", group: "Views" },
+  { action: "view.canvas", defaultKey: "5", label: "Spatial Canvas", group: "Views" },
+  { action: "desk.shortcuts", defaultKey: "Shift+/", label: "Show shortcuts guide", group: "Navigation" },
+];
+
+export function ShortcutsHelpModal({
+  open,
+  enabled,
+  theme,
+  onToggleEnabled,
+  onClose,
+}: {
+  open: boolean;
+  enabled: boolean;
+  theme: PluginHostProps["theme"];
+  onToggleEnabled: () => void;
+  onClose: () => void;
+}) {
+  const canRenderNativeShortcut = typeof Shortcut === "function";
+
+  return (
+    <Modal
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      title="Decision Desk Keyboard Shortcuts"
+      icon={<Icon name="Keyboard" size={16} color={theme.colors.accent} />}
+    >
+      <Modal.Content>
+        <View style={{ gap: 14 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+              padding: 12,
+              borderRadius: 12,
+              backgroundColor: theme.colors.surface1,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+            }}
+          >
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>
+                Single-key shortcuts in Decision Desk
+              </Text>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
+                Rebind any key anytime in Paseo Settings &gt; Shortcuts (search "Decision Desk").
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityState={{ checked: enabled }}
+              onPress={onToggleEnabled}
+              style={{
+                paddingHorizontal: 12,
+                paddingVertical: 6,
+                borderRadius: 999,
+                backgroundColor: enabled ? theme.colors.accent : theme.colors.surface2,
+              }}
+            >
+              <Text
+                style={{
+                  color: enabled ? "#FFFFFF" : theme.colors.foregroundMuted,
+                  fontSize: 12,
+                  fontWeight: "600",
+                }}
+              >
+                {enabled ? "On" : "Off"}
+              </Text>
+            </Pressable>
+          </View>
+
+          {(["Navigation", "Actions", "Views"] as const).map((group) => (
+            <View key={group} style={{ gap: 6 }}>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
+                {group}
+              </Text>
+              {DESK_SHORTCUT_CATALOG.filter((s) => s.group === group).map((s) => (
+                <View
+                  key={s.action}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    paddingHorizontal: 10,
+                    paddingVertical: 7,
+                    borderRadius: 9,
+                    backgroundColor: theme.colors.surface1,
+                    borderWidth: 1,
+                    borderColor: theme.colors.border,
+                  }}
+                >
+                  <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{s.label}</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    {canRenderNativeShortcut ? (
+                      <Shortcut action={s.action} />
+                    ) : (
+                      <View
+                        style={{
+                          paddingHorizontal: 7,
+                          paddingVertical: 3,
+                          borderRadius: 6,
+                          backgroundColor: theme.colors.surface2,
+                          borderWidth: 1,
+                          borderColor: theme.colors.border,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: theme.colors.foregroundMuted,
+                            fontSize: 11,
+                            fontWeight: "600",
+                          }}
+                        >
+                          {s.defaultKey}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                </View>
+              ))}
+            </View>
+          ))}
+        </View>
       </Modal.Content>
     </Modal>
   );
