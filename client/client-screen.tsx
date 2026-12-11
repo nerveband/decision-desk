@@ -11,11 +11,14 @@ import {
   DeskButton,
   QueueRow,
   RelaySheetModal,
+  StartTaskModal,
   type RelayTarget,
+  type StartTaskSeed,
 } from "./components";
-import { formatRelativeAge, useDeskActions, useDeskSnapshot } from "./data";
+import { formatRelativeAge, useDeskActions, useDeskSnapshot, type RelayPayload } from "./data";
+import { InboxMessageCard, InboxQueueRow } from "./inbox-components";
 
-type SpaceTab = "overview" | "threads" | "loops" | "calendar";
+type SpaceTab = "overview" | "inbox" | "threads" | "loops" | "calendar";
 
 export function ClientSpaceScreen({
   theme,
@@ -26,13 +29,15 @@ export function ClientSpaceScreen({
   navigation,
 }: PluginScreenProps) {
   const toast = useToast();
-  const slug = (params.client ?? "general").toLowerCase();
-  const { data, isLoading, refresh } = useDeskSnapshot(host.id);
+  const slug = (params.client ?? params.slug ?? "general").toLowerCase();
+  const { data, isLoading, prefs, refresh } = useDeskSnapshot(host.id);
   const { relayDecision, wakeAgent, archiveAgentConfirmed } = useDeskActions();
 
   const [tab, setTab] = useState<SpaceTab>("overview");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedInboxId, setSelectedInboxId] = useState<string | null>(null);
   const [relayTarget, setRelayTarget] = useState<RelayTarget | null>(null);
+  const [startSeed, setStartSeed] = useState<StartTaskSeed | null>(null);
   const [relaying, setRelaying] = useState(false);
   const [handedOff, setHandedOff] = useState<Record<string, string>>({});
   const [archiveTarget, setArchiveTarget] = useState<DeskItem | null>(null);
@@ -45,6 +50,10 @@ export function ClientSpaceScreen({
   );
   const clientItems = useMemo(
     () => (data?.items ?? []).filter((i) => i.clientSlug === slug),
+    [data, slug],
+  );
+  const clientInbox = useMemo(
+    () => (data?.inboxMessages ?? []).filter((m) => m.clientSlug === slug),
     [data, slug],
   );
   const clientCalendar = useMemo(
@@ -63,13 +72,12 @@ export function ClientSpaceScreen({
     return activePool.find((i) => i.id === selectedId) ?? activePool[0];
   }, [activePool, selectedId]);
 
-  async function handleRelaySend(payload: {
-    action: RelayTarget["action"];
-    itemId: string;
-    clientName: string;
-    title: string;
-    customMessage: string;
-  }) {
+  const selectedInbox = useMemo(() => {
+    if (clientInbox.length === 0) return null;
+    return clientInbox.find((m) => m.id === selectedInboxId) ?? clientInbox[0];
+  }, [clientInbox, selectedInboxId]);
+
+  async function handleRelaySend(payload: RelayPayload) {
     setRelaying(true);
     try {
       const res = await relayDecision(payload);
@@ -80,14 +88,18 @@ export function ClientSpaceScreen({
       setHandedOff((prev) => ({
         ...prev,
         [payload.itemId]:
-          payload.action === "approve"
-            ? "Approved · relayed"
+          payload.action === "start_task"
+            ? "Task started · relayed"
             : payload.action === "edit"
               ? "Edits relayed"
-              : "Dismissed · relayed",
+              : payload.action === "dismiss"
+                ? "Dismissed · relayed"
+                : "Approved · relayed",
       }));
       setRelayTarget(null);
+      setStartSeed(null);
       toast.show(`Sent to ${res.orchestratorName ?? "orchestrator"}`, { variant: "success" });
+      await refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to relay decision.");
     } finally {
@@ -124,6 +136,7 @@ export function ClientSpaceScreen({
 
   const tabs: { id: SpaceTab; label: string; count: number }[] = [
     { id: "overview", label: "Overview", count: clientItems.length },
+    { id: "inbox", label: "Inbox", count: clientInbox.length },
     { id: "threads", label: "Threads", count: clientItems.filter((i) => Boolean(i.agentId)).length },
     { id: "loops", label: "Open Loops", count: clientItems.filter((i) => Boolean(i.loopId)).length },
     { id: "calendar", label: "Calendar", count: clientCalendar.length },
@@ -132,6 +145,7 @@ export function ClientSpaceScreen({
   const showMobileThumbBar =
     layout.compact &&
     tab !== "calendar" &&
+    tab !== "inbox" &&
     Boolean(selectedItem && selectedItem.bucket === "needs-you");
 
   return (
@@ -148,8 +162,16 @@ export function ClientSpaceScreen({
           alignSelf: "center",
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flex: 1, minWidth: 0 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flex: 1, minWidth: 180 }}>
             <ClientMonogram
               monogram={client?.monogram ?? slug.slice(0, 2).toUpperCase()}
               theme={theme}
@@ -168,27 +190,38 @@ export function ClientSpaceScreen({
               </Text>
               {client ? (
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>
-                  {client.needsYouCount} needs you · {client.workingCount} working ·{" "}
-                  {client.waitingCount + client.parkedCount} waiting
+                  {client.needsYouCount} needs you · {client.inboxCount} inbox ·{" "}
+                  {client.workingCount} working · {client.waitingCount + client.parkedCount} waiting
                 </Text>
               ) : null}
             </View>
           </View>
-          <DeskButton
-            label="Desk"
-            icon="ArrowLeft"
-            theme={theme}
-            onPress={() => {
-              if (typeof openScreen === "function") openScreen({ screenId: "home" });
-            }}
-          />
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <DeskButton
+              label="Start task"
+              icon="Sparkles"
+              primary
+              theme={theme}
+              onPress={() =>
+                setStartSeed({
+                  clientName: client?.name ?? slug,
+                  clientSlug: slug,
+                })
+              }
+            />
+            <DeskButton
+              label="Desk"
+              icon="ArrowLeft"
+              theme={theme}
+              onPress={() => openScreen({ screenId: "home" })}
+            />
+          </View>
         </View>
 
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          style={{ flexGrow: 0 }}
-          contentContainerStyle={{ gap: 6, paddingBottom: 4 }}
+          contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
         >
           {tabs.map((t) => {
             const active = tab === t.id;
@@ -197,17 +230,14 @@ export function ClientSpaceScreen({
                 key={t.id}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
-                onPress={() => {
-                  setTab(t.id);
-                  setSelectedId(null);
-                }}
+                onPress={() => setTab(t.id)}
                 style={{
-                  minHeight: 44,
-                  paddingHorizontal: 14,
-                  borderRadius: 999,
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 6,
+                  minHeight: 44,
+                  paddingHorizontal: 14,
+                  borderRadius: 999,
                   backgroundColor: active ? theme.colors.accent : theme.colors.surface1,
                   borderWidth: 1,
                   borderColor: active ? theme.colors.accent : theme.colors.border,
@@ -215,7 +245,7 @@ export function ClientSpaceScreen({
               >
                 <Text
                   style={{
-                    color: active ? theme.colors.accentForeground : theme.colors.foreground,
+                    color: active ? "#FFFFFF" : theme.colors.foreground,
                     fontSize: 14,
                     fontWeight: active ? "600" : "500",
                   }}
@@ -224,8 +254,9 @@ export function ClientSpaceScreen({
                 </Text>
                 <Text
                   style={{
-                    color: active ? theme.colors.accentForeground : theme.colors.foregroundMuted,
+                    color: active ? "rgba(255,255,255,0.82)" : theme.colors.foregroundMuted,
                     fontSize: 12,
+                    fontWeight: "600",
                   }}
                 >
                   {t.count}
@@ -235,20 +266,21 @@ export function ClientSpaceScreen({
           })}
         </ScrollView>
 
-        {tab === "overview" && client?.latestSummary ? (
+        {client?.latestSummary ? (
           <View
             style={{
               backgroundColor: theme.colors.surface1,
               borderRadius: 14,
               borderWidth: 1,
               borderColor: theme.colors.border,
-              padding: 16,
-              gap: 8,
+              padding: 14,
+              gap: 6,
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>
-                Latest activity · {formatRelativeAge(client.latestActivityAt) || "recent"}
+                Latest activity
+                {client.latestActivityAt ? ` · ${formatRelativeAge(client.latestActivityAt)}` : ""}
               </Text>
               {client.latestAgentId && navigation?.openAgent ? (
                 <Pressable
@@ -260,27 +292,72 @@ export function ClientSpaceScreen({
                       ...(navigation.supportsFocusHost ? { focusHost: true } : {}),
                     })
                   }
-                  style={{ minHeight: 36, justifyContent: "center" }}
                 >
-                  <Text style={{ color: theme.colors.accent, fontSize: 14, fontWeight: "600" }}>
+                  <Text style={{ color: theme.colors.accent, fontSize: 13, fontWeight: "600" }}>
                     Open lead thread
                   </Text>
                 </Pressable>
               ) : null}
             </View>
-            <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "500" }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: 16, lineHeight: 22 }}>
               {client.latestSummary}
             </Text>
           </View>
         ) : null}
 
         {isLoading && !data ? (
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 16 }}>Loading client...</Text>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 16 }}>Loading...</Text>
+        ) : tab === "inbox" ? (
+          clientInbox.length === 0 ? (
+            <View
+              style={{
+                padding: 20,
+                borderRadius: 14,
+                backgroundColor: theme.colors.surface1,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+              }}
+            >
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 16 }}>
+                No inbox messages matched to {client?.name ?? slug}.
+              </Text>
+            </View>
+          ) : (
+            <View style={{ flexDirection: layout.compact ? "column" : "row", gap: 18 }}>
+              <View style={{ flex: layout.compact ? undefined : 1, gap: 4 }}>
+                {clientInbox.map((msg) => (
+                  <InboxQueueRow
+                    key={msg.id}
+                    message={msg}
+                    selected={selectedInbox?.id === msg.id}
+                    handedOff={Boolean(handedOff[msg.id])}
+                    theme={theme}
+                    onPress={() => setSelectedInboxId(msg.id)}
+                  />
+                ))}
+              </View>
+              {selectedInbox ? (
+                <View style={{ flex: layout.compact ? undefined : 1.25 }}>
+                  <InboxMessageCard
+                    message={selectedInbox}
+                    handedOffLabel={handedOff[selectedInbox.id] ?? null}
+                    theme={theme}
+                    hostId={host.id}
+                    layout={layout}
+                    navigation={navigation}
+                    showInlineActionBar
+                    onStartTask={setStartSeed}
+                    onRelay={setRelayTarget}
+                  />
+                </View>
+              ) : null}
+            </View>
+          )
         ) : tab === "calendar" ? (
-          <View style={{ gap: 14 }}>
+          <View style={{ gap: 12 }}>
             {clientCalendar.length === 0 ? (
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 16 }}>
-                No calendar proposals for this client.
+                No calendar holds or proposals for {client?.name ?? slug}.
               </Text>
             ) : (
               clientCalendar.map((proposal) => (
@@ -298,39 +375,36 @@ export function ClientSpaceScreen({
           <View
             style={{
               flexDirection: layout.compact ? "column" : "row",
+              gap: 18,
               alignItems: "flex-start",
-              gap: 24,
             }}
           >
             {layout.compact && selectedItem ? (
-              <DecisionCard
-                item={selectedItem}
-                handedOffLabel={handedOff[selectedItem.id] ?? null}
-                theme={theme}
-                hostId={host.id}
-                layout={layout}
-                navigation={navigation}
-                showInlineDecisionButtons={false}
-                onRelay={setRelayTarget}
-                onWake={(item) => void handleWake(item)}
-                onRequestArchive={setArchiveTarget}
-                waking={wakingId === selectedItem.id}
-              />
+              <View style={{ width: "100%" }}>
+                <DecisionCard
+                  item={selectedItem}
+                  handedOffLabel={handedOff[selectedItem.id] ?? null}
+                  theme={theme}
+                  hostId={host.id}
+                  layout={layout}
+                  navigation={navigation}
+                  showInlineDecisionButtons={false}
+                  autoShowHtml={prefs.autoShowHtml}
+                  onRelay={setRelayTarget}
+                  onWake={handleWake}
+                  onRequestArchive={setArchiveTarget}
+                  waking={wakingId === selectedItem.id}
+                />
+              </View>
             ) : null}
 
-            <View
-              style={{
-                flex: layout.compact ? undefined : 0.92,
-                width: layout.compact ? "100%" : undefined,
-                gap: 4,
-              }}
-            >
+            <View style={{ flex: layout.compact ? undefined : 1, width: layout.compact ? "100%" : undefined, gap: 4 }}>
               {activePool.length === 0 ? (
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 16 }}>
-                  Nothing in this view.
+                  No items in this view.
                 </Text>
               ) : (
-                activePool.slice(0, 30).map((item) => (
+                activePool.map((item) => (
                   <QueueRow
                     key={item.id}
                     item={item}
@@ -344,7 +418,7 @@ export function ClientSpaceScreen({
             </View>
 
             {!layout.compact && selectedItem ? (
-              <View style={{ flex: 1.08 }}>
+              <View style={{ flex: 1.2 }}>
                 <DecisionCard
                   item={selectedItem}
                   handedOffLabel={handedOff[selectedItem.id] ?? null}
@@ -352,9 +426,10 @@ export function ClientSpaceScreen({
                   hostId={host.id}
                   layout={layout}
                   navigation={navigation}
-                  showInlineDecisionButtons={true}
+                  showInlineDecisionButtons
+                  autoShowHtml={prefs.autoShowHtml}
                   onRelay={setRelayTarget}
-                  onWake={(item) => void handleWake(item)}
+                  onWake={handleWake}
                   onRequestArchive={setArchiveTarget}
                   waking={wakingId === selectedItem.id}
                 />
@@ -367,11 +442,16 @@ export function ClientSpaceScreen({
       {showMobileThumbBar && selectedItem ? (
         <View
           style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 0,
+            paddingHorizontal: 14,
+            paddingTop: 10,
+            paddingBottom: 14,
+            backgroundColor: theme.colors.surface1,
             borderTopWidth: 1,
             borderColor: theme.colors.border,
-            backgroundColor: theme.colors.surface1,
-            paddingHorizontal: 14,
-            paddingVertical: 10,
             flexDirection: "row",
             gap: 8,
           }}
@@ -384,11 +464,18 @@ export function ClientSpaceScreen({
             theme={theme}
             onPress={() =>
               setRelayTarget({
-                action: "approve",
+                action: selectedItem.draft ? "approve_close" : "approve",
                 itemId: selectedItem.id,
                 clientName: selectedItem.clientName,
+                clientSlug: selectedItem.clientSlug,
                 title: selectedItem.title,
                 draft: selectedItem.draft,
+                account: selectedItem.sourceAccount,
+                threadId: selectedItem.sourceThreadId,
+                draftId: selectedItem.draftId,
+                agentId: selectedItem.agentId,
+                channel: selectedItem.draftChannel ?? selectedItem.trackedChannel,
+                hasDraft: Boolean(selectedItem.draft),
               })
             }
           />
@@ -402,8 +489,14 @@ export function ClientSpaceScreen({
                 action: "edit",
                 itemId: selectedItem.id,
                 clientName: selectedItem.clientName,
+                clientSlug: selectedItem.clientSlug,
                 title: selectedItem.title,
                 draft: selectedItem.draft,
+                account: selectedItem.sourceAccount,
+                threadId: selectedItem.sourceThreadId,
+                draftId: selectedItem.draftId,
+                agentId: selectedItem.agentId,
+                hasDraft: Boolean(selectedItem.draft),
               })
             }
           />
@@ -417,8 +510,10 @@ export function ClientSpaceScreen({
                 action: "dismiss",
                 itemId: selectedItem.id,
                 clientName: selectedItem.clientName,
+                clientSlug: selectedItem.clientSlug,
                 title: selectedItem.title,
-                draft: selectedItem.draft,
+                draft: null,
+                agentId: selectedItem.agentId,
               })
             }
           />
@@ -428,18 +523,28 @@ export function ClientSpaceScreen({
       <RelaySheetModal
         target={relayTarget}
         orchestratorName={data?.orchestratorName ?? null}
-        sending={relaying}
         theme={theme}
+        sending={relaying}
         onClose={() => setRelayTarget(null)}
-        onSend={(payload) => void handleRelaySend(payload)}
+        onSubmit={handleRelaySend}
+      />
+
+      <StartTaskModal
+        seed={startSeed}
+        clients={data?.clients ?? []}
+        orchestratorName={data?.orchestratorName ?? null}
+        theme={theme}
+        sending={relaying}
+        onClose={() => setStartSeed(null)}
+        onSubmit={handleRelaySend}
       />
 
       <ArchiveConfirmModal
         item={archiveTarget}
         theme={theme}
         archiving={archiving}
-        onCancel={() => setArchiveTarget(null)}
-        onConfirm={(item) => void handleConfirmArchive(item)}
+        onClose={() => setArchiveTarget(null)}
+        onConfirm={handleConfirmArchive}
       />
     </View>
   );

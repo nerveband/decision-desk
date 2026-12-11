@@ -1,3 +1,6 @@
+import type { InboxAttachment, InboxBucket, InboxChannel, InboxDraft } from "../shared/contracts";
+import { extractPreviewUrls, sanitizeEmailHtml } from "./html-sanitize";
+
 export interface RouteEntry {
   client: string;
   project?: string;
@@ -28,12 +31,42 @@ export interface ExplicitDecisionRecord {
   refresher: string;
   question: string;
   draft: string | null;
+  draftId: string | null;
+  draftHtml: string | null;
   draftChannel: string | null;
   draftRecipient: string | null;
+  sourceBodyText: string | null;
+  sourceBodyHtml: string | null;
+  sourceAccount: string | null;
+  sourceThreadId: string | null;
+  previewUrls: string[];
   dueDate: string | null;
   urgency: "high" | "normal" | "low";
   agentId: string | null;
   createdAt: string | null;
+}
+
+export interface InboxFeedRecord {
+  id: string;
+  channel: InboxChannel;
+  account: string | null;
+  threadId: string | null;
+  client: string | null;
+  fromName: string;
+  fromAddress: string | null;
+  subject: string;
+  snippet: string;
+  bodyText: string;
+  bodyHtml: string | null;
+  receivedAt: string | null;
+  bucket: InboxBucket;
+  urgency: "high" | "normal" | "low";
+  unread: boolean;
+  starred: boolean;
+  linkedAgentId: string | null;
+  draft: InboxDraft | null;
+  previewUrls: string[];
+  attachments: InboxAttachment[];
 }
 
 export interface ProactiveQueueRecord {
@@ -65,6 +98,7 @@ export interface ParsedBriefRecord {
   generatedAt: string;
   headline: string;
   bullets: string[];
+  bodyHtml?: string | null;
 }
 
 const VALID_LOOP_STATES = new Set(["needs-me", "waiting-other", "parked-until", "done"]);
@@ -80,9 +114,44 @@ export function cleanMessageText(raw: string): string {
 
 function normalizeUrgency(value: unknown): "high" | "normal" | "low" {
   const s = typeof value === "string" ? value.trim().toLowerCase() : "";
-  if (s === "high" || s === "urgent" || s === "critical") return "high";
+  if (s === "high" || s === "urgent" || s === "urgent_today" || s === "urgent_24h" || s === "critical") {
+    return "high";
+  }
   if (s === "low") return "low";
   return "normal";
+}
+
+function normalizeInboxChannel(value: unknown): InboxChannel {
+  const s = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (s === "whatsapp" || s === "wa") return "whatsapp";
+  if (s === "slack") return "slack";
+  if (s === "imessage" || s === "imsg") return "imessage";
+  return "gmail";
+}
+
+function normalizeInboxBucket(value: unknown): InboxBucket {
+  const s = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (s === "urgent") return "urgent";
+  if (s === "client_request" || s === "request") return "client_request";
+  if (s === "reply_needed" || s === "reply") return "reply_needed";
+  if (s === "campaign_update" || s === "campaign") return "campaign_update";
+  if (s === "appointment" || s === "calendar" || s === "calendar-proposal") return "appointment";
+  return "fyi";
+}
+
+function parseFromDisplay(rawFrom: string): { name: string; address: string | null } {
+  const trimmed = rawFrom.trim();
+  const angle = trimmed.match(/^(.+?)\s*<([^>]+)>$/);
+  if (angle) {
+    return {
+      name: angle[1].replace(/^["']|["']$/g, "").trim() || angle[2].trim(),
+      address: angle[2].trim(),
+    };
+  }
+  if (trimmed.includes("@")) {
+    return { name: trimmed.split("@")[0], address: trimmed };
+  }
+  return { name: trimmed || "Unknown sender", address: null };
 }
 
 export function parseOpenLoopsMarkdown(markdown: string): OpenLoopRecord[] {
@@ -199,15 +268,40 @@ export function parseExplicitDecisionsJson(rawText: string): ExplicitDecisionRec
     const refresher = typeof item.refresher === "string" ? cleanMessageText(item.refresher) : title;
     const question = typeof item.question === "string" ? cleanMessageText(item.question) : "";
     if (!title && !question) continue;
+    const draft = typeof item.draft === "string" && item.draft.trim() ? item.draft.trim() : null;
+    const sourceBodyText =
+      typeof item.sourceBodyText === "string" && item.sourceBodyText.trim()
+        ? item.sourceBodyText.trim()
+        : null;
+    const explicitUrls = Array.isArray(item.previewUrls)
+      ? item.previewUrls.filter((u): u is string => typeof u === "string" && /^https?:\/\//i.test(u))
+      : [];
+    const previewUrls = Array.from(
+      new Set([
+        ...explicitUrls,
+        ...extractPreviewUrls(`${refresher} ${draft ?? ""} ${sourceBodyText ?? ""}`),
+      ]),
+    ).slice(0, 6);
+
     out.push({
       id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : `dec-${i + 1}`,
       client: typeof item.client === "string" ? item.client.trim() : null,
       title: title || question,
       refresher: refresher || title,
       question: question || "Ready to proceed?",
-      draft: typeof item.draft === "string" && item.draft.trim() ? item.draft.trim() : null,
+      draft,
+      draftId: typeof item.draftId === "string" && item.draftId.trim() ? item.draftId.trim() : null,
+      draftHtml: sanitizeEmailHtml(typeof item.draftHtml === "string" ? item.draftHtml : null),
       draftChannel: typeof item.channel === "string" ? item.channel.trim() : null,
       draftRecipient: typeof item.recipient === "string" ? item.recipient.trim() : null,
+      sourceBodyText,
+      sourceBodyHtml: sanitizeEmailHtml(
+        typeof item.sourceBodyHtml === "string" ? item.sourceBodyHtml : null,
+      ),
+      sourceAccount: typeof item.account === "string" && item.account.trim() ? item.account.trim() : null,
+      sourceThreadId:
+        typeof item.threadId === "string" && item.threadId.trim() ? item.threadId.trim() : null,
+      previewUrls,
       dueDate: typeof item.dueDate === "string" ? item.dueDate.trim() : null,
       urgency: normalizeUrgency(item.urgency),
       agentId: typeof item.agentId === "string" ? item.agentId.trim() : null,
@@ -215,6 +309,155 @@ export function parseExplicitDecisionsJson(rawText: string): ExplicitDecisionRec
     });
   }
   return out;
+}
+
+export function parseInboxFeedJson(rawText: string): InboxFeedRecord[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return [];
+  }
+  const list = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && Array.isArray((parsed as { messages?: unknown }).messages)
+      ? (parsed as { messages: unknown[] }).messages
+      : [];
+
+  const out: InboxFeedRecord[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const row = list[i] as Record<string, unknown>;
+    if (!row || typeof row !== "object") continue;
+    const subject = typeof row.subject === "string" ? cleanMessageText(row.subject) : "";
+    const snippet = typeof row.snippet === "string" ? cleanMessageText(row.snippet) : "";
+    const bodyText =
+      typeof row.bodyText === "string" && row.bodyText.trim()
+        ? row.bodyText.trim()
+        : snippet || subject;
+    if (!subject && !bodyText) continue;
+
+    const rawDraft = row.draft && typeof row.draft === "object" ? (row.draft as Record<string, unknown>) : null;
+    const draft: InboxDraft | null =
+      rawDraft && typeof rawDraft.bodyText === "string" && rawDraft.bodyText.trim()
+        ? {
+            id: typeof rawDraft.id === "string" && rawDraft.id.trim() ? rawDraft.id.trim() : `draft-${i + 1}`,
+            to: typeof rawDraft.to === "string" && rawDraft.to.trim() ? rawDraft.to.trim() : null,
+            subject: typeof rawDraft.subject === "string" ? cleanMessageText(rawDraft.subject) : null,
+            bodyText: rawDraft.bodyText.trim(),
+            bodyHtml: sanitizeEmailHtml(typeof rawDraft.bodyHtml === "string" ? rawDraft.bodyHtml : null),
+            updatedAt: typeof rawDraft.updatedAt === "string" ? rawDraft.updatedAt : null,
+          }
+        : null;
+
+    const rawAttachments = Array.isArray(row.attachments) ? row.attachments : [];
+    const attachments: InboxAttachment[] = [];
+    for (const a of rawAttachments) {
+      if (!a || typeof a !== "object") continue;
+      const rec = a as Record<string, unknown>;
+      if (typeof rec.name !== "string" || !rec.name.trim()) continue;
+      attachments.push({
+        name: rec.name.trim(),
+        mimeType: typeof rec.mimeType === "string" ? rec.mimeType : null,
+        sizeBytes: typeof rec.sizeBytes === "number" ? rec.sizeBytes : null,
+      });
+    }
+
+    const explicitUrls = Array.isArray(row.previewUrls)
+      ? row.previewUrls.filter((u): u is string => typeof u === "string" && /^https?:\/\//i.test(u))
+      : [];
+    const previewUrls = Array.from(
+      new Set([
+        ...explicitUrls,
+        ...extractPreviewUrls(`${bodyText} ${draft?.bodyText ?? ""}`),
+      ]),
+    ).slice(0, 6);
+
+    const fallbackFrom = parseFromDisplay(typeof row.from === "string" ? row.from : "");
+    out.push({
+      id: typeof row.id === "string" && row.id.trim() ? row.id.trim() : `inbox-${i + 1}`,
+      channel: normalizeInboxChannel(row.channel),
+      account: typeof row.account === "string" && row.account.trim() ? row.account.trim() : null,
+      threadId: typeof row.threadId === "string" && row.threadId.trim() ? row.threadId.trim() : null,
+      client: typeof row.client === "string" && row.client.trim() ? row.client.trim() : null,
+      fromName:
+        typeof row.fromName === "string" && row.fromName.trim()
+          ? cleanMessageText(row.fromName)
+          : fallbackFrom.name,
+      fromAddress:
+        typeof row.fromAddress === "string" && row.fromAddress.trim()
+          ? row.fromAddress.trim()
+          : fallbackFrom.address,
+      subject: subject || "(No subject)",
+      snippet: snippet || bodyText.slice(0, 180),
+      bodyText,
+      bodyHtml: sanitizeEmailHtml(typeof row.bodyHtml === "string" ? row.bodyHtml : null),
+      receivedAt: typeof row.receivedAt === "string" ? row.receivedAt : null,
+      bucket: normalizeInboxBucket(row.bucket),
+      urgency: normalizeUrgency(row.urgency),
+      unread: row.unread !== false,
+      starred: Boolean(row.starred),
+      linkedAgentId:
+        typeof row.linkedAgentId === "string" && row.linkedAgentId.trim()
+          ? row.linkedAgentId.trim()
+          : null,
+      draft,
+      previewUrls,
+      attachments,
+    });
+  }
+  return out;
+}
+
+export function parseGmailTriageLogJson(rawText: string): InboxFeedRecord[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return [];
+  }
+  const entries =
+    parsed && typeof parsed === "object" && Array.isArray((parsed as { entries?: unknown }).entries)
+      ? ((parsed as { entries: unknown[] }).entries)
+      : [];
+
+  const byThread = new Map<string, InboxFeedRecord>();
+  for (let i = 0; i < entries.length; i++) {
+    const row = entries[i] as Record<string, unknown>;
+    if (!row || typeof row !== "object") continue;
+    const rawBucket = typeof row.bucket === "string" ? row.bucket.toLowerCase() : "noise";
+    if (rawBucket === "noise") continue;
+    const threadId = typeof row.thread_id === "string" ? row.thread_id.trim() : "";
+    const account = typeof row.account === "string" ? row.account.trim() : null;
+    const key = threadId ? `gmail:${account ?? "mail"}:${threadId}` : `triage-${i + 1}`;
+    const subject = typeof row.subject === "string" ? cleanMessageText(row.subject) : "";
+    const summary = typeof row.summary === "string" ? cleanMessageText(row.summary) : "";
+    if (!subject && !summary) continue;
+    const fromParsed = parseFromDisplay(typeof row.from === "string" ? row.from : "");
+
+    byThread.set(key, {
+      id: key,
+      channel: "gmail",
+      account,
+      threadId: threadId || null,
+      client: typeof row.client === "string" && row.client.trim() ? row.client.trim() : null,
+      fromName: fromParsed.name,
+      fromAddress: fromParsed.address,
+      subject: subject || "(No subject)",
+      snippet: summary || subject,
+      bodyText: summary || subject,
+      bodyHtml: null,
+      receivedAt: typeof row.ts === "string" ? row.ts : null,
+      bucket: normalizeInboxBucket(rawBucket),
+      urgency: normalizeUrgency(row.urgency),
+      unread: true,
+      starred: false,
+      linkedAgentId: null,
+      draft: null,
+      previewUrls: extractPreviewUrls(summary),
+      attachments: [],
+    });
+  }
+  return Array.from(byThread.values());
 }
 
 export function parseQueueItemsJson(
@@ -326,6 +569,7 @@ export function parseBriefsJsonOrMarkdown(rawText: string, filename = "brief"): 
           generatedAt: typeof b.generatedAt === "string" ? b.generatedAt : new Date().toISOString(),
           headline: typeof b.headline === "string" ? cleanMessageText(b.headline) : "",
           bullets,
+          bodyHtml: sanitizeEmailHtml(typeof b.bodyHtml === "string" ? b.bodyHtml : null),
         });
       }
       if (out.length > 0) return out;
@@ -334,7 +578,6 @@ export function parseBriefsJsonOrMarkdown(rawText: string, filename = "brief"): 
     }
   }
 
-  // Markdown brief fallback
   const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const headingLine = lines.find((l) => l.startsWith("#")) ?? filename;
   const title = cleanMessageText(headingLine.replace(/^#+\s*/, ""));
@@ -357,6 +600,7 @@ export function parseBriefsJsonOrMarkdown(rawText: string, filename = "brief"): 
       generatedAt: new Date().toISOString(),
       headline: bullets[0] ?? cleanMessageText(lines[0] ?? ""),
       bullets,
+      bodyHtml: null,
     },
   ];
 }

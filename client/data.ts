@@ -11,6 +11,7 @@ import {
   deskDeviceSettings,
   deskRelayDecisionRpc,
   deskSnapshotRpc,
+  deskSyncRpc,
   deskWatchSub,
   type DeskDeviceSettingsValues,
   type DeskItem,
@@ -20,6 +21,8 @@ import {
 export const DEFAULT_DEVICE_PREFS: DeskDeviceSettingsValues = {
   defaultSection: "needs-you",
   showDoneLoops: false,
+  hideFyiInbox: true,
+  autoShowHtml: true,
 };
 
 export function useDeskPreferences(): DeskDeviceSettingsValues {
@@ -66,21 +69,35 @@ export function useDeskSnapshot(hostId: string) {
   };
 }
 
+export interface RelayPayload {
+  action: RelayAction;
+  itemId: string;
+  clientName: string;
+  clientSlug?: string;
+  title: string;
+  note?: string;
+  editedDraft?: string;
+  reason?: string;
+  customMessage?: string;
+  account?: string;
+  threadId?: string;
+  draftId?: string;
+  agentId?: string;
+  channel?: string;
+  modelHint?: string;
+}
+
 export function useDeskActions() {
   const paseo = usePaseo();
   const relayRpc = useRpc(deskRelayDecisionRpc);
+  const syncRpc = useRpc(deskSyncRpc);
 
-  async function relayDecision(input: {
-    action: RelayAction;
-    itemId: string;
-    clientName: string;
-    title: string;
-    note?: string;
-    editedDraft?: string;
-    reason?: string;
-    customMessage?: string;
-  }) {
+  async function relayDecision(input: RelayPayload) {
     return relayRpc(input);
+  }
+
+  async function syncFeeds(force = false) {
+    return syncRpc({ force });
   }
 
   async function wakeAgent(item: DeskItem, customPrompt?: string): Promise<void> {
@@ -110,7 +127,7 @@ export function useDeskActions() {
     await paseo.agents.ref(item.agentId).archive();
   }
 
-  return { relayDecision, wakeAgent, archiveAgentConfirmed };
+  return { relayDecision, syncFeeds, wakeAgent, archiveAgentConfirmed };
 }
 
 export function formatRelativeAge(iso: string | null): string {

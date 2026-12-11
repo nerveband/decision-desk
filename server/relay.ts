@@ -9,11 +9,32 @@ export function formatRelayMessage(input: RpcInput<typeof deskRelayDecisionRpc>)
     return input.customMessage.trim();
   }
   const verb = input.action.toUpperCase();
-  const lines = [
-    `[Decision Desk] ${verb} | Client: ${input.clientName} | Ref: ${input.itemId}`,
-    `Item: ${input.title}`,
+  const headerParts = [
+    `[Decision Desk] ${verb}`,
+    `Client: ${input.clientName}`,
+    `Ref: ${input.itemId}`,
   ];
-  if (input.action === "approve") {
+  if (input.channel) headerParts.push(`Channel: ${input.channel}`);
+  if (input.account) headerParts.push(`Account: ${input.account}`);
+  if (input.threadId) headerParts.push(`Thread: ${input.threadId}`);
+  if (input.draftId) headerParts.push(`Draft: ${input.draftId}`);
+  if (input.agentId) headerParts.push(`Agent: ${input.agentId}`);
+
+  const lines = [headerParts.join(" | "), `Item: ${input.title}`];
+
+  if (input.action === "approve_close") {
+    lines.push(
+      input.note?.trim()
+        ? `Instruction: Approve, send draft, close thread, and archive worker. Note: ${input.note.trim()}`
+        : "Instruction: Approved via Decision Desk. Send draft through the standard approval flow, close thread, and archive worker.",
+    );
+  } else if (input.action === "approve_wait") {
+    lines.push(
+      input.note?.trim()
+        ? `Instruction: Approve, send draft, and mark waiting on reply. Note: ${input.note.trim()}`
+        : "Instruction: Approved via Decision Desk. Send draft through the standard approval flow and mark waiting on reply.",
+    );
+  } else if (input.action === "approve") {
     lines.push(
       input.note?.trim()
         ? `Instruction: ${input.note.trim()}`
@@ -21,6 +42,17 @@ export function formatRelayMessage(input: RpcInput<typeof deskRelayDecisionRpc>)
     );
   } else if (input.action === "edit") {
     lines.push(`Requested edit:\n${(input.editedDraft ?? input.note ?? "").trim()}`);
+  } else if (input.action === "start_task") {
+    if (input.modelHint?.trim()) {
+      lines.push(`Routing hint: ${input.modelHint.trim()}`);
+    }
+    lines.push(
+      `Task kickoff:\n${(input.note ?? input.editedDraft ?? `Start a top-level work thread for: ${input.title}`).trim()}`,
+    );
+  } else if (input.action === "draft_reply") {
+    lines.push(
+      `Draft reply request:\n${(input.note ?? input.editedDraft ?? "Complete doable reversible prep first and stage a word-for-word outgoing draft for approval.").trim()}`,
+    );
   } else {
     lines.push(`Dismiss reason: ${(input.reason ?? input.note ?? "Dismissed").trim()}`);
   }
@@ -42,7 +74,7 @@ export function findOrchestratorAgent(
 }
 
 /**
- * Relays Approve / Edit / Dismiss strictly to the configured orchestrator agent via Paseo SDK.
+ * Relays all actions strictly to the configured orchestrator agent via Paseo SDK.
  * Never sends external email, WhatsApp, or calendar writes directly.
  */
 export async function relayDecisionToOrchestrator(

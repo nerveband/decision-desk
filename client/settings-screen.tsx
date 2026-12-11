@@ -49,13 +49,26 @@ export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
           value={settings.values.defaultSection}
           options={[
             { label: "Needs you", value: "needs-you" },
+            { label: "Inbox", value: "inbox" },
             { label: "Working", value: "working" },
             { label: "Waiting", value: "waiting" },
-            { label: "Briefs", value: "briefs" },
             { label: "Calendar", value: "calendar" },
+            { label: "Briefs", value: "briefs" },
             { label: "Open loops", value: "open-loops" },
           ]}
           onValueChange={(defaultSection) => void patch({ defaultSection })}
+        />
+        <SettingsSwitch
+          label="Hide FYI messages in Inbox"
+          hint="Focus the Inbox tab on actionable requests, drafts, and replies."
+          value={settings.values.hideFyiInbox}
+          onValueChange={(hideFyiInbox) => void patch({ hideFyiInbox })}
+        />
+        <SettingsSwitch
+          label="Auto-expand HTML email previews"
+          hint="Render incoming HTML emails and drafts inline via Paseo's sandboxed HtmlFrame."
+          value={settings.values.autoShowHtml}
+          onValueChange={(autoShowHtml) => void patch({ autoShowHtml })}
         />
         <SettingsSwitch
           label="Show done loops"
@@ -120,10 +133,30 @@ export function DeskSourcesSettingsScreen({ theme }: PluginSurfaceProps) {
           />
           <SettingsInput
             label="Orchestrator label"
-            hint="Approve, Edit, and Dismiss relay to the active Paseo agent matching this label."
+            hint="Approve, Edit, Start task, and Dismiss relay only to the active Paseo agent with this label."
             initialValue={values.orchestratorLabel}
             placeholder="role=orchestrator"
             onChangeText={(orchestratorLabel) => setDraft((d) => ({ ...d, orchestratorLabel }))}
+          />
+          <SettingsInput
+            label="Unified inbox feed JSON"
+            hint="Sanitized emails, drafts, WhatsApp, and Slack items."
+            initialValue={values.inboxFeedPath}
+            placeholder="~/.orchestrator/inbox-feed.json"
+            onChangeText={(inboxFeedPath) => setDraft((d) => ({ ...d, inboxFeedPath }))}
+          />
+          <SettingsInput
+            label="Gmail triage log JSON"
+            hint="Optional fallback email feed when inbox-feed.json is absent."
+            initialValue={values.gmailTriageLogPath}
+            placeholder="~/.orchestrator/gmail-triage-log.json"
+            onChangeText={(gmailTriageLogPath) => setDraft((d) => ({ ...d, gmailTriageLogPath }))}
+          />
+          <SettingsInput
+            label="Decisions JSON"
+            initialValue={values.decisionsJsonPath}
+            placeholder="~/.orchestrator/decisions.json"
+            onChangeText={(decisionsJsonPath) => setDraft((d) => ({ ...d, decisionsJsonPath }))}
           />
           <SettingsInput
             label="Open loops markdown"
@@ -146,16 +179,17 @@ export function DeskSourcesSettingsScreen({ theme }: PluginSurfaceProps) {
             }
           />
           <SettingsInput
-            label="Decisions JSON"
-            initialValue={values.decisionsJsonPath}
-            placeholder="~/.config/decision-desk/decisions.json"
-            onChangeText={(decisionsJsonPath) => setDraft((d) => ({ ...d, decisionsJsonPath }))}
-          />
-          <SettingsInput
             label="Briefs file or directory"
             initialValue={values.briefsPath}
-            placeholder="~/.config/decision-desk/briefs"
+            placeholder="~/.orchestrator/briefs.json"
             onChangeText={(briefsPath) => setDraft((d) => ({ ...d, briefsPath }))}
+          />
+          <SettingsInput
+            label="Optional sync command"
+            hint="Local executable run when tapping Sync in Decision Desk."
+            initialValue={values.refreshCommand}
+            placeholder="~/.local/bin/decision-desk-sync"
+            onChangeText={(refreshCommand) => setDraft((d) => ({ ...d, refreshCommand }))}
           />
           <SettingsAction
             label="Save host feed paths"

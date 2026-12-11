@@ -6,12 +6,15 @@ import type {
   DeskItem,
   DeskOrigin,
   DeskSnapshot,
+  InboxMessage,
 } from "../shared/contracts";
 import { matchesPrivacyPattern, resolveClientIdentity } from "./clients";
 import type { DeskRuntimeConfig } from "./config";
+import { checkDraftHygiene, extractPreviewUrls } from "./html-sanitize";
 import type {
   CampaignAlertRecord,
   ExplicitDecisionRecord,
+  InboxFeedRecord,
   OpenLoopRecord,
   ParsedBriefRecord,
   ProactiveQueueRecord,
@@ -52,6 +55,7 @@ export interface BuildDeskSnapshotInput {
   openLoops: readonly OpenLoopRecord[];
   trackedStates: readonly TrackedStateRecord[];
   explicitDecisions: readonly ExplicitDecisionRecord[];
+  inboxMessages?: readonly InboxFeedRecord[];
   proactiveItems: readonly ProactiveQueueRecord[];
   calendarProposals: readonly ProactiveQueueRecord[];
   campaignAlerts: readonly CampaignAlertRecord[];
@@ -112,6 +116,23 @@ function urgencyRank(u: "high" | "normal" | "low"): number {
   return 2;
 }
 
+function inboxBucketRank(bucket: InboxMessage["bucket"]): number {
+  switch (bucket) {
+    case "urgent":
+      return 0;
+    case "client_request":
+      return 1;
+    case "reply_needed":
+      return 2;
+    case "campaign_update":
+      return 3;
+    case "appointment":
+      return 4;
+    case "fyi":
+      return 5;
+  }
+}
+
 export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
   const now = input.options?.now ?? new Date();
   const nowMs = now.getTime();
@@ -132,6 +153,89 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
   const wsMap = new Map<string, RawPaseoWorkspace>();
   for (const w of input.workspaces) wsMap.set(w.id, w);
 
+  const agentById = new Map<string, RawPaseoAgent>();
+  const agentByThread = new Map<string, RawPaseoAgent>();
+  for (const a of input.agents) {
+    if (a.background || a.archivedAt) continue;
+    agentById.set(a.id, a);
+    for (const tid of [a.labels.thread, a.labels.thread2]) {
+      if (tid && tid.trim()) {
+        agentByThread.set(tid.trim().toLowerCase(), a);
+      }
+    }
+  }
+
+  // 0. Build unified Inbox messages first so Needs-you / Agent items can cross-link live drafts & HTML emails
+  const inboxMessages: InboxMessage[] = [];
+  const inboxByThread = new Map<string, InboxMessage>();
+  const inboxByAgent = new Map<string, InboxMessage>();
+
+  for (const raw of input.inboxMessages ?? []) {
+    const linkedAgent =
+      (raw.linkedAgentId ? agentById.get(raw.linkedAgentId) : null) ??
+      (raw.threadId ? agentByThread.get(raw.threadId.toLowerCase()) : null) ??
+      null;
+
+    const client = resolveClientIdentity({
+      rawClient: raw.client ?? linkedAgent?.labels.client ?? null,
+      cwd: linkedAgent?.cwd ?? null,
+      title: raw.subject,
+      routes: input.routes,
+      aliases: cfg.clientAliases,
+      hiddenClients: cfg.hiddenClients,
+    });
+
+    if (
+      client.hidden ||
+      isPrivateText(
+        `${raw.fromName} ${raw.fromAddress ?? ""} ${raw.subject} ${raw.snippet} ${raw.draft?.bodyText ?? ""}`,
+      )
+    ) {
+      continue;
+    }
+
+    const msg: InboxMessage = {
+      id: raw.id,
+      channel: raw.channel,
+      account: raw.account,
+      threadId: raw.threadId,
+      clientSlug: client.slug,
+      clientName: client.name,
+      clientMonogram: client.monogram,
+      fromName: raw.fromName,
+      fromAddress: raw.fromAddress,
+      subject: raw.subject,
+      snippet: raw.snippet,
+      bodyText: raw.bodyText,
+      bodyHtml: raw.bodyHtml,
+      receivedAt: raw.receivedAt,
+      bucket: raw.bucket,
+      urgency: raw.urgency,
+      unread: raw.unread,
+      starred: raw.starred,
+      linkedAgentId: linkedAgent?.id ?? raw.linkedAgentId,
+      draft: raw.draft,
+      previewUrls: raw.previewUrls,
+      attachments: raw.attachments,
+      hygieneIssues: checkDraftHygiene(raw.draft?.bodyText, cfg.hygieneChecks),
+    };
+
+    inboxMessages.push(msg);
+    if (msg.threadId) inboxByThread.set(msg.threadId.toLowerCase(), msg);
+    if (msg.linkedAgentId) inboxByAgent.set(msg.linkedAgentId, msg);
+  }
+
+  inboxMessages.sort((a, b) => {
+    const aHasDraft = a.draft ? 0 : 1;
+    const bHasDraft = b.draft ? 0 : 1;
+    if (aHasDraft !== bHasDraft) return aHasDraft - bHasDraft;
+    const bucketDiff = inboxBucketRank(a.bucket) - inboxBucketRank(b.bucket);
+    if (bucketDiff !== 0) return bucketDiff;
+    const urgDiff = urgencyRank(a.urgency) - urgencyRank(b.urgency);
+    if (urgDiff !== 0) return urgDiff;
+    return (parseIsoMs(b.receivedAt) ?? 0) - (parseIsoMs(a.receivedAt) ?? 0);
+  });
+
   const loopByPaseoId = new Map<string, OpenLoopRecord>();
   for (const l of input.openLoops) {
     if (l.paseoId) loopByPaseoId.set(l.paseoId.toLowerCase(), l);
@@ -145,12 +249,20 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
   const matchedLoopIds = new Set<string>();
   const matchedTrackedKeys = new Set<string>();
   const matchedAgentIds = new Set<string>();
+  const matchedInboxIds = new Set<string>();
   const items: DeskItem[] = [];
 
-  // 1. Explicit structured decisions (from decisions.json, with refresher + question + word-for-word draft)
+  // 1. Explicit structured decisions (from decisions.json, enriched with inbox draft & HTML)
   for (const dec of input.explicitDecisions) {
+    const linkedAgent = dec.agentId ? agentById.get(dec.agentId) ?? null : null;
+    const linkedInbox =
+      (dec.agentId ? inboxByAgent.get(dec.agentId) : null) ??
+      (dec.sourceThreadId ? inboxByThread.get(dec.sourceThreadId.toLowerCase()) : null) ??
+      null;
+
     const client = resolveClientIdentity({
-      rawClient: dec.client,
+      rawClient: dec.client ?? linkedInbox?.clientSlug ?? linkedAgent?.labels.client ?? null,
+      cwd: linkedAgent?.cwd ?? null,
       title: dec.title,
       routes: input.routes,
       aliases: cfg.clientAliases,
@@ -158,39 +270,64 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     });
     if (client.hidden || isPrivateText(`${dec.title} ${dec.refresher} ${dec.draft ?? ""}`)) continue;
     if (dec.agentId) matchedAgentIds.add(dec.agentId);
+    if (linkedInbox) matchedInboxIds.add(linkedInbox.id);
 
+    const effectiveDraft = dec.draft ?? linkedInbox?.draft?.bodyText ?? null;
+    const effectiveDraftHtml = dec.draftHtml ?? linkedInbox?.draft?.bodyHtml ?? null;
+    const effectiveDraftId = dec.draftId ?? linkedInbox?.draft?.id ?? null;
+    const effectiveSourceHtml = dec.sourceBodyHtml ?? linkedInbox?.bodyHtml ?? null;
+    const effectiveSourceText = dec.sourceBodyText ?? linkedInbox?.bodyText ?? null;
+    const previewUrls = Array.from(
+      new Set([...dec.previewUrls, ...(linkedInbox?.previewUrls ?? [])]),
+    ).slice(0, 6);
+
+    const ws = linkedAgent?.workspaceId ? wsMap.get(linkedAgent.workspaceId) : undefined;
     const overdueDays = Math.max(0, diffDaysFromToday(dec.dueDate, todayYmd));
     items.push({
       id: `dec:${dec.id}`,
       title: dec.title,
       refresher: dec.refresher,
       question: dec.question,
-      draft: dec.draft,
-      draftChannel: dec.draftChannel,
-      draftRecipient: dec.draftRecipient,
+      draft: effectiveDraft,
+      draftId: effectiveDraftId,
+      draftHtml: effectiveDraftHtml,
+      draftChannel: dec.draftChannel ?? (linkedInbox ? linkedInbox.channel : null),
+      draftRecipient: dec.draftRecipient ?? linkedInbox?.draft?.to ?? linkedInbox?.fromName ?? null,
+      sourceBodyText: effectiveSourceText,
+      sourceBodyHtml: effectiveSourceHtml,
+      sourceAccount: dec.sourceAccount ?? linkedInbox?.account ?? null,
+      sourceThreadId: dec.sourceThreadId ?? linkedInbox?.threadId ?? null,
+      previewUrls,
+      hygieneIssues: checkDraftHygiene(effectiveDraft, cfg.hygieneChecks),
       bucket: "needs-you",
       clientSlug: client.slug,
       clientName: client.name,
       clientMonogram: client.monogram,
-      origins: dec.agentId ? ["decisions", "paseo"] : ["decisions"],
+      origins: Array.from(
+        new Set<DeskOrigin>([
+          "decisions",
+          ...(dec.agentId ? (["paseo"] as const) : []),
+          ...(linkedInbox ? ([linkedInbox.channel] as const) : []),
+        ]),
+      ),
       urgency: dec.urgency,
-      timestamp: dec.createdAt ?? (dec.dueDate ? `${dec.dueDate}T12:00:00.000Z` : null),
+      timestamp: dec.createdAt ?? linkedInbox?.receivedAt ?? (dec.dueDate ? `${dec.dueDate}T12:00:00.000Z` : null),
       dueDate: dec.dueDate,
       overdue: overdueDays > 0,
       overdueDays,
       agentId: dec.agentId,
       agentShortId: dec.agentId ? dec.agentId.slice(0, 7) : null,
-      agentStatus: null,
-      agentArchived: false,
+      agentStatus: linkedAgent?.status ?? null,
+      agentArchived: Boolean(linkedAgent?.archivedAt),
       requiresAttention: true,
-      attentionReason: null,
-      workspaceId: null,
-      workspaceName: null,
-      provider: null,
+      attentionReason: linkedAgent?.attentionReason ?? null,
+      workspaceId: linkedAgent?.workspaceId ?? null,
+      workspaceName: ws?.title ?? ws?.name ?? null,
+      provider: linkedAgent?.provider ?? null,
       loopId: null,
       loopState: null,
       loopSource: null,
-      trackedChannel: null,
+      trackedChannel: linkedInbox?.channel === "gmail" ? "gmail" : linkedInbox?.channel === "whatsapp" ? "wa" : null,
       trackedKey: null,
       trackedState: null,
       canWake: Boolean(dec.agentId),
@@ -198,7 +335,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     });
   }
 
-  // 2. Live Paseo agents (joined to open-loops & tracked state.json)
+  // 2. Live Paseo agents (joined to open-loops, tracked state.json, and live inbox drafts/emails)
   for (const agent of input.agents) {
     if (agent.background || agent.archivedAt) continue;
     const roleVal = agent.labels[cfg.orchestratorLabelKey]?.toLowerCase();
@@ -233,44 +370,50 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       }
     }
 
+    let linkedInbox: InboxMessage | null = inboxByAgent.get(agent.id) ?? null;
+    if (!linkedInbox) {
+      for (const tid of threadIds) {
+        const hit = inboxByThread.get(tid);
+        if (hit) {
+          linkedInbox = hit;
+          break;
+        }
+      }
+    }
+    if (linkedInbox) matchedInboxIds.add(linkedInbox.id);
+
     const client = resolveClientIdentity({
-      rawClient: agent.labels.client ?? loop?.owner ?? null,
+      rawClient: agent.labels.client ?? loop?.owner ?? linkedInbox?.clientSlug ?? null,
       cwd: agent.cwd,
-      title: agent.title,
+      title: agent.title ?? linkedInbox?.subject ?? null,
       routes: input.routes,
       aliases: cfg.clientAliases,
       hiddenClients: cfg.hiddenClients,
     });
-    const combinedText = `${agent.title ?? ""} ${loop?.summary ?? ""}`;
+    const combinedText = `${agent.title ?? ""} ${loop?.summary ?? ""} ${agent.cwd ?? ""} ${linkedInbox?.subject ?? ""}`;
     if (client.hidden || isPrivateText(combinedText)) continue;
 
-    const ws = agent.workspaceId ? wsMap.get(agent.workspaceId) ?? null : null;
-    const lastMs = parseIsoMs(agent.lastActivityAt ?? agent.updatedAt ?? agent.createdAt);
-    const ageHours = lastMs ? (nowMs - lastMs) / 3_600_000 : 999;
-
     let bucket: DeskBucket;
-    if (loop?.state === "needs-me") bucket = "needs-you";
-    else if (agent.requiresAttention || agent.attentionReason === "permission" || agent.attentionReason === "error") {
-      bucket = "needs-you";
-    } else if (tracked?.state === "waiting") {
-      bucket = "needs-you";
-    } else if (agent.status === "running" || agent.status === "initializing" || agent.status === "idle") {
+    if (agent.status === "running" || agent.status === "initializing") {
       bucket = "working";
-    } else if (loop?.state === "parked-until") {
-      bucket = "parked";
+    } else if (agent.status === "error" || agent.requiresAttention) {
+      bucket = "needs-you";
+    } else if (linkedInbox?.draft) {
+      bucket = "needs-you";
+    } else if (loop?.state === "needs-me") {
+      bucket = "needs-you";
     } else if (loop?.state === "waiting-other" || tracked?.state === "client") {
       bucket = "waiting";
+    } else if (loop?.state === "parked-until") {
+      bucket = "parked";
     } else if (loop?.state === "done" || tracked?.state === "done") {
       bucket = "done";
-    } else if (
-      agent.status === "closed" &&
-      ageHours <= 48 &&
-      ((agent.title ?? "").includes("[Auto-Draft]") ||
-        (agent.title ?? "").toLowerCase().includes("urgent"))
-    ) {
+    } else if (tracked?.state === "waiting") {
       bucket = "needs-you";
     } else if (tracked?.state === "working") {
       bucket = "working";
+    } else if (agent.status === "idle") {
+      bucket = "needs-you";
     } else {
       bucket = "waiting";
     }
@@ -280,57 +423,68 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     const origins: DeskOrigin[] = ["paseo"];
     if (loop) origins.push("open-loop");
     if (tracked) origins.push(tracked.channel === "gmail" ? "gmail" : "whatsapp");
+    if (linkedInbox && !origins.includes(linkedInbox.channel)) origins.push(linkedInbox.channel);
 
+    const title = agent.title?.trim() || linkedInbox?.subject || loop?.summary || `Agent ${shortId}`;
+    const refresher = loop?.summary || linkedInbox?.snippet || title;
     const dueDate = loop?.due ?? null;
-    const overdueDays = bucket !== "done" ? Math.max(0, diffDaysFromToday(dueDate, todayYmd)) : 0;
-    const cleanTitle = (agent.title ?? "").trim() || `Thread ${agent.id.slice(0, 7)}`;
+    const overdueDays = Math.max(0, diffDaysFromToday(dueDate, todayYmd));
+    const ts = agent.lastActivityAt ?? linkedInbox?.receivedAt ?? tracked?.sinceIso ?? agent.createdAt;
+    const ws = agent.workspaceId ? wsMap.get(agent.workspaceId) : undefined;
+    const effectiveDraft = linkedInbox?.draft?.bodyText ?? null;
+    const previewUrls = Array.from(
+      new Set([...(linkedInbox?.previewUrls ?? []), ...extractPreviewUrls(refresher)]),
+    ).slice(0, 6);
 
-    const refresher =
-      loop?.summary ??
-      (agent.attentionReason === "permission"
-        ? "Waiting for your permission inside Paseo."
-        : agent.attentionReason === "error"
-          ? "Agent hit an error and needs a look."
-          : agent.status === "running"
-            ? "Agent is actively running a turn."
-            : tracked
-              ? `Linked ${tracked.channel === "gmail" ? "Gmail" : "WhatsApp"} thread (${tracked.state}, read-only).`
-              : "Prepared thread ready for review or follow-up.");
-
-    const question =
-      bucket === "needs-you"
-        ? agent.attentionReason === "permission"
-          ? "Approve or decline the pending request in this thread?"
-          : cleanTitle.includes("[Auto-Draft]")
-            ? "Approve the prepared draft, request edits, or dismiss?"
-            : "Approve next step, edit instructions, or dismiss?"
-        : null;
+    let question: string | null = null;
+    if (bucket === "needs-you") {
+      if (effectiveDraft) {
+        question = "Approve and send this draft, edit it, or dismiss?";
+      } else if (agent.attentionReason === "permission") {
+        question = "This thread is waiting on permission or your decision to continue.";
+      } else if (agent.status === "error") {
+        question = "This thread hit an error. Review and send next instructions?";
+      } else {
+        question = "Approve next step, edit instructions, or dismiss?";
+      }
+    }
 
     items.push({
       id: `paseo:${agent.id}`,
-      title: cleanTitle,
+      title,
       refresher,
       question,
-      draft: null,
-      draftChannel: tracked?.channel === "gmail" ? "Email" : tracked?.channel === "wa" ? "WhatsApp" : null,
-      draftRecipient: null,
+      draft: effectiveDraft,
+      draftId: linkedInbox?.draft?.id ?? null,
+      draftHtml: linkedInbox?.draft?.bodyHtml ?? null,
+      draftChannel: linkedInbox ? linkedInbox.channel : tracked ? tracked.channel : null,
+      draftRecipient: linkedInbox?.draft?.to ?? linkedInbox?.fromName ?? null,
+      sourceBodyText: linkedInbox?.bodyText ?? null,
+      sourceBodyHtml: linkedInbox?.bodyHtml ?? null,
+      sourceAccount: linkedInbox?.account ?? null,
+      sourceThreadId: linkedInbox?.threadId ?? threadIds[0] ?? null,
+      previewUrls,
+      hygieneIssues: checkDraftHygiene(effectiveDraft, cfg.hygieneChecks),
       bucket,
       clientSlug: client.slug,
       clientName: client.name,
       clientMonogram: client.monogram,
       origins,
       urgency:
-        overdueDays > 0 || agent.attentionReason === "permission" || cleanTitle.toLowerCase().includes("urgent")
+        agent.status === "error" ||
+        agent.attentionReason === "permission" ||
+        overdueDays > 0 ||
+        Boolean(effectiveDraft)
           ? "high"
           : "normal",
-      timestamp: agent.lastActivityAt ?? agent.updatedAt ?? agent.createdAt ?? tracked?.sinceIso ?? null,
+      timestamp: ts,
       dueDate,
       overdue: overdueDays > 0,
       overdueDays,
       agentId: agent.id,
-      agentShortId: agent.id.slice(0, 7),
+      agentShortId: shortId,
       agentStatus: agent.status,
-      agentArchived: false,
+      agentArchived: Boolean(agent.archivedAt),
       requiresAttention: agent.requiresAttention,
       attentionReason: agent.attentionReason,
       workspaceId: agent.workspaceId,
@@ -339,7 +493,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       loopId: loop?.id ?? null,
       loopState: loop?.state ?? null,
       loopSource: loop?.source ?? null,
-      trackedChannel: tracked?.channel ?? null,
+      trackedChannel: tracked?.channel ?? (linkedInbox?.channel === "gmail" ? "gmail" : null),
       trackedKey: tracked?.key ?? null,
       trackedState: tracked?.state ?? null,
       canWake: agent.status !== "running" && agent.status !== "initializing",
@@ -347,19 +501,61 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     });
   }
 
-  // 3. Remaining open-loops.md rows
+  // 2b. Standalone inbox messages with a ready outgoing draft that are not linked to an active Paseo worker
+  for (const msg of inboxMessages) {
+    if (!msg.draft || matchedInboxIds.has(msg.id)) continue;
+    matchedInboxIds.add(msg.id);
+    items.push({
+      id: `draft:${msg.id}`,
+      title: msg.subject,
+      refresher: `${msg.fromName}: ${msg.snippet}`,
+      question: "Approve and send this staged draft, edit it, or dismiss?",
+      draft: msg.draft.bodyText,
+      draftId: msg.draft.id,
+      draftHtml: msg.draft.bodyHtml,
+      draftChannel: msg.channel,
+      draftRecipient: msg.draft.to ?? msg.fromName,
+      sourceBodyText: msg.bodyText,
+      sourceBodyHtml: msg.bodyHtml,
+      sourceAccount: msg.account,
+      sourceThreadId: msg.threadId,
+      previewUrls: msg.previewUrls,
+      hygieneIssues: msg.hygieneIssues,
+      bucket: "needs-you",
+      clientSlug: msg.clientSlug,
+      clientName: msg.clientName,
+      clientMonogram: msg.clientMonogram,
+      origins: [msg.channel],
+      urgency: "high",
+      timestamp: msg.draft.updatedAt ?? msg.receivedAt,
+      dueDate: null,
+      overdue: false,
+      overdueDays: 0,
+      agentId: msg.linkedAgentId,
+      agentShortId: msg.linkedAgentId ? msg.linkedAgentId.slice(0, 7) : null,
+      agentStatus: null,
+      agentArchived: false,
+      requiresAttention: true,
+      attentionReason: null,
+      workspaceId: null,
+      workspaceName: null,
+      provider: null,
+      loopId: null,
+      loopState: null,
+      loopSource: null,
+      trackedChannel: msg.channel === "gmail" ? "gmail" : msg.channel === "whatsapp" ? "wa" : null,
+      trackedKey: msg.id,
+      trackedState: "waiting",
+      canWake: Boolean(msg.linkedAgentId),
+      canOpenThread: Boolean(msg.linkedAgentId),
+    });
+  }
+
+  // 3. Remaining unmatched open-loops.md entries
   const seenSummaries = new Set<string>(items.map((i) => i.refresher.toLowerCase()));
   for (const loop of input.openLoops) {
     if (matchedLoopIds.has(loop.id)) continue;
-    const bucket: DeskBucket =
-      loop.state === "needs-me"
-        ? "needs-you"
-        : loop.state === "waiting-other"
-          ? "waiting"
-          : loop.state === "parked-until"
-            ? "parked"
-            : "done";
-    if (bucket === "done" && !includeDone) continue;
+    if (loop.state === "done" && !includeDone) continue;
 
     const client = resolveClientIdentity({
       rawClient: loop.owner,
@@ -370,25 +566,36 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     });
     if (client.hidden || isPrivateText(loop.summary)) continue;
 
+    let bucket: DeskBucket;
+    if (loop.state === "needs-me") bucket = "needs-you";
+    else if (loop.state === "waiting-other") bucket = "waiting";
+    else if (loop.state === "parked-until") bucket = "parked";
+    else bucket = "done";
+
+    const overdueDays = Math.max(0, diffDaysFromToday(loop.due, todayYmd));
     seenSummaries.add(loop.summary.toLowerCase());
-    const overdueDays = bucket !== "done" ? Math.max(0, diffDaysFromToday(loop.due, todayYmd)) : 0;
-    const origins: DeskOrigin[] = ["open-loop"];
-    if (loop.source === "gmail") origins.push("gmail");
-    if (loop.source === "wa") origins.push("whatsapp");
 
     items.push({
       id: `loop:${loop.id}`,
       title: deriveHeadline(loop.summary),
       refresher: loop.summary,
-      question: bucket === "needs-you" ? "Approve follow-up, edit direction, or dismiss?" : null,
+      question: bucket === "needs-you" ? "Approve next step, send edits, or dismiss?" : null,
       draft: null,
-      draftChannel: loop.source === "gmail" ? "Email" : loop.source === "wa" ? "WhatsApp" : loop.source,
+      draftId: null,
+      draftHtml: null,
+      draftChannel: null,
       draftRecipient: null,
+      sourceBodyText: null,
+      sourceBodyHtml: null,
+      sourceAccount: null,
+      sourceThreadId: null,
+      previewUrls: extractPreviewUrls(loop.summary),
+      hygieneIssues: [],
       bucket,
       clientSlug: client.slug,
       clientName: client.name,
       clientMonogram: client.monogram,
-      origins,
+      origins: ["open-loop"],
       urgency: overdueDays > 0 ? "high" : "normal",
       timestamp: loop.due ? `${loop.due}T12:00:00.000Z` : null,
       dueDate: loop.due,
@@ -416,7 +623,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
 
   // 4. Proactive radar queue items not already duplicated in open loops
   for (const pq of input.proactiveItems) {
-    if (pq.kind === "calendar") continue; // Calendar items live in the dedicated Calendar tab
+    if (pq.kind === "calendar") continue;
     if (seenSummaries.has(pq.summary.toLowerCase())) continue;
     const client = resolveClientIdentity({
       rawClient: pq.owner,
@@ -435,8 +642,16 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       refresher: pq.who ? `${pq.who}: ${pq.summary}` : pq.summary,
       question: "Handle now, send edits to orchestrator, or dismiss?",
       draft: null,
+      draftId: null,
+      draftHtml: null,
       draftChannel: pq.source,
       draftRecipient: pq.who,
+      sourceBodyText: pq.summary,
+      sourceBodyHtml: null,
+      sourceAccount: null,
+      sourceThreadId: null,
+      previewUrls: extractPreviewUrls(pq.summary),
+      hygieneIssues: [],
       bucket: "needs-you",
       clientSlug: client.slug,
       clientName: client.name,
@@ -470,45 +685,49 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
   // 5. Remaining unlinked tracked state.json threads
   for (const st of input.trackedStates) {
     if (matchedTrackedKeys.has(st.key)) continue;
-    const bucket: DeskBucket =
-      st.state === "waiting"
-        ? "needs-you"
-        : st.state === "working"
-          ? "working"
-          : st.state === "done"
-            ? "done"
-            : "waiting";
+    if (st.state === "done" && !includeDone) continue;
+    if (isPrivateText(st.key)) continue;
+    if (inboxByThread.has(st.threadId.toLowerCase())) continue;
+
+    let bucket: DeskBucket;
+    if (st.state === "waiting") bucket = "needs-you";
+    else if (st.state === "working") bucket = "working";
+    else if (st.state === "client") bucket = "waiting";
+    else bucket = "done";
     if (bucket === "done" && !includeDone) continue;
 
-    const label = st.channel === "gmail" ? "Gmail" : "WhatsApp";
-    const shortTid = st.threadId.replace(/@.+$/, "").slice(0, 10);
-    const clientSlug = st.channel === "gmail" ? "tracked-mail" : "direct";
-    const clientName = st.channel === "gmail" ? "Tracked Email" : "Direct Messages";
-    const clientMonogram = st.channel === "gmail" ? "EM" : "DM";
+    const sinceMs = parseIsoMs(st.sinceIso);
+    const staleDays = sinceMs ? Math.floor((nowMs - sinceMs) / 86_400_000) : 0;
+    const isOverdue = bucket === "waiting" && staleDays >= 7;
+    const channelName = st.channel === "gmail" ? "Gmail" : "WhatsApp";
+    const shortThread = st.threadId.length > 14 ? `${st.threadId.slice(0, 12)}...` : st.threadId;
 
     items.push({
       id: `state:${st.key}`,
-      title: `${label} thread ${shortTid}`,
-      refresher:
-        st.state === "waiting"
-          ? "Tracked thread is waiting on your reply (read-only)."
-          : st.state === "client"
-            ? "Waiting on external reply (read-only)."
-            : "Tracked in active orchestrator queue (read-only).",
-      question: bucket === "needs-you" ? "Ask orchestrator to draft a reply or dismiss?" : null,
+      title: `${channelName} thread ${shortThread}`,
+      refresher: `Tracked ${channelName} thread (${st.state}) without an active Paseo worker.`,
+      question: bucket === "needs-you" ? "Reply, assign a worker, or dismiss?" : null,
       draft: null,
-      draftChannel: label,
+      draftId: null,
+      draftHtml: null,
+      draftChannel: channelName,
       draftRecipient: null,
+      sourceBodyText: null,
+      sourceBodyHtml: null,
+      sourceAccount: null,
+      sourceThreadId: st.threadId,
+      previewUrls: [],
+      hygieneIssues: [],
       bucket,
-      clientSlug,
-      clientName,
-      clientMonogram,
+      clientSlug: "general",
+      clientName: "Tracked Inbox",
+      clientMonogram: st.channel === "gmail" ? "GM" : "WA",
       origins: [st.channel === "gmail" ? "gmail" : "whatsapp"],
-      urgency: "normal",
+      urgency: isOverdue ? "high" : "low",
       timestamp: st.sinceIso,
       dueDate: null,
-      overdue: false,
-      overdueDays: 0,
+      overdue: isOverdue,
+      overdueDays: isOverdue ? staleDays : 0,
       agentId: null,
       agentShortId: null,
       agentStatus: null,
@@ -520,7 +739,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       provider: null,
       loopId: null,
       loopState: null,
-      loopSource: null,
+      loopSource: st.channel,
       trackedChannel: st.channel,
       trackedKey: st.key,
       trackedState: st.state,
@@ -529,23 +748,21 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     });
   }
 
-  // Sort cleanly: bucket -> explicit drafts & Paseo threads -> urgency/overdue -> newest
+  // Sort items: bucket -> draft ready -> overdue -> urgency -> newest activity
   items.sort((a, b) => {
-    const br = bucketRank(a.bucket) - bucketRank(b.bucket);
-    if (br !== 0) return br;
-    const aHasDraft = a.draft ? 0 : 1;
-    const bHasDraft = b.draft ? 0 : 1;
-    if (aHasDraft !== bHasDraft) return aHasDraft - bHasDraft;
-    if (a.canOpenThread !== b.canOpenThread) return a.canOpenThread ? -1 : 1;
-    const ur = urgencyRank(a.urgency) - urgencyRank(b.urgency);
-    if (ur !== 0) return ur;
+    const bDiff = bucketRank(a.bucket) - bucketRank(b.bucket);
+    if (bDiff !== 0) return bDiff;
+    const dDiff = (a.draft ? 0 : 1) - (b.draft ? 0 : 1);
+    if (dDiff !== 0) return dDiff;
     if (a.overdue !== b.overdue) return a.overdue ? -1 : 1;
+    const uDiff = urgencyRank(a.urgency) - urgencyRank(b.urgency);
+    if (uDiff !== 0) return uDiff;
     return (parseIsoMs(b.timestamp) ?? 0) - (parseIsoMs(a.timestamp) ?? 0);
   });
 
   // 6. Calendar holds & proposals
-  const calendarProposals: CalendarProposal[] = [];
   const seenCal = new Set<string>();
+  const calendarProposals: CalendarProposal[] = [];
   for (const cal of input.calendarProposals) {
     if (seenCal.has(cal.key)) continue;
     const client = resolveClientIdentity({
@@ -573,10 +790,9 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       createdAt: cal.createdAt,
     });
   }
-
   calendarProposals.sort((a, b) => {
-    const ur = urgencyRank(a.urgency) - urgencyRank(b.urgency);
-    if (ur !== 0) return ur;
+    const uDiff = urgencyRank(a.urgency) - urgencyRank(b.urgency);
+    if (uDiff !== 0) return uDiff;
     return (parseIsoMs(b.createdAt) ?? 0) - (parseIsoMs(a.createdAt) ?? 0);
   });
 
@@ -586,6 +802,8 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
   const waitingItems = items.filter((i) => i.bucket === "waiting");
   const parkedItems = items.filter((i) => i.bucket === "parked");
   const overdueWaiting = [...waitingItems, ...parkedItems].filter((i) => i.overdue);
+  const inboxActionable = inboxMessages.filter((m) => m.bucket !== "fyi");
+  const stagedDraftsCount = needsItems.filter((i) => Boolean(i.draft)).length;
 
   const hour = now.getHours();
   const livePeriod: BriefCard["period"] = hour < 12 ? "morning" : "afternoon";
@@ -596,10 +814,15 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       ? lead.title
       : `${lead.clientName}: ${lead.title}`;
     liveBullets.push(
-      `${needsItems.length} decision${needsItems.length === 1 ? "" : "s"} waiting on you; top item is ${leadLabel}.`,
+      `${needsItems.length} decision${needsItems.length === 1 ? "" : "s"} waiting on you${stagedDraftsCount > 0 ? ` (${stagedDraftsCount} with ready drafts)` : ""}; top item is ${leadLabel}.`,
     );
   } else {
     liveBullets.push("Nothing waiting on your decision right now.");
+  }
+  if (inboxActionable.length > 0) {
+    liveBullets.push(
+      `${inboxActionable.length} actionable inbox message${inboxActionable.length === 1 ? "" : "s"} ready to read or start as tasks inside Paseo.`,
+    );
   }
   if (workingItems.length > 0) {
     liveBullets.push(`${workingItems.length} thread${workingItems.length === 1 ? "" : "s"} actively working.`);
@@ -612,7 +835,9 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     liveBullets.push(`${waitingItems.length + parkedItems.length} items waiting on others or parked.`);
   }
   if (calendarProposals.length > 0) {
-    liveBullets.push(`${calendarProposals.length} calendar hold${calendarProposals.length === 1 ? "" : "s"} or proposal${calendarProposals.length === 1 ? "" : "s"} ready for review.`);
+    liveBullets.push(
+      `${calendarProposals.length} calendar hold${calendarProposals.length === 1 ? "" : "s"} or proposal${calendarProposals.length === 1 ? "" : "s"} ready for review.`,
+    );
   }
   for (const camp of input.campaignAlerts.slice(0, 2)) {
     if (!isPrivateText(`${camp.campaign} ${camp.action}`)) {
@@ -633,14 +858,15 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       generatedAt: now.toISOString(),
       headline:
         needsItems.length > 0
-          ? `${needsItems.length} need you, ${workingItems.length} working, ${calendarProposals.length} calendar proposals.`
-          : `All clear on decisions. ${workingItems.length} working, ${waitingItems.length + parkedItems.length} waiting.`,
+          ? `${needsItems.length} need you, ${inboxActionable.length} actionable inbox, ${workingItems.length} working, ${calendarProposals.length} calendar.`
+          : `All clear on decisions. ${inboxActionable.length} inbox, ${workingItems.length} working.`,
       bullets: liveBullets,
+      bodyHtml: null,
       source: "synthesized",
     },
     ...input.fileBriefs
       .filter((b) => !isPrivateText(`${b.title} ${b.headline} ${b.bullets.join(" ")}`))
-      .map((b) => ({ ...b, source: "file" as const })),
+      .map((b) => ({ ...b, bodyHtml: b.bodyHtml ?? null, source: "file" as const })),
   ];
 
   // 8. Client grouping & workspace row badges
@@ -653,6 +879,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
         name,
         monogram,
         needsYouCount: 0,
+        inboxCount: 0,
         workingCount: 0,
         waitingCount: 0,
         parkedCount: 0,
@@ -684,6 +911,12 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     if (item.agentId && !c.latestAgentId) c.latestAgentId = item.agentId;
   }
 
+  for (const msg of inboxActionable) {
+    const c = ensureClient(msg.clientSlug, msg.clientName, msg.clientMonogram);
+    c.inboxCount += 1;
+    c.totalActiveCount += 1;
+  }
+
   for (const cal of calendarProposals) {
     const c = ensureClient(cal.clientSlug, cal.clientName, cal.clientMonogram);
     c.calendarCount += 1;
@@ -691,10 +924,16 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
 
   const clients = Array.from(clientMap.values()).sort((a, b) => {
     if (b.needsYouCount !== a.needsYouCount) return b.needsYouCount - a.needsYouCount;
+    if (b.inboxCount !== a.inboxCount) return b.inboxCount - a.inboxCount;
     if (b.workingCount !== a.workingCount) return b.workingCount - a.workingCount;
     if (b.calendarCount !== a.calendarCount) return b.calendarCount - a.calendarCount;
     return a.name.localeCompare(b.name);
   });
+
+  const inboxCountByClient = new Map<string, number>();
+  for (const msg of inboxActionable) {
+    inboxCountByClient.set(msg.clientSlug, (inboxCountByClient.get(msg.clientSlug) ?? 0) + 1);
+  }
 
   const workspaceBadges: DeskSnapshot["workspaceBadges"] = {};
   for (const item of items) {
@@ -703,12 +942,38 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       needsYou: 0,
       working: 0,
       waiting: 0,
+      inbox: inboxCountByClient.get(item.clientSlug) ?? 0,
+      clientSlug: item.clientSlug,
       clientName: item.clientName,
     };
     if (item.bucket === "needs-you") badge.needsYou += 1;
     else if (item.bucket === "working") badge.working += 1;
     else badge.waiting += 1;
     workspaceBadges[item.workspaceId] = badge;
+  }
+
+  // Also map workspaces without active DeskItems to their resolved client if inbox items exist
+  for (const ws of input.workspaces) {
+    if (workspaceBadges[ws.id]) continue;
+    if (orchestrator?.workspaceId && ws.id === orchestrator.workspaceId) continue;
+    const c = resolveClientIdentity({
+      cwd: ws.directory,
+      title: ws.title ?? ws.name,
+      routes: input.routes,
+      aliases: cfg.clientAliases,
+      hiddenClients: cfg.hiddenClients,
+    });
+    const inboxN = inboxCountByClient.get(c.slug) ?? 0;
+    if (!c.hidden && c.slug !== "general" && inboxN > 0) {
+      workspaceBadges[ws.id] = {
+        needsYou: 0,
+        working: 0,
+        waiting: 0,
+        inbox: inboxN,
+        clientSlug: c.slug,
+        clientName: c.name,
+      };
+    }
   }
 
   // 9. Pull-only Running List (oldest-first Needs you)
@@ -768,9 +1033,12 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     generatedAt: now.toISOString(),
     userName: cfg.userName,
     orchestratorFound: Boolean(orchestrator),
+    orchestratorId: orchestrator?.id ?? null,
     orchestratorName: orchestrator?.title ?? null,
     counts: {
       needsYou: needsItems.length,
+      inbox: inboxMessages.length,
+      inboxActionable: inboxActionable.length,
       working: workingItems.length,
       waiting: waitingItems.length,
       parked: parkedItems.length,
@@ -780,6 +1048,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       clients: clients.length,
     },
     items,
+    inboxMessages,
     calendarProposals,
     briefs,
     clients,

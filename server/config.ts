@@ -2,6 +2,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { DeskHostSettingsValues } from "../shared/contracts";
+import type { HygieneRuleConfig } from "./html-sanitize";
 
 export interface ClientAliasConfig {
   slug: string;
@@ -18,14 +19,18 @@ export interface DeskRuntimeConfig {
   stateJsonPath: string | null;
   routesYamlPath: string | null;
   decisionsJsonPath: string | null;
+  inboxFeedPath: string | null;
+  gmailTriageLogPath: string | null;
   proactiveQueuePath: string | null;
   calendarProposalsPath: string | null;
   campaignRadarPath: string | null;
   briefsPath: string | null;
   collectorHealthPath: string | null;
+  refreshCommand: string | null;
   clientAliases: Record<string, ClientAliasConfig>;
   hiddenClients: string[];
   privacyBlockPatterns: string[];
+  hygieneChecks: HygieneRuleConfig;
 }
 
 export function expandTilde(filePath: string | null | undefined): string | null {
@@ -53,14 +58,22 @@ interface LocalConfigFile {
   stateJsonPath?: string;
   routesYamlPath?: string;
   decisionsJsonPath?: string;
+  inboxFeedPath?: string;
+  gmailTriageLogPath?: string;
   proactiveQueuePath?: string;
   calendarProposalsPath?: string;
   campaignRadarPath?: string;
   briefsPath?: string;
   collectorHealthPath?: string;
+  refreshCommand?: string;
   clientAliases?: Record<string, ClientAliasConfig>;
   hiddenClients?: string[];
   privacyBlockPatterns?: string[];
+  hygieneChecks?: {
+    blockEmDash?: boolean;
+    blockEmoji?: boolean;
+    lowercaseTerms?: string[];
+  };
 }
 
 export async function loadRuntimeConfig(
@@ -99,9 +112,10 @@ export async function loadRuntimeConfig(
     "role=orchestrator";
   const { key: orchestratorLabelKey, value: orchestratorLabelValue } = parseRoleLabel(labelExpr);
 
-  const rawAliases = fileCfg.clientAliases && typeof fileCfg.clientAliases === "object"
-    ? fileCfg.clientAliases
-    : {};
+  const rawAliases =
+    fileCfg.clientAliases && typeof fileCfg.clientAliases === "object"
+      ? fileCfg.clientAliases
+      : {};
   const clientAliases: Record<string, ClientAliasConfig> = {};
   for (const [k, v] of Object.entries(rawAliases)) {
     if (v && typeof v.slug === "string" && typeof v.name === "string") {
@@ -125,11 +139,14 @@ export async function loadRuntimeConfig(
     stateJsonPath: pickPath(hostSettings?.stateJsonPath, "DECISION_DESK_STATE_JSON_PATH", fileCfg.stateJsonPath),
     routesYamlPath: pickPath(hostSettings?.routesYamlPath, "DECISION_DESK_ROUTES_YAML_PATH", fileCfg.routesYamlPath),
     decisionsJsonPath: pickPath(hostSettings?.decisionsJsonPath, "DECISION_DESK_DECISIONS_PATH", fileCfg.decisionsJsonPath),
+    inboxFeedPath: pickPath(hostSettings?.inboxFeedPath, "DECISION_DESK_INBOX_FEED_PATH", fileCfg.inboxFeedPath),
+    gmailTriageLogPath: pickPath(hostSettings?.gmailTriageLogPath, "DECISION_DESK_TRIAGE_LOG_PATH", fileCfg.gmailTriageLogPath),
     proactiveQueuePath: pickPath(hostSettings?.proactiveQueuePath, "DECISION_DESK_PROACTIVE_PATH", fileCfg.proactiveQueuePath),
     calendarProposalsPath: pickPath(hostSettings?.calendarProposalsPath, "DECISION_DESK_CALENDAR_PATH", fileCfg.calendarProposalsPath),
     campaignRadarPath: pickPath(hostSettings?.campaignRadarPath, "DECISION_DESK_CAMPAIGN_PATH", fileCfg.campaignRadarPath),
     briefsPath: pickPath(hostSettings?.briefsPath, "DECISION_DESK_BRIEFS_PATH", fileCfg.briefsPath),
     collectorHealthPath: pickPath(hostSettings?.collectorHealthPath, "DECISION_DESK_HEALTH_PATH", fileCfg.collectorHealthPath),
+    refreshCommand: pickPath(hostSettings?.refreshCommand, "DECISION_DESK_REFRESH_CMD", fileCfg.refreshCommand),
     clientAliases,
     hiddenClients: Array.isArray(fileCfg.hiddenClients)
       ? fileCfg.hiddenClients.map((s) => String(s).toLowerCase())
@@ -137,5 +154,12 @@ export async function loadRuntimeConfig(
     privacyBlockPatterns: Array.isArray(fileCfg.privacyBlockPatterns)
       ? fileCfg.privacyBlockPatterns.map((s) => String(s)).filter(Boolean)
       : [],
+    hygieneChecks: {
+      blockEmDash: Boolean(fileCfg.hygieneChecks?.blockEmDash),
+      blockEmoji: Boolean(fileCfg.hygieneChecks?.blockEmoji),
+      lowercaseTerms: Array.isArray(fileCfg.hygieneChecks?.lowercaseTerms)
+        ? fileCfg.hygieneChecks.lowercaseTerms.map((s) => String(s)).filter(Boolean)
+        : [],
+    },
   };
 }

@@ -1,12 +1,16 @@
 {
   "name": "decision-desk-paseo",
-  "private": true,
-  "version": "0.1.0",
-  "description": "Decision Desk for Paseo: mobile-first personal task, draft approval, brief, and calendar desk plugin.",
+  "version": "0.2.0",
+  "description": "Mobile-first personal decision desk and unified inbox for Paseo with inline HTML email views, embedded AgentChat, and orchestrator-only approval relay.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nerveband/decision-desk.git"
+  },
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
+    "assets/",
     "index.client.tsx",
     "index.server.ts",
     "client/",

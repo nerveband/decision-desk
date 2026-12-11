@@ -1,4 +1,4 @@
-import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
+import { defineAttachmentSource, defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
 export const DeskBucketSchema = z.enum(["needs-you", "working", "waiting", "parked", "done"]);
@@ -6,10 +6,11 @@ export type DeskBucket = z.infer<typeof DeskBucketSchema>;
 
 export const DeskSectionSchema = z.enum([
   "needs-you",
+  "inbox",
   "working",
   "waiting",
-  "briefs",
   "calendar",
+  "briefs",
   "open-loops",
 ]);
 export type DeskSection = z.infer<typeof DeskSectionSchema>;
@@ -21,9 +22,68 @@ export const DeskOriginSchema = z.enum([
   "open-loop",
   "gmail",
   "whatsapp",
+  "slack",
+  "imessage",
   "calendar",
 ]);
 export type DeskOrigin = z.infer<typeof DeskOriginSchema>;
+
+export const InboxChannelSchema = z.enum(["gmail", "whatsapp", "slack", "imessage"]);
+export type InboxChannel = z.infer<typeof InboxChannelSchema>;
+
+export const InboxBucketSchema = z.enum([
+  "urgent",
+  "client_request",
+  "reply_needed",
+  "campaign_update",
+  "appointment",
+  "fyi",
+]);
+export type InboxBucket = z.infer<typeof InboxBucketSchema>;
+
+export const InboxAttachmentSchema = z.object({
+  name: z.string(),
+  mimeType: z.string().nullable().optional(),
+  sizeBytes: z.number().nullable().optional(),
+});
+export type InboxAttachment = z.infer<typeof InboxAttachmentSchema>;
+
+export const InboxDraftSchema = z.object({
+  id: z.string(),
+  to: z.string().nullable(),
+  subject: z.string().nullable(),
+  bodyText: z.string(),
+  bodyHtml: z.string().nullable(),
+  updatedAt: z.string().nullable(),
+});
+export type InboxDraft = z.infer<typeof InboxDraftSchema>;
+
+export const InboxMessageSchema = z.object({
+  id: z.string(),
+  channel: InboxChannelSchema,
+  account: z.string().nullable(),
+  threadId: z.string().nullable(),
+  clientSlug: z.string(),
+  clientName: z.string(),
+  clientMonogram: z.string(),
+  fromName: z.string(),
+  fromAddress: z.string().nullable(),
+  subject: z.string(),
+  snippet: z.string(),
+  bodyText: z.string(),
+  bodyHtml: z.string().nullable(),
+  receivedAt: z.string().nullable(),
+  bucket: InboxBucketSchema,
+  urgency: z.enum(["high", "normal", "low"]),
+  unread: z.boolean(),
+  starred: z.boolean(),
+  linkedAgentId: z.string().nullable(),
+  draft: InboxDraftSchema.nullable(),
+  previewUrls: z.array(z.string()),
+  attachments: z.array(InboxAttachmentSchema),
+  hygieneIssues: z.array(z.string()),
+});
+export type InboxMessage = z.infer<typeof InboxMessageSchema>;
 
 export const DeskItemSchema = z.object({
   id: z.string(),
@@ -34,8 +94,16 @@ export const DeskItemSchema = z.object({
   question: z.string().nullable(),
   /** Optional word-for-word outgoing draft prepared for approval. */
   draft: z.string().nullable(),
+  draftId: z.string().nullable(),
+  draftHtml: z.string().nullable(),
   draftChannel: z.string().nullable(),
   draftRecipient: z.string().nullable(),
+  sourceBodyText: z.string().nullable(),
+  sourceBodyHtml: z.string().nullable(),
+  sourceAccount: z.string().nullable(),
+  sourceThreadId: z.string().nullable(),
+  previewUrls: z.array(z.string()),
+  hygieneIssues: z.array(z.string()),
   bucket: DeskBucketSchema,
   clientSlug: z.string(),
   clientName: z.string(),
@@ -91,6 +159,7 @@ export const BriefCardSchema = z.object({
   generatedAt: z.string(),
   headline: z.string(),
   bullets: z.array(z.string()),
+  bodyHtml: z.string().nullable().optional(),
   source: z.enum(["file", "synthesized"]),
 });
 
@@ -101,6 +170,7 @@ export const ClientSummarySchema = z.object({
   name: z.string(),
   monogram: z.string(),
   needsYouCount: z.number(),
+  inboxCount: z.number(),
   workingCount: z.number(),
   waitingCount: z.number(),
   parkedCount: z.number(),
@@ -149,9 +219,12 @@ export const DeskSnapshotSchema = z.object({
   generatedAt: z.string(),
   userName: z.string(),
   orchestratorFound: z.boolean(),
+  orchestratorId: z.string().nullable(),
   orchestratorName: z.string().nullable(),
   counts: z.object({
     needsYou: z.number(),
+    inbox: z.number(),
+    inboxActionable: z.number(),
     working: z.number(),
     waiting: z.number(),
     parked: z.number(),
@@ -161,6 +234,7 @@ export const DeskSnapshotSchema = z.object({
     clients: z.number(),
   }),
   items: z.array(DeskItemSchema),
+  inboxMessages: z.array(InboxMessageSchema),
   calendarProposals: z.array(CalendarProposalSchema),
   briefs: z.array(BriefCardSchema),
   clients: z.array(ClientSummarySchema),
@@ -171,6 +245,8 @@ export const DeskSnapshotSchema = z.object({
       needsYou: z.number(),
       working: z.number(),
       waiting: z.number(),
+      inbox: z.number(),
+      clientSlug: z.string(),
       clientName: z.string(),
     }),
   ),
@@ -179,10 +255,12 @@ export const DeskSnapshotSchema = z.object({
     paseoAgentsCount: z.number(),
     openLoopsLoaded: z.boolean(),
     stateJsonLoaded: z.boolean(),
+    inboxLoaded: z.boolean(),
     calendarLoaded: z.boolean(),
     proactiveLoaded: z.boolean(),
     decisionsLoaded: z.boolean(),
     briefsLoaded: z.boolean(),
+    canRefreshNow: z.boolean(),
   }),
 });
 
@@ -196,7 +274,15 @@ export const deskSnapshotRpc = defineRpc({
   output: DeskSnapshotSchema,
 });
 
-export const RelayActionSchema = z.enum(["approve", "edit", "dismiss"]);
+export const RelayActionSchema = z.enum([
+  "approve",
+  "approve_close",
+  "approve_wait",
+  "edit",
+  "dismiss",
+  "start_task",
+  "draft_reply",
+]);
 export type RelayAction = z.infer<typeof RelayActionSchema>;
 
 export const deskRelayDecisionRpc = defineRpc({
@@ -205,11 +291,18 @@ export const deskRelayDecisionRpc = defineRpc({
     action: RelayActionSchema,
     itemId: z.string(),
     clientName: z.string(),
+    clientSlug: z.string().optional(),
     title: z.string(),
     note: z.string().optional(),
     editedDraft: z.string().optional(),
     reason: z.string().optional(),
     customMessage: z.string().optional(),
+    account: z.string().optional(),
+    threadId: z.string().optional(),
+    draftId: z.string().optional(),
+    agentId: z.string().optional(),
+    channel: z.string().optional(),
+    modelHint: z.string().optional(),
   }),
   output: z.object({
     ok: z.boolean(),
@@ -219,6 +312,48 @@ export const deskRelayDecisionRpc = defineRpc({
     messageSent: z.string(),
     error: z.string().optional(),
   }),
+});
+
+export const deskSyncRpc = defineRpc({
+  name: "desk.sync",
+  input: z.object({
+    force: z.boolean().optional(),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    ran: z.boolean(),
+    syncedAt: z.string(),
+    message: z.string(),
+  }),
+});
+
+export const deskSearchRpc = defineRpc({
+  name: "desk.search",
+  input: z.object({
+    query: z.string(),
+  }),
+  output: z.object({
+    items: z.array(
+      z.object({
+        id: z.string(),
+        identifier: z.string(),
+        title: z.string(),
+        subtitle: z.string().optional(),
+        url: z.string().url(),
+        text: z.string(),
+        resourceType: z.string(),
+      }),
+    ),
+  }),
+});
+
+export const deskAttachmentSource = defineAttachmentSource({
+  id: "desk-inbox",
+  title: "Inbox & Decisions",
+  icon: "Inbox",
+  pickerTitle: "Attach email or decision",
+  searchPlaceholder: "Search emails, drafts, decisions, open loops",
+  search: deskSearchRpc,
 });
 
 export const deskWatchSub = defineSubscription({
@@ -234,10 +369,12 @@ export const deskWatchSub = defineSubscription({
 export const deskDeviceSettings = defineSettings({
   id: "preferences",
   scope: "device",
-  version: 1,
+  version: 2,
   schema: z.object({
     defaultSection: DeskSectionSchema.default("needs-you"),
     showDoneLoops: z.boolean().default(false),
+    hideFyiInbox: z.boolean().default(true),
+    autoShowHtml: z.boolean().default(true),
   }),
 });
 
@@ -246,7 +383,7 @@ export type DeskDeviceSettingsValues = z.output<typeof deskDeviceSettings.schema
 export const deskHostSettings = defineSettings({
   id: "sources",
   scope: "host",
-  version: 1,
+  version: 2,
   schema: z.object({
     configPath: z.string().default(""),
     userName: z.string().default(""),
@@ -255,11 +392,14 @@ export const deskHostSettings = defineSettings({
     stateJsonPath: z.string().default(""),
     routesYamlPath: z.string().default(""),
     decisionsJsonPath: z.string().default(""),
+    inboxFeedPath: z.string().default(""),
+    gmailTriageLogPath: z.string().default(""),
     proactiveQueuePath: z.string().default(""),
     calendarProposalsPath: z.string().default(""),
     campaignRadarPath: z.string().default(""),
     briefsPath: z.string().default(""),
     collectorHealthPath: z.string().default(""),
+    refreshCommand: z.string().default(""),
   }),
 });
 
@@ -268,6 +408,7 @@ export type DeskHostSettingsValues = z.output<typeof deskHostSettings.schema>;
 export const deskTimelineSchema = z.object({
   title: z.string(),
   needsYou: z.number(),
+  inbox: z.number().optional(),
   working: z.number(),
   waiting: z.number(),
   calendar: z.number(),

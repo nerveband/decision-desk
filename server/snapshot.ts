@@ -1,8 +1,9 @@
 import type { RpcInput } from "@getpaseo/plugin";
-import type {
-  PluginHandlerContext,
-  PluginSettings,
-  PluginSubscriptionContext,
+import {
+  execCommand,
+  type PluginHandlerContext,
+  type PluginSettings,
+  type PluginSubscriptionContext,
 } from "@getpaseo/plugin/server";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -11,7 +12,9 @@ import type {
   DeskSnapshot,
   deskHostSettings,
   deskRelayDecisionRpc,
+  deskSearchRpc,
   deskSnapshotRpc,
+  deskSyncRpc,
 } from "../shared/contracts";
 import { buildDeskSnapshot, type RawPaseoAgent, type RawPaseoWorkspace } from "./aggregator";
 import { loadRuntimeConfig, type DeskRuntimeConfig } from "./config";
@@ -19,15 +22,20 @@ import {
   parseBriefsJsonOrMarkdown,
   parseCampaignRadarJson,
   parseExplicitDecisionsJson,
+  parseGmailTriageLogJson,
+  parseInboxFeedJson,
   parseOpenLoopsMarkdown,
   parseQueueItemsJson,
   parseRoutesYaml,
   parseTrackedStateJson,
+  type InboxFeedRecord,
   type ParsedBriefRecord,
 } from "./parsers";
 import { relayDecisionToOrchestrator } from "./relay";
 
 let lastGoodSnapshot: DeskSnapshot | null = null;
+let syncInFlight: Promise<{ ok: boolean; ran: boolean; syncedAt: string; message: string }> | null =
+  null;
 
 async function readTextSafe(filePath: string | null): Promise<{ ok: boolean; text: string }> {
   if (!filePath) return { ok: false, text: "" };
@@ -207,6 +215,22 @@ async function resolveCurrentConfig(
   }
 }
 
+function mergeInboxFeeds(
+  primary: readonly InboxFeedRecord[],
+  fallbackTriage: readonly InboxFeedRecord[],
+): InboxFeedRecord[] {
+  const map = new Map<string, InboxFeedRecord>();
+  for (const m of fallbackTriage) {
+    const key = m.threadId ? `tid:${m.threadId.toLowerCase()}` : m.id;
+    map.set(key, m);
+  }
+  for (const m of primary) {
+    const key = m.threadId ? `tid:${m.threadId.toLowerCase()}` : m.id;
+    map.set(key, m);
+  }
+  return Array.from(map.values());
+}
+
 export function createDeskHandlers(
   settingsHandle: PluginSettings<typeof deskHostSettings.schema>,
 ) {
@@ -221,6 +245,8 @@ export function createDeskHandlers(
         stateFile,
         routesFile,
         decisionsFile,
+        inboxFile,
+        triageFile,
         proactiveFile,
         calendarFile,
         campaignFile,
@@ -232,6 +258,8 @@ export function createDeskHandlers(
         readTextSafe(config.stateJsonPath),
         readTextSafe(config.routesYamlPath),
         readTextSafe(config.decisionsJsonPath),
+        readTextSafe(config.inboxFeedPath),
+        readTextSafe(config.gmailTriageLogPath),
         readTextSafe(config.proactiveQueuePath),
         readTextSafe(config.calendarProposalsPath),
         readTextSafe(config.campaignRadarPath),
@@ -239,6 +267,10 @@ export function createDeskHandlers(
         readBriefsSafe(config.briefsPath),
         fetchLivePaseo(ctx.paseo),
       ]);
+
+      const primaryInbox = inboxFile.ok ? parseInboxFeedJson(inboxFile.text) : [];
+      const triageInbox = triageFile.ok ? parseGmailTriageLogJson(triageFile.text) : [];
+      const mergedInbox = mergeInboxFeeds(primaryInbox, triageInbox);
 
       const snapshot = buildDeskSnapshot({
         config,
@@ -248,6 +280,7 @@ export function createDeskHandlers(
         trackedStates: stateFile.ok ? parseTrackedStateJson(stateFile.text) : [],
         routes: routesFile.ok ? parseRoutesYaml(routesFile.text) : [],
         explicitDecisions: decisionsFile.ok ? parseExplicitDecisionsJson(decisionsFile.text) : [],
+        inboxMessages: mergedInbox,
         proactiveItems: proactiveFile.ok ? parseQueueItemsJson(proactiveFile.text, "items") : [],
         calendarProposals: calendarFile.ok
           ? parseQueueItemsJson(calendarFile.text, "proposals")
@@ -260,10 +293,12 @@ export function createDeskHandlers(
           paseoAgentsCount: live.agents.length,
           openLoopsLoaded: loopsFile.ok,
           stateJsonLoaded: stateFile.ok,
+          inboxLoaded: inboxFile.ok || triageFile.ok,
           calendarLoaded: calendarFile.ok,
           proactiveLoaded: proactiveFile.ok,
           decisionsLoaded: decisionsFile.ok,
           briefsLoaded: briefsRes.ok,
+          canRefreshNow: Boolean(config.refreshCommand),
         },
         options: {
           includeDone: Boolean(input.includeDone),
@@ -286,6 +321,115 @@ export function createDeskHandlers(
     const config = await resolveCurrentConfig(settingsHandle);
     const live = await fetchLivePaseo(ctx.paseo);
     return relayDecisionToOrchestrator(input, live.agents, config, ctx.paseo);
+  }
+
+  async function syncNow(_input: RpcInput<typeof deskSyncRpc>) {
+    if (syncInFlight) return syncInFlight;
+    const run = (async () => {
+      const config = await resolveCurrentConfig(settingsHandle);
+      const syncedAt = new Date().toISOString();
+      if (!config.refreshCommand) {
+        return {
+          ok: true,
+          ran: false,
+          syncedAt,
+          message: "Reloaded local snapshot (no external refreshCommand configured).",
+        };
+      }
+      try {
+        const res = await execCommand(config.refreshCommand, [], { timeout: 45_000 });
+        return {
+          ok: true,
+          ran: true,
+          syncedAt: new Date().toISOString(),
+          message: (res.stdout || "Synced inbox and drafts.").trim().slice(0, 220),
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          ran: true,
+          syncedAt: new Date().toISOString(),
+          message: err instanceof Error ? err.message : String(err),
+        };
+      }
+    })();
+
+    syncInFlight = run;
+    try {
+      return await run;
+    } finally {
+      syncInFlight = null;
+    }
+  }
+
+  async function searchItems(input: RpcInput<typeof deskSearchRpc>, ctx: PluginHandlerContext) {
+    const snap = lastGoodSnapshot ?? (await getSnapshot({ includeDone: false }, ctx));
+    const q = input.query.trim().toLowerCase();
+    const results: Array<{
+      id: string;
+      identifier: string;
+      title: string;
+      subtitle?: string;
+      url: string;
+      text: string;
+      resourceType: string;
+    }> = [];
+
+    const matches = (haystack: string) => !q || haystack.toLowerCase().includes(q);
+
+    for (const msg of snap.inboxMessages) {
+      const hay = `${msg.clientName} ${msg.fromName} ${msg.subject} ${msg.snippet} ${msg.channel}`;
+      if (!matches(hay)) continue;
+      const lines = [
+        `Channel: ${msg.channel}`,
+        `Client: ${msg.clientName}`,
+        `From: ${msg.fromName}${msg.fromAddress ? ` <${msg.fromAddress}>` : ""}`,
+        `Subject: ${msg.subject}`,
+        msg.account ? `Account: ${msg.account}` : "",
+        msg.threadId ? `Thread ID: ${msg.threadId}` : "",
+        "",
+        msg.bodyText.slice(0, 2500),
+      ];
+      if (msg.draft) {
+        lines.push("", `Staged outgoing draft (${msg.draft.id}):`, msg.draft.bodyText.slice(0, 1500));
+      }
+      results.push({
+        id: msg.id,
+        identifier: msg.channel.toUpperCase(),
+        title: msg.subject,
+        subtitle: `${msg.clientName} · ${msg.fromName}`,
+        url: `https://decision-desk.local/inbox/${encodeURIComponent(msg.id)}`,
+        text: lines.filter(Boolean).join("\n"),
+        resourceType: msg.draft ? "email-with-draft" : msg.channel,
+      });
+      if (results.length >= 16) break;
+    }
+
+    for (const item of snap.items) {
+      if (results.length >= 24) break;
+      const hay = `${item.clientName} ${item.title} ${item.refresher} ${item.bucket} ${item.loopId ?? ""}`;
+      if (!matches(hay)) continue;
+      const lines = [
+        `Client: ${item.clientName}`,
+        `Status: ${item.bucket}`,
+        `Title: ${item.title}`,
+        `Refresher: ${item.refresher}`,
+        item.question ? `Decision question: ${item.question}` : "",
+        item.dueDate ? `Due: ${item.dueDate}` : "",
+        item.draft ? `\nStaged draft:\n${item.draft}` : "",
+      ];
+      results.push({
+        id: item.id,
+        identifier: item.loopId ?? item.bucket.toUpperCase(),
+        title: item.title,
+        subtitle: `${item.clientName} · ${item.bucket}`,
+        url: `https://decision-desk.local/item/${encodeURIComponent(item.id)}`,
+        text: lines.filter(Boolean).join("\n"),
+        resourceType: "decision",
+      });
+    }
+
+    return { items: results };
   }
 
   function watchChanges(
@@ -311,6 +455,8 @@ export function createDeskHandlers(
         [config.openLoopsPath, "open-loops"],
         [config.stateJsonPath, "state"],
         [config.decisionsJsonPath, "decisions"],
+        [config.inboxFeedPath, "inbox"],
+        [config.gmailTriageLogPath, "gmail-triage"],
         [config.proactiveQueuePath, "proactive"],
         [config.calendarProposalsPath, "calendar"],
         [config.briefsPath, "briefs"],
@@ -372,5 +518,5 @@ export function createDeskHandlers(
     );
   }
 
-  return { getSnapshot, relayDecision, watchChanges };
+  return { getSnapshot, relayDecision, syncNow, searchItems, watchChanges };
 }

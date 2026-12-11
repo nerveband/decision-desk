@@ -21,33 +21,69 @@ export function DeskSidebarHeaderItem({
 }: PluginSidebarItemProps) {
   const { data } = useDeskSnapshot(host.id);
   const needsCount = data?.counts.needsYou ?? 0;
+  const inboxCount = data?.counts.inboxActionable ?? 0;
+  const isDeskHome =
+    currentScreen?.screenId === "home" && currentScreen.params?.section !== "inbox";
+  const isInboxScreen =
+    currentScreen?.screenId === "home" && currentScreen.params?.section === "inbox";
 
   return (
-    <SidebarRow
-      icon="Layers"
-      label="Decision Desk"
-      active={currentScreen?.screenId === "home" || currentScreen?.screenId === "client"}
-      onPress={() => openScreen({ screenId: "home" })}
-      trailing={
-        needsCount > 0 ? (
-          <View
-            style={{
-              minWidth: 22,
-              height: 20,
-              paddingHorizontal: 6,
-              borderRadius: 999,
-              backgroundColor: theme.colors.statusWarning,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Text style={{ color: theme.colors.surface0, fontSize: 11, fontWeight: "700" }}>
-              {needsCount > 99 ? "99+" : String(needsCount)}
-            </Text>
-          </View>
-        ) : null
-      }
-    />
+    <View>
+      <SidebarRow
+        id="desk-home"
+        icon="Layers"
+        label="Decision Desk"
+        active={isDeskHome || currentScreen?.screenId === "client"}
+        onPress={() => openScreen({ screenId: "home", params: { section: "needs-you" } })}
+        trailing={
+          needsCount > 0 ? (
+            <View
+              style={{
+                minWidth: 22,
+                height: 20,
+                paddingHorizontal: 6,
+                borderRadius: 999,
+                backgroundColor: theme.colors.statusWarning,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Text style={{ color: theme.colors.surface0, fontSize: 11, fontWeight: "700" }}>
+                {needsCount > 99 ? "99+" : String(needsCount)}
+              </Text>
+            </View>
+          ) : null
+        }
+      />
+      {inboxCount > 0 ? (
+        <SidebarRow
+          id="desk-inbox"
+          icon="Inbox"
+          label="Inbox"
+          active={isInboxScreen}
+          onPress={() => openScreen({ screenId: "home", params: { section: "inbox" } })}
+          trailing={
+            <View
+              style={{
+                minWidth: 22,
+                height: 20,
+                paddingHorizontal: 6,
+                borderRadius: 999,
+                backgroundColor: theme.colors.surface2,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Text style={{ color: theme.colors.foreground, fontSize: 11, fontWeight: "700" }}>
+                {inboxCount > 99 ? "99+" : String(inboxCount)}
+              </Text>
+            </View>
+          }
+        />
+      ) : null}
+    </View>
   );
 }
 
@@ -65,6 +101,15 @@ export function DeskWorkspaceRowBadge({
         icon="CircleAlert"
         label={`${badge.needsYou} needs you`}
         tone="warning"
+      />
+    );
+  }
+  if (badge.inbox > 0) {
+    return (
+      <WorkspaceRowBadge
+        icon="Inbox"
+        label={`${badge.inbox} inbox`}
+        tone="info"
       />
     );
   }

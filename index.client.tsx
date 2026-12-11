@@ -1,6 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { ClientSpaceScreen } from "./client/client-screen";
-import { DecisionDeskHomeScreen } from "./client/home-screen";
+import { DeskHomeScreen } from "./client/home-screen";
 import {
   DeskDisplaySettingsScreen,
   DeskSourcesSettingsScreen,
@@ -10,8 +10,14 @@ import {
   DeskSidebarView,
   DeskWorkspaceRowBadge,
 } from "./client/sidebar";
+import {
+  DeskAgentContextPanel,
+  DeskChatFooterItem,
+  DeskComposerPill,
+  DeskWorkspacePanel,
+} from "./client/surfaces";
 import { DeskTimelineCard } from "./client/timeline-card";
-import { deskTimelineSchema } from "./shared/contracts";
+import { deskAttachmentSource, deskTimelineSchema } from "./shared/contracts";
 
 function formatSlugTitle(slug?: string): string {
   if (!slug) return "Client";
@@ -24,34 +30,35 @@ function formatSlugTitle(slug?: string): string {
 
 const VALID_SECTIONS = new Set([
   "needs-you",
+  "inbox",
   "working",
   "waiting",
-  "briefs",
   "calendar",
+  "briefs",
   "open-loops",
 ]);
 
 export default function contribute(client: PluginClientContext) {
   const cleanups: (() => void)[] = [];
 
-  // 1. Cross-platform screens (iOS, Android, web, desktop)
+  // 1. Cross-platform full screens (iOS, Android, web, desktop)
   cleanups.push(
     client.addScreen({
       id: "home",
       title: "Decision Desk",
-      Component: DecisionDeskHomeScreen,
+      Component: DeskHomeScreen,
     }),
   );
 
   cleanups.push(
     client.addScreen({
       id: "client",
-      title: (params) => formatSlugTitle(params.client),
+      title: (params) => formatSlugTitle(params.client ?? params.slug),
       Component: ClientSpaceScreen,
     }),
   );
 
-  // 2. Sidebar header row with live Needs-you count badge
+  // 2. Sidebar header rows (Decision Desk + Inbox badges)
   cleanups.push(
     client.addSidebarHeaderItem({
       id: "desk-home",
@@ -60,8 +67,8 @@ export default function contribute(client: PluginClientContext) {
     }),
   );
 
-  // 3. Optional sidebar view (selectable in Settings > Sidebar on desktop and mobile)
-  if (typeof client.addSidebarView === "function") {
+  // 3. Optional sidebar view (Settings > Sidebar on desktop & mobile)
+  if (client.addSidebarView) {
     cleanups.push(
       client.addSidebarView({
         id: "desk-by-client",
@@ -73,7 +80,7 @@ export default function contribute(client: PluginClientContext) {
   }
 
   // 4. Subtle workspace row badges in the default sidebar
-  if (typeof client.addWorkspaceRowBadgeItem === "function") {
+  if (client.addWorkspaceRowBadgeItem) {
     cleanups.push(
       client.addWorkspaceRowBadgeItem({
         id: "desk-queue-badge",
@@ -84,8 +91,61 @@ export default function contribute(client: PluginClientContext) {
     );
   }
 
-  // 5. Command Center actions and optional desktop keyboard shortcuts
-  if (typeof client.addAction === "function") {
+  // 5. Workspace panel ("Decision Desk") and Agent panel ("Inbox & Draft")
+  if (client.addWorkspacePanel) {
+    cleanups.push(
+      client.addWorkspacePanel({
+        id: "client-desk",
+        title: "Decision Desk",
+        icon: "Layers",
+        locations: ["workspace", "explorer"],
+        minWidth: 380,
+        Component: DeskWorkspacePanel,
+      }),
+    );
+  }
+
+  if (client.addAgentPanel) {
+    cleanups.push(
+      client.addAgentPanel({
+        id: "thread-context",
+        title: "Inbox & Draft",
+        icon: "Mail",
+        locations: ["workspace", "explorer"],
+        minWidth: 380,
+        Component: DeskAgentContextPanel,
+      }),
+    );
+  }
+
+  // 6. Scrolling chat footer item (live Decision Desk status / quick Approve inside chats)
+  if (client.addChatFooterItem) {
+    cleanups.push(
+      client.addChatFooterItem({
+        id: "desk-chat-footer",
+        Component: DeskChatFooterItem,
+      }),
+    );
+  }
+
+  // 7. Declarative composer pill above active agent composers
+  if (client.addComposerPillItem) {
+    cleanups.push(
+      client.addComposerPillItem({
+        id: "desk-composer-pill",
+        title: "Decision Desk",
+        Component: DeskComposerPill,
+      }),
+    );
+  }
+
+  // 8. Native composer attachment source (attach live emails, drafts, decisions, open loops)
+  if (client.addAttachmentSource) {
+    cleanups.push(client.addAttachmentSource(deskAttachmentSource));
+  }
+
+  // 9. Actions, rebindable shortcuts, and Command Center items (global, workspace, agent)
+  if (client.addAction) {
     cleanups.push(
       client.addAction({
         id: "open-desk",
@@ -93,6 +153,26 @@ export default function contribute(client: PluginClientContext) {
         icon: "Layers",
         context: "global",
         run: ({ openScreen }) => openScreen({ screenId: "home" }),
+      }),
+    );
+    cleanups.push(
+      client.addAction({
+        id: "open-inbox",
+        title: "Decision Desk: Open Unified Inbox",
+        icon: "Inbox",
+        context: "global",
+        run: ({ openScreen }) =>
+          openScreen({ screenId: "home", params: { section: "inbox" } }),
+      }),
+    );
+    cleanups.push(
+      client.addAction({
+        id: "task.start",
+        title: "Decision Desk: Start Task",
+        icon: "Sparkles",
+        context: "global",
+        run: ({ openScreen }) =>
+          openScreen({ screenId: "home", params: { startTask: "1" } }),
       }),
     );
     cleanups.push(
@@ -117,17 +197,32 @@ export default function contribute(client: PluginClientContext) {
     );
     cleanups.push(
       client.addAction({
-        id: "refresh",
-        title: "Decision Desk: Refresh",
-        icon: "RefreshCw",
+        id: "item.next",
+        title: "Decision Desk: Next Item",
+        icon: "ChevronDown",
+        context: "global",
+      }),
+    );
+    cleanups.push(
+      client.addAction({
+        id: "item.prev",
+        title: "Decision Desk: Previous Item",
+        icon: "ChevronUp",
         context: "global",
       }),
     );
 
-    if (typeof client.addKeybinding === "function") {
+    if (client.addKeybinding) {
       cleanups.push(client.addKeybinding({ action: "open-desk", combo: "Mod+Shift+D" }));
+      cleanups.push(client.addKeybinding({ action: "open-inbox", combo: "Mod+Shift+I" }));
       cleanups.push(
-        client.addKeybinding({ action: "refresh", combo: "R", when: { scope: "desk-screen" } }),
+        client.addKeybinding({ action: "item.next", combo: "J", when: { scope: "decision-desk" } }),
+      );
+      cleanups.push(
+        client.addKeybinding({ action: "item.prev", combo: "K", when: { scope: "decision-desk" } }),
+      );
+      cleanups.push(
+        client.addKeybinding({ action: "task.start", combo: "N", when: { scope: "decision-desk" } }),
       );
     }
 
@@ -136,6 +231,20 @@ export default function contribute(client: PluginClientContext) {
         id: "cc-open-desk",
         action: "open-desk",
         keywords: ["decision", "desk", "needs you", "approvals", "drafts", "tasks"],
+      }),
+    );
+    cleanups.push(
+      client.addCommandCenterItem({
+        id: "cc-open-inbox",
+        action: "open-inbox",
+        keywords: ["inbox", "email", "gmail", "whatsapp", "messages", "drafts"],
+      }),
+    );
+    cleanups.push(
+      client.addCommandCenterItem({
+        id: "cc-start-task",
+        action: "task.start",
+        keywords: ["start", "new", "task", "thread", "agent", "launch"],
       }),
     );
     cleanups.push(
@@ -152,42 +261,62 @@ export default function contribute(client: PluginClientContext) {
         keywords: ["calendar", "holds", "proposals", "schedule"],
       }),
     );
-  } else {
-    cleanups.push(
-      client.addCommandCenterItem({
-        id: "cc-open-desk",
-        title: "Decision Desk: Open",
-        icon: "Layers",
-        keywords: ["decision", "desk", "needs you", "approvals"],
-        context: "global",
-        onSelect({ openScreen }) {
-          openScreen({ screenId: "home" });
-        },
-      }),
-    );
   }
 
-  // 6. Slash command (/desk [section|client])
+  // Workspace & Agent Command Center launchers for panels
+  cleanups.push(
+    client.addCommandCenterItem({
+      id: "cc-ws-desk-panel",
+      title: "Decision Desk: Open Workspace Panel",
+      icon: "Layers",
+      keywords: ["desk", "client", "inbox", "panel"],
+      context: "workspace",
+      onSelect({ workspaceLayout }) {
+        workspaceLayout.open({ panelId: "client-desk" });
+      },
+    }),
+  );
+
+  cleanups.push(
+    client.addCommandCenterItem({
+      id: "cc-agent-inbox-panel",
+      title: "Decision Desk: Open Inbox & Draft Panel",
+      icon: "Mail",
+      keywords: ["email", "draft", "inbox", "html", "context"],
+      context: "agent",
+      onSelect({ workspaceLayout, agent }) {
+        workspaceLayout.open({ panelId: "thread-context", params: { agentId: agent.id } });
+      },
+    }),
+  );
+
+  // 10. Slash command (/desk [inbox|briefs|calendar|waiting|start <idea>|client])
   cleanups.push(
     client.addSlashCommand({
       name: "desk",
-      description: "Open Decision Desk, a section (briefs, calendar, waiting), or a client",
-      argumentHint: "[section|client]",
+      description: "Open Decision Desk, Inbox, a client space, or start a task",
+      argumentHint: "[inbox|briefs|calendar|start <task>|client]",
       context: "workspace",
       onSubmit({ args, openScreen }) {
-        const arg = args.trim().toLowerCase();
-        if (!arg) {
+        const trimmed = args.trim();
+        const lower = trimmed.toLowerCase();
+        if (!trimmed) {
           openScreen({ screenId: "home" });
-        } else if (VALID_SECTIONS.has(arg)) {
-          openScreen({ screenId: "home", params: { section: arg } });
+        } else if (lower === "start" || lower.startsWith("start ")) {
+          openScreen({
+            screenId: "home",
+            params: { startTask: "1", taskTitle: trimmed.slice(5).trim() },
+          });
+        } else if (VALID_SECTIONS.has(lower)) {
+          openScreen({ screenId: "home", params: { section: lower } });
         } else {
-          openScreen({ screenId: "client", params: { client: arg } });
+          openScreen({ screenId: "client", params: { client: lower } });
         }
       },
     }),
   );
 
-  // 7. Settings screens (device preferences + host local feed paths)
+  // 11. Settings screens (device preferences + host local feed paths)
   cleanups.push(
     client.addSettingsScreen({
       id: "preferences",
@@ -205,7 +334,7 @@ export default function contribute(client: PluginClientContext) {
     }),
   );
 
-  // 8. Timeline summary card renderer
+  // 12. Timeline summary card renderer
   cleanups.push(
     client.addTimelineRenderer({
       kind: "decision-desk-summary",
@@ -215,8 +344,8 @@ export default function contribute(client: PluginClientContext) {
     }),
   );
 
-  // 9. Optional warm Glasshouse light and dark themes
-  if (typeof client.addTheme === "function") {
+  // 13. Warm Glasshouse light and dark themes
+  if (client.addTheme) {
     cleanups.push(
       client.addTheme({
         id: "glasshouse-paper",

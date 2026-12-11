@@ -1,7 +1,9 @@
 import type { PluginHostProps, PluginScreenProps } from "@getpaseo/plugin/client";
 import {
   AgentChat,
+  ExternalLink,
   Icon,
+  Markdown,
   Modal,
   TextInput,
   copyText,
@@ -12,23 +14,37 @@ import { Pressable, Text, View } from "react-native";
 import type {
   BriefCard,
   CalendarProposal,
+  ClientSummary,
   DeskItem,
   RelayAction,
 } from "../shared/contracts";
-import { bucketColor, bucketLabel, formatRelativeAge } from "./data";
+import {
+  bucketColor,
+  bucketLabel,
+  formatRelativeAge,
+  type RelayPayload,
+} from "./data";
+import { DeskHtmlView } from "./html-view";
 
 export interface RelayTarget {
   action: RelayAction;
   itemId: string;
   clientName: string;
+  clientSlug?: string;
   title: string;
   draft: string | null;
+  account?: string | null;
+  threadId?: string | null;
+  draftId?: string | null;
+  agentId?: string | null;
+  channel?: string | null;
+  hasDraft?: boolean;
 }
 
 export function ClientMonogram({
   monogram,
   theme,
-  size = 26,
+  size = 28,
 }: {
   monogram: string;
   theme: PluginHostProps["theme"];
@@ -39,7 +55,7 @@ export function ClientMonogram({
       style={{
         width: size,
         height: size,
-        borderRadius: 7,
+        borderRadius: Math.round(size * 0.28),
         backgroundColor: theme.colors.surface2,
         borderWidth: 1,
         borderColor: theme.colors.border,
@@ -50,89 +66,14 @@ export function ClientMonogram({
       <Text
         style={{
           color: theme.colors.foreground,
-          fontSize: Math.max(10, Math.round(size * 0.42)),
-          fontWeight: "700",
+          fontSize: Math.max(10, Math.round(size * 0.4)),
+          fontWeight: "600",
+          letterSpacing: 0.3,
         }}
       >
-        {monogram}
+        {monogram.slice(0, 2).toUpperCase()}
       </Text>
     </View>
-  );
-}
-
-export function DeskButton({
-  label,
-  icon,
-  primary = false,
-  subtle = false,
-  disabled = false,
-  fullWidth = false,
-  theme,
-  onPress,
-}: {
-  label: string;
-  icon?: string;
-  primary?: boolean;
-  subtle?: boolean;
-  disabled?: boolean;
-  fullWidth?: boolean;
-  theme: PluginHostProps["theme"];
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        minHeight: 44,
-        flex: fullWidth ? 1 : undefined,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        borderRadius: 11,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 7,
-        opacity: disabled ? 0.45 : pressed ? 0.84 : 1,
-        backgroundColor: primary
-          ? theme.colors.accent
-          : subtle
-            ? "transparent"
-            : theme.colors.surface2,
-        borderWidth: subtle ? 0 : 1,
-        borderColor: primary ? theme.colors.accent : theme.colors.border,
-      })}
-    >
-      {icon ? (
-        <Icon
-          name={icon}
-          size={16}
-          color={
-            primary
-              ? theme.colors.accentForeground
-              : subtle
-                ? theme.colors.foregroundMuted
-                : theme.colors.foreground
-          }
-        />
-      ) : null}
-      <Text
-        numberOfLines={1}
-        style={{
-          color: primary
-            ? theme.colors.accentForeground
-            : subtle
-              ? theme.colors.foregroundMuted
-              : theme.colors.foreground,
-          fontSize: 15,
-          fontWeight: primary ? "600" : "500",
-        }}
-      >
-        {label}
-      </Text>
-    </Pressable>
   );
 }
 
@@ -152,16 +93,76 @@ export function StatePill({
         alignItems: "center",
         gap: 6,
         paddingHorizontal: 10,
-        paddingVertical: 4,
+        paddingVertical: 5,
         borderRadius: 999,
         backgroundColor: theme.colors.surface2,
         borderWidth: 1,
         borderColor: theme.colors.border,
       }}
     >
-      <View style={{ width: 7, height: 7, borderRadius: 999, backgroundColor: color }} />
+      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color }} />
       <Text style={{ color, fontSize: 12, fontWeight: "600" }}>{label}</Text>
     </View>
+  );
+}
+
+export function DeskButton({
+  label,
+  icon,
+  onPress,
+  theme,
+  primary,
+  danger,
+  subtle,
+  disabled,
+  fullWidth,
+}: {
+  label: string;
+  icon?: string;
+  onPress: () => void;
+  theme: PluginHostProps["theme"];
+  primary?: boolean;
+  danger?: boolean;
+  subtle?: boolean;
+  disabled?: boolean;
+  fullWidth?: boolean;
+}) {
+  const bg = primary
+    ? theme.colors.accent
+    : danger
+      ? theme.colors.statusDanger
+      : subtle
+        ? "transparent"
+        : theme.colors.surface2;
+  const fg = primary || danger ? "#FFFFFF" : subtle ? theme.colors.foregroundMuted : theme.colors.foreground;
+
+  return (
+    <Pressable
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 6,
+        minHeight: 44,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        borderRadius: 11,
+        backgroundColor: bg,
+        borderWidth: primary || danger || subtle ? 0 : 1,
+        borderColor: theme.colors.border,
+        opacity: disabled ? 0.45 : pressed ? 0.8 : 1,
+        ...(fullWidth ? { flex: 1 } : {}),
+      })}
+    >
+      {icon ? <Icon name={icon} size={15} color={fg} /> : null}
+      <Text numberOfLines={1} style={{ color: fg, fontSize: 14, fontWeight: "600" }}>
+        {label}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -178,39 +179,38 @@ export function QueueRow({
   theme: PluginHostProps["theme"];
   onPress: () => void;
 }) {
-  const color = handedOff
+  const dotColor = handedOff
     ? theme.colors.statusSuccess
     : bucketColor(item.bucket, item.overdue, theme);
   const rightMeta = item.overdue
     ? `${item.overdueDays}d late`
-    : item.dueDate && (item.bucket === "waiting" || item.bucket === "parked")
+    : item.dueDate
       ? item.dueDate
       : formatRelativeAge(item.timestamp);
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${item.title}, ${item.clientName}`}
+      accessibilityLabel={`${item.clientName}: ${item.title}`}
       onPress={onPress}
       style={({ pressed }) => ({
         flexDirection: "row",
         alignItems: "center",
-        gap: 11,
-        minHeight: 56,
+        gap: 10,
+        minHeight: 54,
         paddingHorizontal: 12,
         paddingVertical: 10,
         borderRadius: 12,
         backgroundColor: selected
-          ? theme.colors.surface1
+          ? theme.colors.surface2
           : pressed
-            ? theme.colors.surface2
+            ? theme.colors.surface1
             : "transparent",
         borderWidth: 1,
         borderColor: selected ? theme.colors.border : "transparent",
-        opacity: handedOff ? 0.62 : 1,
       })}
     >
-      <View style={{ width: 8, height: 8, borderRadius: 999, backgroundColor: color }} />
+      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor }} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text
           numberOfLines={1}
@@ -235,6 +235,7 @@ export function QueueRow({
           {handedOff ? "Sent to orchestrator · " : ""}
           {item.clientName}
           {item.draft ? " · draft ready" : ""}
+          {item.sourceBodyHtml ? " · email" : ""}
           {item.dueDate ? ` · due ${item.dueDate}` : ""}
         </Text>
       </View>
@@ -261,6 +262,7 @@ export function DecisionCard({
   layout,
   navigation,
   showInlineDecisionButtons,
+  autoShowHtml = false,
   onRelay,
   onOpenClient,
   onWake,
@@ -274,6 +276,7 @@ export function DecisionCard({
   layout: PluginHostProps["layout"];
   navigation: PluginScreenProps["navigation"];
   showInlineDecisionButtons: boolean;
+  autoShowHtml?: boolean;
   onRelay: (target: RelayTarget) => void;
   onOpenClient?: (slug: string) => void;
   onWake: (item: DeskItem) => void;
@@ -282,14 +285,19 @@ export function DecisionCard({
 }) {
   const toast = useToast();
   const [sourceOpen, setSourceOpen] = useState(false);
-  const [peekOpen, setPeekOpen] = useState(false);
+  const [emailPreviewOpen, setEmailPreviewOpen] = useState(false);
+  const [draftAsHtml, setDraftAsHtml] = useState(false);
+  const [chatMode, setChatMode] = useState<"closed" | "peek" | "live">("closed");
 
   useEffect(() => {
-    setPeekOpen(false);
+    setChatMode("closed");
     setSourceOpen(false);
-  }, [item.id]);
+    setEmailPreviewOpen(Boolean(autoShowHtml && item.sourceBodyHtml && !item.draft));
+    setDraftAsHtml(Boolean(autoShowHtml && item.draftHtml));
+  }, [item.id, autoShowHtml, item.sourceBodyHtml, item.draft, item.draftHtml]);
 
   const canEmbedChat = typeof AgentChat === "function" && Boolean(item.agentId);
+  const canExternalLink = typeof ExternalLink === "function";
   const pillColor = handedOffLabel
     ? theme.colors.statusSuccess
     : bucketColor(item.bucket, item.overdue, theme);
@@ -298,6 +306,21 @@ export function DecisionCard({
     : item.overdue
       ? `${bucketLabel(item.bucket)} · ${item.overdueDays}d late`
       : bucketLabel(item.bucket);
+
+  const makeTarget = (action: RelayAction): RelayTarget => ({
+    action,
+    itemId: item.id,
+    clientName: item.clientName,
+    clientSlug: item.clientSlug,
+    title: item.title,
+    draft: item.draft,
+    account: item.sourceAccount,
+    threadId: item.sourceThreadId,
+    draftId: item.draftId,
+    agentId: item.agentId,
+    channel: item.draftChannel ?? item.trackedChannel,
+    hasDraft: Boolean(item.draft),
+  });
 
   function openThread() {
     if (!item.agentId) return;
@@ -400,33 +423,148 @@ export function DecisionCard({
           </Text>
         ) : null}
 
-        {/* Word-for-word outgoing draft */}
+        {/* Word-for-word outgoing draft (plain or sandboxed HtmlFrame) */}
         {item.draft ? (
           <View
             style={{
               backgroundColor: theme.colors.surface0,
               borderRadius: 12,
               borderWidth: 1,
-              borderColor: theme.colors.border,
+              borderColor:
+                item.hygieneIssues.length > 0 ? theme.colors.statusWarning : theme.colors.border,
               padding: 14,
-              gap: 6,
+              gap: 8,
             }}
           >
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
-              Word-for-word draft
-              {item.draftChannel ? ` · ${item.draftChannel}` : ""}
-              {item.draftRecipient ? ` to ${item.draftRecipient}` : ""}
-            </Text>
-            <Text
-              selectable
+            <View
               style={{
-                color: theme.colors.foreground,
-                fontSize: 16,
-                lineHeight: 24,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                flexWrap: "wrap",
               }}
             >
-              {item.draft}
-            </Text>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
+                Word-for-word draft
+                {item.draftChannel ? ` · ${item.draftChannel}` : ""}
+                {item.draftRecipient ? ` to ${item.draftRecipient}` : ""}
+              </Text>
+              {item.draftHtml ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Toggle draft HTML preview"
+                  onPress={() => setDraftAsHtml((v) => !v)}
+                  style={{
+                    paddingHorizontal: 8,
+                    paddingVertical: 4,
+                    borderRadius: 8,
+                    backgroundColor: theme.colors.surface2,
+                  }}
+                >
+                  <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+                    {draftAsHtml ? "Plain text" : "HTML view"}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            {item.hygieneIssues.length > 0 ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Icon name="AlertTriangle" size={14} color={theme.colors.statusWarning} />
+                <Text style={{ color: theme.colors.statusWarning, fontSize: 13, fontWeight: "500" }}>
+                  Draft check: {item.hygieneIssues.join(" · ")}
+                </Text>
+              </View>
+            ) : null}
+
+            {draftAsHtml && item.draftHtml ? (
+              <DeskHtmlView
+                html={item.draftHtml}
+                fallbackText={item.draft}
+                theme={theme}
+                maxHeight={340}
+              />
+            ) : (
+              <Text
+                selectable
+                style={{
+                  color: theme.colors.foreground,
+                  fontSize: 16,
+                  lineHeight: 24,
+                }}
+              >
+                {item.draft}
+              </Text>
+            )}
+          </View>
+        ) : null}
+
+        {/* High-signal preview links (placed below draft so draft leads above the fold on mobile) */}
+        {item.previewUrls.length > 0 ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {item.previewUrls.slice(0, 3).map((url) => {
+              const label = url.replace(/^https?:\/\/(www\.)?/i, "").slice(0, 34);
+              if (canExternalLink) {
+                return (
+                  <ExternalLink key={url} href={url} accessibilityLabel={`Open ${label}`}>
+                    <Text
+                      numberOfLines={1}
+                      style={{ color: theme.colors.accent, fontSize: 14, fontWeight: "600" }}
+                    >
+                      {label}
+                    </Text>
+                  </ExternalLink>
+                );
+              }
+              return (
+                <Text key={url} selectable style={{ color: theme.colors.accent, fontSize: 13 }}>
+                  {url}
+                </Text>
+              );
+            })}
+          </View>
+        ) : null}
+
+        {/* Inline source email / message preview (sandboxed HtmlFrame) */}
+        {item.sourceBodyHtml || item.sourceBodyText ? (
+          <View style={{ gap: 8 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Toggle source email preview"
+              onPress={() => setEmailPreviewOpen((v) => !v)}
+              style={{
+                minHeight: 44,
+                paddingHorizontal: 12,
+                borderRadius: 10,
+                backgroundColor: theme.colors.surface2,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Icon name="Mail" size={15} color={theme.colors.foregroundMuted} />
+                <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>
+                  {emailPreviewOpen ? "Hide source email" : "Read source email inline"}
+                </Text>
+              </View>
+              <Icon
+                name={emailPreviewOpen ? "ChevronUp" : "ChevronDown"}
+                size={16}
+                color={theme.colors.foregroundMuted}
+              />
+            </Pressable>
+            {emailPreviewOpen ? (
+              <DeskHtmlView
+                html={item.sourceBodyHtml}
+                fallbackText={item.sourceBodyText ?? item.refresher}
+                theme={theme}
+                maxHeight={380}
+              />
+            ) : null}
           </View>
         ) : null}
 
@@ -434,52 +572,28 @@ export function DecisionCard({
         {showInlineDecisionButtons && item.bucket === "needs-you" ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 2 }}>
             <DeskButton
-              label="Approve"
+              label={item.draft ? "Approve & send..." : "Approve"}
               icon="Check"
               primary
               theme={theme}
-              onPress={() =>
-                onRelay({
-                  action: "approve",
-                  itemId: item.id,
-                  clientName: item.clientName,
-                  title: item.title,
-                  draft: item.draft,
-                })
-              }
+              onPress={() => onRelay(makeTarget(item.draft ? "approve_close" : "approve"))}
             />
             <DeskButton
               label="Edit"
               icon="Pencil"
               theme={theme}
-              onPress={() =>
-                onRelay({
-                  action: "edit",
-                  itemId: item.id,
-                  clientName: item.clientName,
-                  title: item.title,
-                  draft: item.draft,
-                })
-              }
+              onPress={() => onRelay(makeTarget("edit"))}
             />
             <DeskButton
               label="Dismiss"
               icon="X"
               theme={theme}
-              onPress={() =>
-                onRelay({
-                  action: "dismiss",
-                  itemId: item.id,
-                  clientName: item.clientName,
-                  title: item.title,
-                  draft: item.draft,
-                })
-              }
+              onPress={() => onRelay(makeTarget("dismiss"))}
             />
           </View>
         ) : null}
 
-        {/* Thread & utility controls */}
+        {/* Thread & embedded conversation controls */}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {item.canOpenThread ? (
             <DeskButton
@@ -493,10 +607,10 @@ export function DecisionCard({
 
           {canEmbedChat ? (
             <DeskButton
-              label={peekOpen ? "Hide peek" : "Peek chat"}
+              label={chatMode === "live" ? "Hide chat" : "Live chat"}
               icon="MessageSquare"
               theme={theme}
-              onPress={() => setPeekOpen((v) => !v)}
+              onPress={() => setChatMode((m) => (m === "live" ? "closed" : "live"))}
             />
           ) : null}
 
@@ -541,19 +655,57 @@ export function DecisionCard({
           ) : null}
         </View>
 
-        {/* Read-only embedded AgentChat peek */}
-        {peekOpen && canEmbedChat && item.agentId ? (
-          <View
-            style={{
-              height: layout.compact ? 320 : 380,
-              borderRadius: 12,
-              borderWidth: 1,
-              borderColor: theme.colors.border,
-              backgroundColor: theme.colors.surface0,
-              overflow: "hidden",
-            }}
-          >
-            <AgentChat agentId={item.agentId} hostId={hostId} composer={false} />
+        {/* Embedded Paseo AgentChat (live interactive steering or read-only peek) */}
+        {chatMode !== "closed" && canEmbedChat && item.agentId ? (
+          <View style={{ gap: 6 }}>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
+                {chatMode === "live"
+                  ? "Embedded conversation (live steer)"
+                  : "Embedded conversation (read-only peek)"}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Toggle read-only vs live chat"
+                onPress={() => setChatMode((m) => (m === "live" ? "peek" : "live"))}
+                style={{
+                  paddingHorizontal: 8,
+                  paddingVertical: 4,
+                  borderRadius: 8,
+                  backgroundColor: theme.colors.surface2,
+                }}
+              >
+                <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+                  {chatMode === "live" ? "Read-only" : "Enable composer"}
+                </Text>
+              </Pressable>
+            </View>
+            <View
+              style={{
+                height: layout.compact ? 360 : 420,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                backgroundColor: theme.colors.surface0,
+                overflow: "hidden",
+              }}
+            >
+              <AgentChat
+                agentId={item.agentId}
+                hostId={hostId}
+                composer={
+                  chatMode === "live"
+                    ? { controls: "none", placeholder: "Steer this thread directly..." }
+                    : false
+                }
+              />
+            </View>
           </View>
         ) : null}
 
@@ -594,6 +746,12 @@ export function DecisionCard({
                 <Text selectable style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
                   Thread: {item.agentShortId} ({item.agentStatus ?? "active"})
                   {item.provider ? ` · ${item.provider}` : ""}
+                </Text>
+              ) : null}
+              {item.sourceThreadId ? (
+                <Text selectable style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
+                  Source thread: {item.sourceThreadId}
+                  {item.sourceAccount ? ` (${item.sourceAccount})` : ""}
                 </Text>
               ) : null}
               {item.loopId ? (
@@ -722,8 +880,10 @@ export function CalendarProposalCard({
               action: "approve",
               itemId: proposal.id,
               clientName: proposal.clientName,
+              clientSlug: proposal.clientSlug,
               title: `Calendar: ${proposal.title}${proposal.proposedTime ? ` (${proposal.proposedTime})` : ""}`,
               draft: null,
+              channel: "calendar",
             })
           }
         />
@@ -736,8 +896,12 @@ export function CalendarProposalCard({
               action: "edit",
               itemId: proposal.id,
               clientName: proposal.clientName,
+              clientSlug: proposal.clientSlug,
               title: `Calendar: ${proposal.title}`,
-              draft: proposal.proposedTime ? `Propose alternate time instead of ${proposal.proposedTime}` : null,
+              draft: proposal.proposedTime
+                ? `Propose alternate time instead of ${proposal.proposedTime}`
+                : null,
+              channel: "calendar",
             })
           }
         />
@@ -750,8 +914,10 @@ export function CalendarProposalCard({
               action: "dismiss",
               itemId: proposal.id,
               clientName: proposal.clientName,
+              clientSlug: proposal.clientSlug,
               title: `Calendar: ${proposal.title}`,
               draft: null,
+              channel: "calendar",
             })
           }
         />
@@ -767,6 +933,9 @@ export function BriefSummaryCard({
   brief: BriefCard;
   theme: PluginHostProps["theme"];
 }) {
+  const canRenderMarkdown = typeof Markdown === "function";
+  const markdownBody = brief.bullets.map((b) => `- ${b}`).join("\n");
+
   return (
     <View
       style={{
@@ -778,136 +947,210 @@ export function BriefSummaryCard({
         gap: 10,
       }}
     >
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 10,
-        }}
-      >
-        <Text style={{ color: theme.colors.foreground, fontSize: 19, fontWeight: "600" }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        <Text style={{ color: theme.colors.foreground, fontSize: 18, fontWeight: "600" }}>
           {brief.title}
         </Text>
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
           {formatRelativeAge(brief.generatedAt)}
         </Text>
       </View>
+
       {brief.headline ? (
-        <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "500", lineHeight: 23 }}>
+        <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "500", lineHeight: 22 }}>
           {brief.headline}
         </Text>
       ) : null}
-      <View style={{ gap: 8, paddingTop: 2 }}>
-        {brief.bullets.map((line, i) => (
-          <Text
-            key={`${brief.id}-${i}`}
-            selectable
-            style={{ color: theme.colors.foregroundMuted, fontSize: 16, lineHeight: 23 }}
-          >
-            · {line}
-          </Text>
-        ))}
-      </View>
+
+      {brief.bodyHtml ? (
+        <DeskHtmlView
+          html={brief.bodyHtml}
+          fallbackText={markdownBody || brief.headline}
+          theme={theme}
+          maxHeight={380}
+        />
+      ) : canRenderMarkdown && markdownBody ? (
+        <Markdown>{markdownBody}</Markdown>
+      ) : (
+        <View style={{ gap: 8, paddingTop: 2 }}>
+          {brief.bullets.map((b, idx) => (
+            <Text
+              key={`${brief.id}-${idx}`}
+              style={{ color: theme.colors.foregroundMuted, fontSize: 16, lineHeight: 23 }}
+            >
+              · {b}
+            </Text>
+          ))}
+        </View>
+      )}
     </View>
   );
 }
 
-const DISMISS_REASONS = ["Already handled", "Not relevant", "Snooze until tomorrow", "Wrong context"];
-
+/**
+ * Cross-platform relay sheet (renders as native bottom sheet on iOS/Android, dialog on desktop).
+ * Supports Approve & Close vs Approve & Wait on Reply, Edit, Dismiss, and Draft Reply.
+ * Posts ONLY to the configured orchestrator agent.
+ */
 export function RelaySheetModal({
   target,
   orchestratorName,
-  sending,
   theme,
+  sending,
   onClose,
-  onSend,
+  onSubmit,
 }: {
   target: RelayTarget | null;
   orchestratorName: string | null;
-  sending: boolean;
   theme: PluginHostProps["theme"];
+  sending: boolean;
   onClose: () => void;
-  onSend: (payload: {
-    action: RelayAction;
-    itemId: string;
-    clientName: string;
-    title: string;
-    customMessage: string;
-  }) => void;
+  onSubmit: (payload: RelayPayload) => Promise<void>;
 }) {
-  const [message, setMessage] = useState("");
+  const [selectedAction, setSelectedAction] = useState<RelayAction>("approve");
+  const [messageText, setMessageText] = useState("");
+
+  function buildMessage(t: RelayTarget, action: RelayAction): string {
+    const headerParts = [
+      `[Decision Desk] ${action.toUpperCase()}`,
+      `Client: ${t.clientName}`,
+      `Ref: ${t.itemId}`,
+    ];
+    if (t.channel) headerParts.push(`Channel: ${t.channel}`);
+    if (t.account) headerParts.push(`Account: ${t.account}`);
+    if (t.threadId) headerParts.push(`Thread: ${t.threadId}`);
+    if (t.draftId) headerParts.push(`Draft: ${t.draftId}`);
+    if (t.agentId) headerParts.push(`Agent: ${t.agentId}`);
+
+    const head = `${headerParts.join(" | ")}\nItem: ${t.title}`;
+    if (action === "approve_close") {
+      return `${head}\nInstruction: Approved. Send the staged draft via the standard approval flow, close thread, and archive worker.`;
+    }
+    if (action === "approve_wait") {
+      return `${head}\nInstruction: Approved. Send the staged draft via the standard approval flow and mark waiting on reply.`;
+    }
+    if (action === "approve") {
+      return `${head}\nInstruction: Approved. Proceed through the standard approval flow.`;
+    }
+    if (action === "edit") {
+      return `${head}\nRequested edit:\n${t.draft ?? "Adjust wording before sending:"}`;
+    }
+    if (action === "draft_reply") {
+      return `${head}\nDraft reply request:\nComplete doable reversible prep first and stage a word-for-word outgoing draft for approval.`;
+    }
+    return `${head}\nDismiss reason: Not needed / already handled.`;
+  }
 
   useEffect(() => {
     if (!target) return;
-    const verb = target.action.toUpperCase();
-    const header = `[Decision Desk] ${verb} | Client: ${target.clientName} | Ref: ${target.itemId}\nItem: ${target.title}`;
-    if (target.action === "approve") {
-      setMessage(
-        `${header}\nInstruction: Approved via Decision Desk. Proceed through the standard approval flow.`,
-      );
-    } else if (target.action === "edit") {
-      setMessage(
-        target.draft
-          ? `${header}\nUpdated draft:\n${target.draft}`
-          : `${header}\nEdit instructions:\n`,
-      );
-    } else {
-      setMessage(`${header}\nDismiss reason: Already handled`);
-    }
+    setSelectedAction(target.action);
+    setMessageText(buildMessage(target, target.action));
   }, [target]);
 
-  const title =
-    target?.action === "approve"
-      ? "Approve via orchestrator"
-      : target?.action === "edit"
+  const isApproveMode =
+    selectedAction === "approve" ||
+    selectedAction === "approve_close" ||
+    selectedAction === "approve_wait";
+
+  const heading = !target
+    ? ""
+    : isApproveMode
+      ? "Approve & relay to orchestrator"
+      : selectedAction === "edit"
         ? "Edit & relay to orchestrator"
-        : "Dismiss via orchestrator";
+        : selectedAction === "draft_reply"
+          ? "Request draft reply"
+          : "Dismiss & notify orchestrator";
 
   return (
     <Modal
-      title={title}
-      icon={<Icon name="Send" size={18} color={theme.colors.accent} />}
       open={Boolean(target)}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
+      title={heading}
+      icon={<Icon name="Send" size={16} color={theme.colors.accent} />}
     >
       <Modal.Content>
         {target ? (
           <View style={{ gap: 14 }}>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 15, lineHeight: 21 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 15, lineHeight: 22 }}>
               Posts only to {orchestratorName ?? "your orchestrator agent"}. Never sends email,
               WhatsApp, or calendar invites directly.
             </Text>
 
-            {target.action === "dismiss" ? (
+            {/* Approval mode selector for staged drafts (Close vs Wait on reply) */}
+            {isApproveMode && target.hasDraft ? (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {DISMISS_REASONS.map((reason) => (
-                  <DeskButton
-                    key={reason}
-                    label={reason}
-                    theme={theme}
-                    onPress={() =>
-                      setMessage((prev) =>
-                        prev.includes("Dismiss reason:")
-                          ? prev.replace(/Dismiss reason:.*/, `Dismiss reason: ${reason}`)
-                          : `${prev}\nDismiss reason: ${reason}`,
-                      )
-                    }
-                  />
-                ))}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Send and archive"
+                  onPress={() => {
+                    setSelectedAction("approve_close");
+                    setMessageText(buildMessage(target, "approve_close"));
+                  }}
+                  style={{
+                    minHeight: 44,
+                    paddingHorizontal: 14,
+                    borderRadius: 10,
+                    justifyContent: "center",
+                    backgroundColor:
+                      selectedAction === "approve_close" ? theme.colors.accent : theme.colors.surface2,
+                    borderWidth: 1,
+                    borderColor:
+                      selectedAction === "approve_close" ? theme.colors.accent : theme.colors.border,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: selectedAction === "approve_close" ? "#FFFFFF" : theme.colors.foreground,
+                      fontSize: 14,
+                      fontWeight: "600",
+                    }}
+                  >
+                    Send &amp; archive
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Send and wait on reply"
+                  onPress={() => {
+                    setSelectedAction("approve_wait");
+                    setMessageText(buildMessage(target, "approve_wait"));
+                  }}
+                  style={{
+                    minHeight: 44,
+                    paddingHorizontal: 14,
+                    borderRadius: 10,
+                    justifyContent: "center",
+                    backgroundColor:
+                      selectedAction === "approve_wait" ? theme.colors.accent : theme.colors.surface2,
+                    borderWidth: 1,
+                    borderColor:
+                      selectedAction === "approve_wait" ? theme.colors.accent : theme.colors.border,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: selectedAction === "approve_wait" ? "#FFFFFF" : theme.colors.foreground,
+                      fontSize: 14,
+                      fontWeight: "600",
+                    }}
+                  >
+                    Send &amp; wait on reply
+                  </Text>
+                </Pressable>
               </View>
             ) : null}
 
             <TextInput
               multiline
-              value={message}
-              onChangeText={setMessage}
-              placeholder="Message for orchestrator..."
+              value={messageText}
+              onChangeText={setMessageText}
+              placeholder="Message to orchestrator..."
               placeholderTextColor={theme.colors.foregroundMuted}
               style={{
-                minHeight: 120,
+                minHeight: 132,
                 padding: 12,
                 borderRadius: 12,
                 borderWidth: 1,
@@ -921,22 +1164,28 @@ export function RelaySheetModal({
             />
 
             <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 10 }}>
-              <DeskButton label="Cancel" theme={theme} onPress={onClose} />
+              <DeskButton label="Cancel" theme={theme} onPress={onClose} disabled={sending} />
               <DeskButton
-                label={sending ? "Sending..." : `Send to ${orchestratorName ?? "Orchestrator"}`}
+                label={sending ? "Sending..." : `Send to ${orchestratorName ?? "orchestrator"}`}
                 icon="Send"
                 primary
-                disabled={sending || !message.trim()}
+                disabled={sending || !messageText.trim()}
                 theme={theme}
-                onPress={() =>
-                  onSend({
-                    action: target.action,
+                onPress={() => {
+                  void onSubmit({
+                    action: selectedAction,
                     itemId: target.itemId,
                     clientName: target.clientName,
+                    clientSlug: target.clientSlug,
                     title: target.title,
-                    customMessage: message.trim(),
-                  })
-                }
+                    customMessage: messageText.trim(),
+                    account: target.account ?? undefined,
+                    threadId: target.threadId ?? undefined,
+                    draftId: target.draftId ?? undefined,
+                    agentId: target.agentId ?? undefined,
+                    channel: target.channel ?? undefined,
+                  });
+                }}
               />
             </View>
           </View>
@@ -946,47 +1195,344 @@ export function RelaySheetModal({
   );
 }
 
+/**
+ * Start a new top-level agent task directly from Decision Desk (blank idea or prefilled from an email/client).
+ * Relays cleanly to the orchestrator so standard workspace routing & guardrails apply.
+ */
+export interface StartTaskSeed {
+  clientName?: string;
+  clientSlug?: string;
+  title?: string;
+  note?: string;
+  account?: string | null;
+  threadId?: string | null;
+  channel?: string | null;
+  itemId?: string;
+}
+
+export function StartTaskModal({
+  seed,
+  clients,
+  orchestratorName,
+  theme,
+  sending,
+  onClose,
+  onSubmit,
+}: {
+  seed: StartTaskSeed | null;
+  clients: readonly ClientSummary[];
+  orchestratorName: string | null;
+  theme: PluginHostProps["theme"];
+  sending: boolean;
+  onClose: () => void;
+  onSubmit: (payload: RelayPayload) => Promise<void>;
+}) {
+  const [clientName, setClientName] = useState("");
+  const [title, setTitle] = useState("");
+  const [instructions, setInstructions] = useState("");
+  const [routingHint, setRoutingHint] = useState<"default" | "visual" | "deep">("default");
+
+  useEffect(() => {
+    if (!seed) return;
+    setClientName(seed.clientName ?? clients[0]?.name ?? "Workspace");
+    setTitle(seed.title ?? "");
+    setInstructions(seed.note ?? "");
+    setRoutingHint("default");
+  }, [seed, clients]);
+
+  const hintLabel =
+    routingHint === "visual"
+      ? "Visual / design routing"
+      : routingHint === "deep"
+        ? "Deep reasoning routing"
+        : "Default work agent routing";
+
+  return (
+    <Modal
+      open={Boolean(seed)}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title="Start task in Paseo"
+      icon={<Icon name="Sparkles" size={16} color={theme.colors.accent} />}
+    >
+      <Modal.Content>
+        {seed ? (
+          <View style={{ gap: 12 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 15, lineHeight: 22 }}>
+              Relays a structured launch request to {orchestratorName ?? "your orchestrator"} to open a
+              top-level work agent in the right project workspace.
+            </Text>
+
+            {clients.length > 0 ? (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {clients
+                  .filter(
+                    (c, idx, arr) =>
+                      arr.findIndex((x) => x.name.toLowerCase() === c.name.toLowerCase()) === idx,
+                  )
+                  .slice(0, 6)
+                  .map((c) => {
+                  const active = clientName.toLowerCase() === c.name.toLowerCase();
+                  return (
+                    <Pressable
+                      key={c.slug}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Select client ${c.name}`}
+                      onPress={() => setClientName(c.name)}
+                      style={{
+                        minHeight: 38,
+                        paddingHorizontal: 11,
+                        borderRadius: 999,
+                        justifyContent: "center",
+                        backgroundColor: active ? theme.colors.accent : theme.colors.surface2,
+                        borderWidth: 1,
+                        borderColor: active ? theme.colors.accent : theme.colors.border,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: active ? "#FFFFFF" : theme.colors.foreground,
+                          fontSize: 13,
+                          fontWeight: "600",
+                        }}
+                      >
+                        {c.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+
+            <TextInput
+              value={clientName}
+              onChangeText={setClientName}
+              placeholder="Client or project name"
+              placeholderTextColor={theme.colors.foregroundMuted}
+              style={{
+                minHeight: 44,
+                paddingHorizontal: 12,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                backgroundColor: theme.colors.surface0,
+                color: theme.colors.foreground,
+                fontSize: 16,
+              }}
+            />
+
+            <TextInput
+              value={title}
+              onChangeText={setTitle}
+              placeholder="Task title (short)"
+              placeholderTextColor={theme.colors.foregroundMuted}
+              style={{
+                minHeight: 44,
+                paddingHorizontal: 12,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                backgroundColor: theme.colors.surface0,
+                color: theme.colors.foreground,
+                fontSize: 16,
+              }}
+            />
+
+            <TextInput
+              multiline
+              value={instructions}
+              onChangeText={setInstructions}
+              placeholder="What should the agent do? (Do reversible work first, draft reply, share preview...)"
+              placeholderTextColor={theme.colors.foregroundMuted}
+              style={{
+                minHeight: 104,
+                padding: 12,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                backgroundColor: theme.colors.surface0,
+                color: theme.colors.foreground,
+                fontSize: 16,
+                lineHeight: 22,
+                textAlignVertical: "top",
+              }}
+            />
+
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {(
+                [
+                  ["default", "Standard"],
+                  ["visual", "Visual / UI"],
+                  ["deep", "Deep reasoning"],
+                ] as const
+              ).map(([key, label]) => {
+                const active = routingHint === key;
+                return (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Routing preset ${label}`}
+                    onPress={() => setRoutingHint(key)}
+                    style={{
+                      minHeight: 38,
+                      paddingHorizontal: 11,
+                      borderRadius: 9,
+                      justifyContent: "center",
+                      backgroundColor: active ? theme.colors.accent : theme.colors.surface2,
+                      borderWidth: 1,
+                      borderColor: active ? theme.colors.accent : theme.colors.border,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: active ? "#FFFFFF" : theme.colors.foreground,
+                        fontSize: 13,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 10, paddingTop: 4 }}>
+              <DeskButton label="Cancel" theme={theme} onPress={onClose} disabled={sending} />
+              <DeskButton
+                label={sending ? "Starting..." : "Launch via orchestrator"}
+                icon="Sparkles"
+                primary
+                disabled={sending || (!title.trim() && !instructions.trim())}
+                theme={theme}
+                onPress={() => {
+                  void onSubmit({
+                    action: "start_task",
+                    itemId: seed.itemId ?? `new-task:${Date.now()}`,
+                    clientName: clientName.trim() || "Workspace",
+                    clientSlug: seed.clientSlug,
+                    title: title.trim() || instructions.trim().slice(0, 72),
+                    note: instructions.trim() || title.trim(),
+                    account: seed.account ?? undefined,
+                    threadId: seed.threadId ?? undefined,
+                    channel: seed.channel ?? undefined,
+                    modelHint: hintLabel,
+                  });
+                }}
+              />
+            </View>
+          </View>
+        ) : null}
+      </Modal.Content>
+    </Modal>
+  );
+}
+
+/**
+ * Live embedded Orchestrator conversation inside a cross-platform Modal sheet.
+ */
+export function OrchestratorChatModal({
+  open,
+  orchestratorId,
+  orchestratorName,
+  hostId,
+  theme,
+  layout,
+  onClose,
+}: {
+  open: boolean;
+  orchestratorId: string | null;
+  orchestratorName: string | null;
+  hostId: string;
+  theme: PluginHostProps["theme"];
+  layout: PluginHostProps["layout"];
+  onClose: () => void;
+}) {
+  const canEmbed = typeof AgentChat === "function" && Boolean(orchestratorId);
+
+  return (
+    <Modal
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      title={orchestratorName ?? "Orchestrator chat"}
+      icon={<Icon name="MessageSquare" size={16} color={theme.colors.accent} />}
+    >
+      <Modal.Content scrollable={false}>
+        {canEmbed && orchestratorId ? (
+          <View
+            style={{
+              height: layout.compact ? 480 : 540,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+              backgroundColor: theme.colors.surface0,
+              overflow: "hidden",
+            }}
+          >
+            <AgentChat
+              agentId={orchestratorId}
+              hostId={hostId}
+              composer={{
+                controls: "none",
+                placeholder: `Message ${orchestratorName ?? "orchestrator"}...`,
+              }}
+            />
+          </View>
+        ) : (
+          <View style={{ padding: 16 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 16 }}>
+              No active orchestrator agent found on this host.
+            </Text>
+          </View>
+        )}
+      </Modal.Content>
+    </Modal>
+  );
+}
+
 export function ArchiveConfirmModal({
   item,
   theme,
   archiving,
-  onCancel,
+  onClose,
   onConfirm,
 }: {
   item: DeskItem | null;
   theme: PluginHostProps["theme"];
   archiving: boolean;
-  onCancel: () => void;
-  onConfirm: (item: DeskItem) => void;
+  onClose: () => void;
+  onConfirm: (item: DeskItem) => Promise<void>;
 }) {
   return (
     <Modal
-      title="Archive Paseo thread?"
-      icon={<Icon name="Archive" size={18} color={theme.colors.statusWarning} />}
       open={Boolean(item)}
       onOpenChange={(open) => {
-        if (!open) onCancel();
+        if (!open) onClose();
       }}
+      title="Archive Paseo thread?"
+      icon={<Icon name="Archive" size={16} color={theme.colors.statusDanger} />}
     >
       <Modal.Content>
         {item ? (
-          <View style={{ gap: 16 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600" }}>
-              {item.title}
+          <View style={{ gap: 14 }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: 16, lineHeight: 23 }}>
+              Archive "{item.title}" ({item.clientName})?
             </Text>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 15, lineHeight: 22 }}>
-              Archives only the Paseo thread ({item.agentShortId}). Email, WhatsApp, and local
-              files are never changed.
+              This archives only the Paseo agent. Gmail, WhatsApp, and open-loops stay untouched.
             </Text>
             <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 10 }}>
-              <DeskButton label="Cancel" theme={theme} onPress={onCancel} />
+              <DeskButton label="Cancel" theme={theme} onPress={onClose} disabled={archiving} />
               <DeskButton
                 label={archiving ? "Archiving..." : "Confirm archive"}
                 icon="Archive"
-                primary
+                danger
                 disabled={archiving}
                 theme={theme}
-                onPress={() => onConfirm(item)}
+                onPress={() => void onConfirm(item)}
               />
             </View>
           </View>

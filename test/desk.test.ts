@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildDeskSnapshot } from "../server/aggregator";
 import type { DeskRuntimeConfig } from "../server/config";
+import { checkDraftHygiene, sanitizeEmailHtml } from "../server/html-sanitize";
 import {
   parseBriefsJsonOrMarkdown,
   parseExplicitDecisionsJson,
+  parseGmailTriageLogJson,
+  parseInboxFeedJson,
   parseOpenLoopsMarkdown,
   parseQueueItemsJson,
   parseRoutesYaml,
@@ -21,20 +24,42 @@ const SAMPLE_CONFIG: DeskRuntimeConfig = {
   stateJsonPath: null,
   routesYamlPath: null,
   decisionsJsonPath: null,
+  inboxFeedPath: null,
+  gmailTriageLogPath: null,
   proactiveQueuePath: null,
   calendarProposalsPath: null,
   campaignRadarPath: null,
   briefsPath: null,
   collectorHealthPath: null,
+  refreshCommand: null,
   clientAliases: {
     nw: { slug: "northwind", name: "Northwind Studio", monogram: "NW" },
     harbor: { slug: "harbor", name: "Harbor Civic", monogram: "HC" },
   },
   hiddenClients: ["private-vault"],
   privacyBlockPatterns: ["confidential-medical"],
+  hygieneChecks: {
+    blockEmDash: true,
+    blockEmoji: true,
+    lowercaseTerms: ["northwind"],
+  },
 };
 
-test("parsers handle open-loops, tracked state, explicit decisions, calendar proposals, and briefs", () => {
+test("HTML sanitizer strips scripts, handlers, and remote tracking pixels; hygiene detects em dashes", () => {
+  const dirty =
+    '<p onclick="alert(1)">Hello <strong>Priya</strong></p><script>evil()</script><img src="https://track.example.com/px.gif" width="1"/>';
+  const clean = sanitizeEmailHtml(dirty);
+  assert.ok(clean);
+  assert.equal(clean.includes("<script"), false);
+  assert.equal(clean.includes("onclick"), false);
+  assert.equal(clean.includes("track.example.com"), false);
+  assert.ok(clean.includes("<strong>Priya</strong>"));
+
+  const issues = checkDraftHygiene("Hi Priya \u2014 from Northwind!", SAMPLE_CONFIG.hygieneChecks);
+  assert.equal(issues.length, 2);
+});
+
+test("parsers handle open-loops, tracked state, inbox feed, triage log, decisions, calendar, and briefs", () => {
   const loops = parseOpenLoopsMarkdown(
     [
       "| ID | State | Owner | Due | Paseo ID | Source | Summary |",
@@ -56,6 +81,63 @@ test("parsers handle open-loops, tracked state, explicit decisions, calendar pro
   );
   assert.equal(states.length, 2);
   assert.equal(states[0].channel, "gmail");
+
+  const inbox = parseInboxFeedJson(
+    JSON.stringify({
+      messages: [
+        {
+          id: "gmail:maya@example.com:thread001",
+          channel: "gmail",
+          account: "maya@example.com",
+          threadId: "thread001",
+          client: "nw",
+          fromName: "Priya Patel",
+          fromAddress: "priya@northwind.example",
+          subject: "Friday showcase launch",
+          snippet: "Can we launch Friday at 10 AM?",
+          bodyText: "Hi Maya, can we launch Friday at 10 AM?",
+          bodyHtml: "<p>Hi Maya, can we launch Friday at 10 AM?</p>",
+          bucket: "client_request",
+          urgency: "high",
+          draft: {
+            id: "draft-1",
+            to: "priya@northwind.example",
+            subject: "Re: Friday showcase launch",
+            bodyText: "Hi Priya, Friday at 10 AM works well.",
+            bodyHtml: "<p>Hi Priya, Friday at 10 AM works well.</p>",
+          },
+        },
+      ],
+    }),
+  );
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0].draft?.id, "draft-1");
+  assert.ok(inbox[0].bodyHtml?.includes("Friday at 10 AM"));
+
+  const triage = parseGmailTriageLogJson(
+    JSON.stringify({
+      entries: [
+        {
+          account: "maya@example.com",
+          thread_id: "t-noise",
+          bucket: "noise",
+          from: "promo@example.com",
+          subject: "Sale!",
+          summary: "Promo",
+        },
+        {
+          account: "maya@example.com",
+          thread_id: "t-real",
+          bucket: "reply_needed",
+          from: "Jordan <jordan@harbor.example>",
+          subject: "Board deck slides",
+          summary: "Jordan asked for updated slide 4.",
+        },
+      ],
+    }),
+  );
+  assert.equal(triage.length, 1);
+  assert.equal(triage[0].fromName, "Jordan");
 
   const decisions = parseExplicitDecisionsJson(
     JSON.stringify({
@@ -104,12 +186,50 @@ test("parsers handle open-loops, tracked state, explicit decisions, calendar pro
   assert.equal(briefs[0].bullets.length, 2);
 });
 
-test("buildDeskSnapshot aggregates decisions, calendar holds, briefs, filters hidden items, and finds orchestrator", () => {
+test("buildDeskSnapshot aggregates unified inbox, enriches drafts, filters hidden items, and exposes orchestratorId", () => {
   const routes = parseRoutesYaml(`
 routes:
   - client: nw
     project: /workspace/northwind
 `);
+
+  const inboxMessages = parseInboxFeedJson(
+    JSON.stringify({
+      messages: [
+        {
+          id: "gmail:maya@example.com:thr-nw-1",
+          channel: "gmail",
+          account: "maya@example.com",
+          threadId: "thr-nw-1",
+          client: "nw",
+          fromName: "Priya",
+          fromAddress: "priya@northwind.example",
+          subject: "Speaker photo crops",
+          snippet: "Please confirm the final crops.",
+          bodyText: "Please confirm the final crops.",
+          bodyHtml: "<p>Please confirm the final crops.</p>",
+          bucket: "client_request",
+          urgency: "high",
+          draft: {
+            id: "r-draft-99",
+            to: "priya@northwind.example",
+            subject: "Re: Speaker photo crops",
+            bodyText: "Hi Priya, crops are ready here: https://preview.example.com/crops",
+            bodyHtml: "<p>Hi Priya, crops are ready.</p>",
+          },
+        },
+        {
+          id: "gmail:maya@example.com:thr-priv",
+          channel: "gmail",
+          client: "private-vault",
+          fromName: "Clinic",
+          subject: "Private confidential-medical visit",
+          bodyText: "Should be filtered out",
+          bucket: "urgent",
+        },
+      ],
+    }),
+  );
 
   const snapshot = buildDeskSnapshot({
     config: SAMPLE_CONFIG,
@@ -134,7 +254,7 @@ routes:
         id: "agent-run-1",
         workspaceId: "wks-nw",
         title: "Northwind: speaker photo crops",
-        status: "running",
+        status: "idle",
         cwd: "/workspace/northwind",
         provider: "pi/demo",
         createdAt: "2026-12-11T09:00:00Z",
@@ -144,7 +264,7 @@ routes:
         background: false,
         requiresAttention: false,
         attentionReason: null,
-        labels: { client: "nw" },
+        labels: { client: "nw", thread: "thr-nw-1" },
       },
       {
         id: "agent-hidden",
@@ -164,7 +284,14 @@ routes:
       },
     ],
     workspaces: [
-      { id: "wks-nw", name: "northwind", title: "Northwind", directory: "/workspace/northwind", status: "running", labels: [] },
+      {
+        id: "wks-nw",
+        name: "northwind",
+        title: "Northwind",
+        directory: "/workspace/northwind",
+        status: "running",
+        labels: [],
+      },
     ],
     openLoops: [
       {
@@ -178,22 +305,8 @@ routes:
       },
     ],
     trackedStates: [],
-    explicitDecisions: [
-      {
-        id: "d1",
-        client: "nw",
-        title: "Confirm Friday launch",
-        refresher: "Priya asked about Friday launch.",
-        question: "Send Friday launch confirmation?",
-        draft: "Hi Priya, Friday at 10 AM works well.",
-        draftChannel: "Email",
-        draftRecipient: "Priya",
-        dueDate: "2026-12-11",
-        urgency: "high",
-        agentId: null,
-        createdAt: "2026-12-11T09:00:00Z",
-      },
-    ],
+    explicitDecisions: [],
+    inboxMessages,
     proactiveItems: [],
     calendarProposals: [
       {
@@ -218,26 +331,32 @@ routes:
       paseoAgentsCount: 3,
       openLoopsLoaded: true,
       stateJsonLoaded: false,
+      inboxLoaded: true,
       calendarLoaded: true,
       proactiveLoaded: false,
-      decisionsLoaded: true,
+      decisionsLoaded: false,
       briefsLoaded: false,
+      canRefreshNow: false,
     },
     options: { now: new Date("2026-12-11T10:00:00Z") },
   });
 
   assert.equal(snapshot.orchestratorFound, true);
-  assert.equal(snapshot.orchestratorName, "Main Orchestrator");
+  assert.equal(snapshot.orchestratorId, "orch-001");
+  assert.equal(snapshot.inboxMessages.length, 1);
+  assert.equal(snapshot.inboxMessages[0].linkedAgentId, "agent-run-1");
   assert.equal(snapshot.items.some((i) => i.clientSlug === "private-vault"), false);
-  assert.equal(snapshot.counts.needsYou, 1);
-  assert.equal(snapshot.counts.working, 1);
-  assert.equal(snapshot.counts.waiting, 1);
+
+  const enriched = snapshot.items.find((i) => i.agentId === "agent-run-1");
+  assert.ok(enriched);
+  assert.equal(enriched.draftId, "r-draft-99");
+  assert.ok(enriched.sourceBodyHtml?.includes("final crops"));
+  assert.ok(enriched.previewUrls.includes("https://preview.example.com/crops"));
   assert.equal(snapshot.counts.calendar, 1);
-  assert.equal(snapshot.briefs[0].period, "morning");
   assert.equal(snapshot.runningList.overdueWaiting.length, 1);
 });
 
-test("relayDecisionToOrchestrator sends only to the orchestrator agent via queue mode", async () => {
+test("relayDecisionToOrchestrator formats approve_close and start_task and sends only to orchestrator", async () => {
   const sent: { id: string; text: string; options: unknown }[] = [];
   const fakePaseo = {
     agents: {
@@ -251,13 +370,28 @@ test("relayDecisionToOrchestrator sends only to the orchestrator agent via queue
     },
   } as unknown as Parameters<typeof relayDecisionToOrchestrator>[3];
 
-  const msg = formatRelayMessage({
-    action: "approve",
-    itemId: "dec:d1",
+  const closeMsg = formatRelayMessage({
+    action: "approve_close",
+    itemId: "draft:1",
     clientName: "Northwind Studio",
     title: "Confirm Friday launch",
+    account: "maya@example.com",
+    threadId: "thr-1",
+    draftId: "r-99",
   });
-  assert.ok(msg.includes("[Decision Desk] APPROVE"));
+  assert.ok(closeMsg.includes("[Decision Desk] APPROVE_CLOSE"));
+  assert.ok(closeMsg.includes("Draft: r-99"));
+
+  const startMsg = formatRelayMessage({
+    action: "start_task",
+    itemId: "inbox:1",
+    clientName: "Northwind Studio",
+    title: "Build launch banner",
+    note: "Create 3 visual options and share preview link",
+    modelHint: "Visual / design routing",
+  });
+  assert.ok(startMsg.includes("[Decision Desk] START_TASK"));
+  assert.ok(startMsg.includes("Visual / design routing"));
 
   const res = await relayDecisionToOrchestrator(
     {

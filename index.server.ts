@@ -1,11 +1,13 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { createDeskHandlers } from "./server/snapshot";
 import {
   deskHostSettings,
   deskRelayDecisionRpc,
+  deskSearchRpc,
   deskSnapshotRpc,
+  deskSyncRpc,
   deskWatchSub,
 } from "./shared/contracts";
-import { createDeskHandlers } from "./server/snapshot";
 
 export default function contribute(server: PluginServerContext) {
   const hostSettings = server.registerSettings(deskHostSettings);
@@ -13,6 +15,8 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(deskSnapshotRpc, handlers.getSnapshot);
   server.handle(deskRelayDecisionRpc, handlers.relayDecision);
+  server.handle(deskSyncRpc, handlers.syncNow);
+  server.handle(deskSearchRpc, handlers.searchItems);
   server.handle(deskWatchSub, handlers.watchChanges);
 
   return () => {};

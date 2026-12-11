@@ -1,20 +1,31 @@
 # Decision Desk for Paseo
 
-A mobile-first personal decision desk plugin for Paseo.
+Decision Desk turns Paseo into a cross-platform personal decision desk and unified inbox across iOS, Android, web, and desktop.
 
 ## What it does
 
-- Brings Needs you decisions (1-line refresher, decision question, and word-for-word outgoing drafts), Working threads, Waiting on others with follow-up due dates, Open loops, Morning and Afternoon briefs, and Calendar holds and proposals into one native Paseo surface.
-- Groups items by client and provides dedicated Client Space screens alongside a live sidebar badge, optional custom sidebar view, workspace row badges, Command Center entries, and the `/desk` slash command.
-- Routes Approve, Edit, and Dismiss actions exclusively to your configured orchestrator Paseo agent (`role=orchestrator` by default) so your orchestrator runs its normal approval flow.
+Decision Desk brings together active Paseo work threads, staged outgoing drafts, unified inbox messages, open loops, daily briefs, and calendar holds in one native Paseo workflow:
 
-## Setup and configuration
+- Needs you decisions with a one-line refresher, a clear decision question, word-for-word outgoing drafts, deterministic draft hygiene checks, and thumb-reach Approve, Edit, and Dismiss controls.
+- Unified Inbox view rendering sanitized HTML emails and staged drafts inline inside Paseo's sandboxed `HtmlFrame` with remote tracking beacons blocked, plus one-tap Start task and Draft reply actions.
+- Embedded live conversations via `AgentChat` for both worker threads and your orchestrator agent without leaving the desk.
+- Paseo-wide integration through workspace panels (`Decision Desk`), agent panels (`Inbox & Draft`), scrolling chat footer cards, composer pills, a native composer attachment source (`Inbox & Decisions`), sidebar header badges, an optional client-grouped sidebar view, workspace row badges, Command Center commands, keyboard shortcuts, and the `/desk` slash command.
+- Two optional themes: Glasshouse Paper (light) and Glasshouse Charcoal (dark).
 
-Works out of the box with live Paseo agents and workspaces. To connect optional local read-only feeds, open Settings > Plugins > Decision Desk > Data feeds or place a local JSON file at `~/.config/decision-desk/config.json`.
+## How it works
 
-## Data and safety boundaries
+The plugin server runs inside the Paseo daemon, reads active Paseo agents and workspaces through the Paseo SDK, and optionally merges read-only local feeds configured on your host. Every decision action (Approve and close, Approve and wait on reply, Edit, Dismiss, Start task, and Draft reply) sends a structured `[Decision Desk]` prompt only to your configured orchestrator Paseo agent (`role=orchestrator` by default) using queued delivery. The plugin does not send email, chat messages, or calendar invitations directly.
 
-- Reads local files strictly read-only from paths configured on your host.
-- Never sends email, chat messages, or calendar invitations directly.
-- Archiving a Paseo thread requires an explicit confirmation modal.
-- Requires Paseo 0.20.0 or later.
+## Setup
+
+Decision Desk works immediately with live Paseo agents and workspaces on macOS, Linux, Windows, web, iOS, and Android running Paseo 0.20.0 or later. No external accounts, tokens, or downloaded software are required.
+
+To connect optional local read-only feeds (such as an inbox feed, staged decisions, open loops, calendar proposals, briefs, or a local refresh command), configure paths in **Settings > Plugins > Decision Desk > Data feeds** or create `~/.config/decision-desk/config.json` on the daemon host. Development commands and JSON schemas are documented in the repository README.
+
+## Data access, permissions, and limitations
+
+- Reads Paseo agents and workspaces on the connected host and watches only the local file paths explicitly configured in host settings or `~/.config/decision-desk/config.json`.
+- When you send an action, attach an inbox item through the composer attachment picker, or interact with an embedded `AgentChat`, the text you submit is sent to that Paseo agent's configured provider just like any normal Paseo prompt.
+- HTML previews render inside Paseo's sandboxed `HtmlFrame` with an empty network CSP (`csp: {}`), blocking remote scripts, storage, navigation, and external tracking images.
+- Archiving a Paseo agent always requires an explicit confirmation dialog.
+- Does not download or install external software at runtime.

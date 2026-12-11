@@ -1,15 +1,19 @@
 # Decision Desk for Paseo
 
-A mobile-first, cross-platform Paseo plugin (`id: decision-desk`) that turns Paseo into a calm personal decision desk across desktop, web, iOS, and Android.
+A mobile-first, cross-platform Paseo plugin (`id: decision-desk`) that turns Paseo into a calm personal decision desk and unified inbox across iOS, Android, web, and desktop.
 
 ## Features
 
-- **Needs you decisions**: 1-line refresher, clear decision question, and word-for-word outgoing draft with thumb-reach **Approve / Edit / Dismiss** actions.
-- **Orchestrator-only relay**: Approve, Edit, and Dismiss only send a structured `[Decision Desk]` message to your active orchestrator Paseo agent (`role=orchestrator` by default). The plugin never sends email, chat messages, or calendar invites directly.
-- **Full operational views**: Working threads, Waiting on others with follow-up due dates and overdue indicators, Open loops, Morning and Afternoon briefs, and Calendar holds and proposals.
-- **Client Spaces**: Per-client hubs with Overview, Threads, Open Loops, and Calendar tabs, plus one-click Open thread, read-only embedded `AgentChat` peek, Wake, and explicit-confirm Archive.
-- **Mobile-first & offline-tolerant**: Built purely on Paseo's cross-platform React Native primitives and host UI kit (`>= 44 px` tap targets, `>= 16 px` body copy, zero hover-only controls, cached snapshot fallback on reconnect).
-- **Optional themes**: Ships `Glasshouse Paper` (light) and `Glasshouse Charcoal` (dark) under Settings > Appearance.
+- **Needs you decisions**: 1-line refresher, clear decision question, word-for-word outgoing draft (plain text or sandboxed `HtmlFrame`), draft hygiene checks, clickable preview links, and thumb-reach **Approve / Edit / Dismiss** actions (`Send & archive` vs `Send & wait on reply`).
+- **Unified Inbox inside Paseo**: Read sanitized HTML emails (tracking beacons stripped, empty CSP `HtmlFrame`) alongside WhatsApp, Slack, and iMessage feeds, review staged drafts, and launch new top-level tasks directly from any message without opening another inbox.
+- **Embedded live conversations (`AgentChat`)**: Toggle live interactive or read-only embedded conversation views right inside any item card, plus a one-tap embedded orchestrator chat drawer.
+- **Full Paseo architecture integration**:
+  - Cross-platform screens (`home`, `client`) with mobile sticky thumb bar (`>= 44 px` tap targets, `>= 16 px` body text, zero overflow at 390 px)
+  - Workspace panel (`Decision Desk`) and Agent panel (`Inbox & Draft`)
+  - Scrolling chat footer card (`addChatFooterItem`) and composer pill (`addComposerPillItem`)
+  - Native composer attachment source (`Inbox & Decisions`) to attach live emails, drafts, decisions, and open loops directly into any prompt
+  - Sidebar header rows, optional client-grouped sidebar view, workspace row badges, Command Center items, rebindable shortcuts (`Mod+Shift+D`, `Mod+Shift+I`, `J`/`K`/`N`), `/desk` slash command, timeline card renderer, and `Glasshouse Paper` / `Glasshouse Charcoal` themes
+- **Strict orchestrator-only relay**: Every action posts ONLY a structured `[Decision Desk]` message to your configured orchestrator Paseo agent (`role=orchestrator` by default) via queued send. Never sends email, chat messages, or calendar invites directly.
 
 ## Runtime configuration (local only)
 
@@ -19,42 +23,35 @@ Decision Desk works immediately with live Paseo agents and workspaces. To connec
 {
   "userName": "Maya",
   "orchestratorLabel": "role=orchestrator",
+  "inboxFeedPath": "~/.orchestrator/inbox-feed.json",
+  "gmailTriageLogPath": "~/.orchestrator/gmail-triage-log.json",
+  "decisionsJsonPath": "~/.orchestrator/decisions.json",
   "openLoopsPath": "~/notes/open-loops.md",
   "stateJsonPath": "~/.orchestrator/state.json",
   "routesYamlPath": "~/orchestrator/routes.yaml",
-  "decisionsJsonPath": "~/.config/decision-desk/decisions.json",
   "proactiveQueuePath": "~/.orchestrator/proactive-radar-queue.json",
   "calendarProposalsPath": "~/.orchestrator/calendar-proposals.json",
   "campaignRadarPath": "~/.orchestrator/campaign-radar-queue.json",
-  "briefsPath": "~/.config/decision-desk/briefs",
+  "briefsPath": "~/.orchestrator/briefs.json",
   "collectorHealthPath": "~/.orchestrator/collector-health.json",
+  "refreshCommand": "~/.local/bin/decision-desk-sync",
   "clientAliases": {
     "northwind": { "slug": "northwind", "name": "Northwind Studio", "monogram": "NW" }
   },
   "hiddenClients": [],
-  "privacyBlockPatterns": []
+  "privacyBlockPatterns": [],
+  "hygieneChecks": {
+    "blockEmDash": true,
+    "blockEmoji": false,
+    "lowercaseTerms": []
+  }
 }
 ```
 
-### Optional `decisions.json` schema
+## Install from Git
 
-```json
-{
-  "decisions": [
-    {
-      "id": "dec-1",
-      "client": "northwind",
-      "title": "Confirm Friday showcase launch",
-      "refresher": "Priya asked whether the showcase page can launch Friday.",
-      "question": "Send the Friday launch confirmation draft?",
-      "draft": "Hi Priya, Friday at 10 AM works well on our side.",
-      "channel": "Email",
-      "recipient": "Priya",
-      "dueDate": "2026-12-12",
-      "urgency": "high"
-    }
-  ]
-}
+```bash
+paseo plugin add git:nerveband/decision-desk
 ```
 
 ## Development

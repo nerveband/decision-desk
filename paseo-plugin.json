@@ -1,8 +1,11 @@
 {
   "id": "decision-desk",
   "name": "Decision Desk for Paseo",
-  "description": "Mobile-first personal decision desk for Paseo: Needs you approvals with drafts, working threads, waiting follow-ups, open loops, daily briefs, and calendar proposals.",
-  "media": [],
+  "description": "Mobile-first personal decision desk and unified inbox for Paseo: inline HTML emails, staged drafts, embedded live AgentChat, daily briefs, and calendar holds.",
+  "media": [
+    "assets/decision-desk-mobile.png",
+    "assets/decision-desk-desktop.png"
+  ],
   "requirements": {
     "paseo": ">=0.20.0"
   }

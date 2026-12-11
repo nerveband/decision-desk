@@ -1,0 +1,512 @@
+import type { PluginHostProps, PluginScreenProps } from "@getpaseo/plugin/client";
+import {
+  AgentChat,
+  ExternalLink,
+  HtmlFrame,
+  Icon,
+  copyText,
+  useToast,
+} from "@getpaseo/plugin/client/ui";
+import { useEffect, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import type { InboxMessage } from "../shared/contracts";
+import {
+  ClientMonogram,
+  DeskButton,
+  StatePill,
+  type RelayTarget,
+  type StartTaskSeed,
+} from "./components";
+import { formatRelativeAge } from "./data";
+import { DeskHtmlView } from "./html-view";
+
+function channelLabel(channel: InboxMessage["channel"]): string {
+  switch (channel) {
+    case "gmail":
+      return "Email";
+    case "whatsapp":
+      return "WhatsApp";
+    case "slack":
+      return "Slack";
+    case "imessage":
+      return "iMessage";
+  }
+}
+
+function inboxBucketLabel(bucket: InboxMessage["bucket"], hasDraft: boolean): string {
+  if (hasDraft) return "Draft ready";
+  switch (bucket) {
+    case "urgent":
+      return "Urgent";
+    case "client_request":
+      return "Request";
+    case "reply_needed":
+      return "Reply needed";
+    case "campaign_update":
+      return "Campaign";
+    case "appointment":
+      return "Calendar";
+    case "fyi":
+      return "FYI";
+  }
+}
+
+function inboxBucketColor(
+  msg: InboxMessage,
+  theme: PluginHostProps["theme"],
+): string {
+  if (msg.draft) return theme.colors.statusSuccess;
+  if (msg.bucket === "urgent" || msg.urgency === "high") return theme.colors.statusDanger;
+  if (msg.bucket === "client_request" || msg.bucket === "reply_needed") {
+    return theme.colors.statusWarning;
+  }
+  return theme.colors.foregroundMuted;
+}
+
+export function InboxQueueRow({
+  message,
+  selected,
+  handedOff,
+  theme,
+  onPress,
+}: {
+  message: InboxMessage;
+  selected: boolean;
+  handedOff: boolean;
+  theme: PluginHostProps["theme"];
+  onPress: () => void;
+}) {
+  const dotColor = handedOff ? theme.colors.statusSuccess : inboxBucketColor(message, theme);
+  const age = formatRelativeAge(message.receivedAt);
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${message.clientName}: ${message.subject}`}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        minHeight: 58,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        borderRadius: 12,
+        backgroundColor: selected
+          ? theme.colors.surface2
+          : pressed
+            ? theme.colors.surface1
+            : "transparent",
+        borderWidth: 1,
+        borderColor: selected ? theme.colors.border : "transparent",
+      })}
+    >
+      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor }} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text
+          numberOfLines={1}
+          style={{
+            color: theme.colors.foreground,
+            fontSize: 15,
+            fontWeight: message.unread || selected ? "600" : "500",
+            lineHeight: 21,
+          }}
+        >
+          {message.subject}
+        </Text>
+        <Text
+          numberOfLines={1}
+          style={{
+            color: theme.colors.foregroundMuted,
+            fontSize: 13,
+            lineHeight: 18,
+            marginTop: 1,
+          }}
+        >
+          {message.fromName} · {message.clientName} · {channelLabel(message.channel)}
+          {message.draft ? " · draft ready" : ""}
+        </Text>
+      </View>
+      {age ? (
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{age}</Text>
+      ) : null}
+    </Pressable>
+  );
+}
+
+/**
+ * Full inline email & message reader built on Paseo's sandboxed HtmlFrame + AgentChat.
+ * Lets the user read HTML emails, review staged drafts, start tasks, or approve without opening Gmail.
+ */
+export function InboxMessageCard({
+  message,
+  handedOffLabel,
+  theme,
+  hostId,
+  layout,
+  navigation,
+  showInlineActionBar,
+  onStartTask,
+  onRelay,
+  onOpenClient,
+}: {
+  message: InboxMessage;
+  handedOffLabel: string | null;
+  theme: PluginHostProps["theme"];
+  hostId: string;
+  layout: PluginHostProps["layout"];
+  navigation: PluginScreenProps["navigation"];
+  showInlineActionBar: boolean;
+  onStartTask: (seed: StartTaskSeed) => void;
+  onRelay: (target: RelayTarget) => void;
+  onOpenClient?: (slug: string) => void;
+}) {
+  const toast = useToast();
+  const [showPlainBody, setShowPlainBody] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+
+  useEffect(() => {
+    setShowPlainBody(false);
+    setChatOpen(false);
+  }, [message.id]);
+
+  const canEmbedChat = typeof AgentChat === "function" && Boolean(message.linkedAgentId);
+  const canExternalLink = typeof ExternalLink === "function";
+  const hasNativeHtmlFrame = typeof HtmlFrame === "function";
+
+  function openLinkedAgent() {
+    if (!message.linkedAgentId) return;
+    if (navigation?.openAgent) {
+      navigation.openAgent({
+        agentId: message.linkedAgentId,
+        serverId: hostId,
+        ...(navigation.supportsFocusHost ? { focusHost: true } : {}),
+      });
+    }
+  }
+
+  return (
+    <View
+      style={{
+        backgroundColor: theme.colors.surface1,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        overflow: "hidden",
+      }}
+    >
+      {/* Header */}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+          paddingHorizontal: 16,
+          paddingVertical: 12,
+          backgroundColor: theme.colors.surface2,
+          borderBottomWidth: 1,
+          borderColor: theme.colors.border,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
+          <ClientMonogram monogram={message.clientMonogram} theme={theme} size={26} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text
+              numberOfLines={1}
+              style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}
+            >
+              {message.fromName}
+            </Text>
+            <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+              {message.clientName} · {channelLabel(message.channel)}
+              {message.account ? ` (${message.account})` : ""}
+            </Text>
+          </View>
+        </View>
+        <StatePill
+          label={handedOffLabel ?? inboxBucketLabel(message.bucket, Boolean(message.draft))}
+          color={handedOffLabel ? theme.colors.statusSuccess : inboxBucketColor(message, theme)}
+          theme={theme}
+        />
+      </View>
+
+      <View style={{ padding: layout.compact ? 16 : 20, gap: 14 }}>
+        <View style={{ gap: 4 }}>
+          <Text
+            selectable
+            style={{
+              color: theme.colors.foreground,
+              fontSize: layout.compact ? 19 : 22,
+              fontWeight: "600",
+              lineHeight: layout.compact ? 25 : 29,
+            }}
+          >
+            {message.subject}
+          </Text>
+          {message.receivedAt ? (
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
+              Received {formatRelativeAge(message.receivedAt)}
+              {message.fromAddress ? ` · ${message.fromAddress}` : ""}
+            </Text>
+          ) : null}
+        </View>
+
+        {/* Attachments */}
+        {message.attachments.length > 0 ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {message.attachments.map((att, idx) => (
+              <View
+                key={`${att.name}-${idx}`}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 8,
+                  backgroundColor: theme.colors.surface2,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                }}
+              >
+                <Icon name="Paperclip" size={13} color={theme.colors.foregroundMuted} />
+                <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "500" }}>
+                  {att.name}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {/* Sandboxed HTML email view or clean plain/Markdown body */}
+        <View style={{ gap: 6 }}>
+          {message.bodyHtml && hasNativeHtmlFrame ? (
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
+                {showPlainBody ? "Plain text view" : "Sandboxed HTML email (tracking blocked)"}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Switch email HTML or plain text"
+                onPress={() => setShowPlainBody((v) => !v)}
+                style={{
+                  paddingHorizontal: 8,
+                  paddingVertical: 4,
+                  borderRadius: 8,
+                  backgroundColor: theme.colors.surface2,
+                }}
+              >
+                <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+                  {showPlainBody ? "HTML view" : "Plain text"}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+          <DeskHtmlView
+            html={showPlainBody ? null : message.bodyHtml}
+            fallbackText={message.bodyText}
+            theme={theme}
+            maxHeight={420}
+          />
+        </View>
+
+        {/* Live preview URLs */}
+        {message.previewUrls.length > 0 ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+            {message.previewUrls.slice(0, 3).map((url) => {
+              const label = url.replace(/^https?:\/\/(www\.)?/i, "").slice(0, 34);
+              if (canExternalLink) {
+                return (
+                  <ExternalLink key={url} href={url} accessibilityLabel={`Open ${label}`}>
+                    <Text style={{ color: theme.colors.accent, fontSize: 14, fontWeight: "600" }}>
+                      {label}
+                    </Text>
+                  </ExternalLink>
+                );
+              }
+              return null;
+            })}
+          </View>
+        ) : null}
+
+        {/* Staged outgoing draft if already prepared */}
+        {message.draft ? (
+          <View
+            style={{
+              backgroundColor: theme.colors.surface0,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor:
+                message.hygieneIssues.length > 0 ? theme.colors.statusWarning : theme.colors.accent,
+              padding: 14,
+              gap: 8,
+            }}
+          >
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
+              Staged outgoing draft{message.draft.to ? ` to ${message.draft.to}` : ""}
+            </Text>
+            {message.hygieneIssues.length > 0 ? (
+              <Text style={{ color: theme.colors.statusWarning, fontSize: 13, fontWeight: "500" }}>
+                Draft check: {message.hygieneIssues.join(" · ")}
+              </Text>
+            ) : null}
+            <Text selectable style={{ color: theme.colors.foreground, fontSize: 16, lineHeight: 23 }}>
+              {message.draft.bodyText}
+            </Text>
+          </View>
+        ) : null}
+
+        {/* Action row (desktop; mobile uses sticky bottom thumb bar too) */}
+        {showInlineActionBar ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {message.draft ? (
+              <DeskButton
+                label="Approve & send..."
+                icon="Check"
+                primary
+                theme={theme}
+                onPress={() =>
+                  onRelay({
+                    action: "approve_close",
+                    itemId: message.id,
+                    clientName: message.clientName,
+                    clientSlug: message.clientSlug,
+                    title: message.subject,
+                    draft: message.draft?.bodyText ?? null,
+                    account: message.account,
+                    threadId: message.threadId,
+                    draftId: message.draft?.id,
+                    agentId: message.linkedAgentId,
+                    channel: message.channel,
+                    hasDraft: true,
+                  })
+                }
+              />
+            ) : (
+              <DeskButton
+                label="Start task"
+                icon="Sparkles"
+                primary
+                theme={theme}
+                onPress={() =>
+                  onStartTask({
+                    itemId: message.id,
+                    clientName: message.clientName,
+                    clientSlug: message.clientSlug,
+                    title: message.subject,
+                    note: `Handle incoming ${channelLabel(message.channel)} from ${message.fromName}: ${message.snippet}`,
+                    account: message.account,
+                    threadId: message.threadId,
+                    channel: message.channel,
+                  })
+                }
+              />
+            )}
+
+            <DeskButton
+              label={message.draft ? "Edit draft" : "Draft reply"}
+              icon="Pencil"
+              theme={theme}
+              onPress={() =>
+                onRelay({
+                  action: message.draft ? "edit" : "draft_reply",
+                  itemId: message.id,
+                  clientName: message.clientName,
+                  clientSlug: message.clientSlug,
+                  title: message.subject,
+                  draft: message.draft?.bodyText ?? null,
+                  account: message.account,
+                  threadId: message.threadId,
+                  draftId: message.draft?.id,
+                  agentId: message.linkedAgentId,
+                  channel: message.channel,
+                  hasDraft: Boolean(message.draft),
+                })
+              }
+            />
+
+            <DeskButton
+              label="Dismiss"
+              icon="X"
+              theme={theme}
+              onPress={() =>
+                onRelay({
+                  action: "dismiss",
+                  itemId: message.id,
+                  clientName: message.clientName,
+                  clientSlug: message.clientSlug,
+                  title: message.subject,
+                  draft: null,
+                  account: message.account,
+                  threadId: message.threadId,
+                  agentId: message.linkedAgentId,
+                  channel: message.channel,
+                })
+              }
+            />
+          </View>
+        ) : null}
+
+        {/* Linked thread & utility controls */}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          {message.linkedAgentId ? (
+            <DeskButton
+              label="Open agent"
+              icon="ArrowUpRight"
+              theme={theme}
+              onPress={openLinkedAgent}
+            />
+          ) : null}
+          {canEmbedChat ? (
+            <DeskButton
+              label={chatOpen ? "Hide live chat" : "Live chat"}
+              icon="MessageSquare"
+              theme={theme}
+              onPress={() => setChatOpen((v) => !v)}
+            />
+          ) : null}
+          {onOpenClient ? (
+            <DeskButton
+              label="Client space"
+              icon="FolderOpen"
+              subtle
+              theme={theme}
+              onPress={() => onOpenClient(message.clientSlug)}
+            />
+          ) : null}
+          <DeskButton
+            label="Copy text"
+            icon="Copy"
+            subtle
+            theme={theme}
+            onPress={() => {
+              void copyText(`${message.subject}\nFrom: ${message.fromName}\n\n${message.bodyText}`)
+                .then(() => toast.show("Copied email text", { variant: "success" }))
+                .catch(() => toast.error("Could not copy."));
+            }}
+          />
+        </View>
+
+        {chatOpen && canEmbedChat && message.linkedAgentId ? (
+          <View
+            style={{
+              height: layout.compact ? 340 : 400,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+              backgroundColor: theme.colors.surface0,
+              overflow: "hidden",
+            }}
+          >
+            <AgentChat
+              agentId={message.linkedAgentId}
+              hostId={hostId}
+              composer={{ controls: "none", placeholder: "Steer linked thread..." }}
+            />
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
