@@ -6,9 +6,10 @@ Decision Desk turns Paseo into a cross-platform personal decision desk and unifi
 
 Decision Desk brings together active Paseo work threads, staged outgoing drafts, unified inbox messages, open loops, daily briefs, and calendar holds in one native Paseo workflow:
 
-- Needs you decisions with a one-line refresher, a clear decision question, word-for-word outgoing drafts, deterministic draft hygiene checks, and thumb-reach Approve, Edit, and Dismiss controls.
-- Unified Inbox view rendering sanitized HTML emails and staged drafts inline inside Paseo's sandboxed `HtmlFrame` with remote tracking beacons blocked, plus one-tap Start task and Draft reply actions.
-- Embedded live conversations via `AgentChat` for both worker threads and your orchestrator agent without leaving the desk.
+- Needs you decisions with a one-line refresher, a clear decision question, word-for-word outgoing drafts, deterministic draft hygiene checks, live working animations that lock Approve while a thread is running, and thumb-reach Approve, Edit, and Dismiss controls.
+- Unified Inbox view rendering sanitized HTML emails and staged drafts inline inside Paseo's sandboxed `HtmlFrame` with remote tracking beacons blocked, plus one-tap Start task, Draft reply, and Archive email (Done, Waiting, or Dismiss) signals.
+- Top-bar search across threads, clients, drafts, and tags; a searchable Clients quick-filter button with one-tap client re-tagging for mistagged threads; and an in-place Customize sheet for per-thread visibility, tags, default chat mode, and sidebar counter preferences.
+- Embedded live conversations via `AgentChat` for both worker threads and your orchestrator agent without leaving the desk, plus responsive single-column focus at narrower desktop widths.
 - Paseo-wide integration through workspace panels (`Decision Desk`), agent panels (`Inbox & Draft`), scrolling chat footer cards, composer pills, a native composer attachment source (`Inbox & Decisions`), sidebar header badges, an optional client-grouped sidebar view, workspace row badges, Command Center commands, keyboard shortcuts, and the `/desk` slash command.
 - Two optional themes: Glasshouse Paper (light) and Glasshouse Charcoal (dark).
 

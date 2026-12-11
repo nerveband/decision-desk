@@ -11,6 +11,7 @@ import type {
 import { matchesPrivacyPattern, resolveClientIdentity } from "./clients";
 import type { DeskRuntimeConfig } from "./config";
 import { checkDraftHygiene, extractPreviewUrls } from "./html-sanitize";
+import type { ClientOverrideEntry } from "./overrides";
 import type {
   CampaignAlertRecord,
   ExplicitDecisionRecord,
@@ -37,6 +38,7 @@ export interface RawPaseoAgent {
   requiresAttention: boolean;
   attentionReason: string | null;
   labels: Record<string, string>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface RawPaseoWorkspace {
@@ -62,6 +64,7 @@ export interface BuildDeskSnapshotInput {
   fileBriefs: readonly ParsedBriefRecord[];
   collectorWarnings: readonly string[];
   routes: readonly RouteEntry[];
+  clientOverrides?: Readonly<Record<string, ClientOverrideEntry>>;
   sources: DeskSnapshot["sources"];
   options?: {
     includeDone?: boolean;
@@ -141,6 +144,30 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
   const cfg = input.config;
 
   const isPrivateText = (text: string) => matchesPrivacyPattern(text, cfg.privacyBlockPatterns);
+  const overrides = input.clientOverrides ?? {};
+  const lookupOverride = (...keys: Array<string | null | undefined>): ClientOverrideEntry | null => {
+    for (const raw of keys) {
+      const k = (raw ?? "").trim().toLowerCase();
+      if (k && overrides[k]) return overrides[k];
+    }
+    return null;
+  };
+  const agentMetaClient = (agent: RawPaseoAgent | null | undefined): string | null => {
+    const val = agent?.metadata?.["decision-desk.client"];
+    return typeof val === "string" && val.trim() ? val.trim() : null;
+  };
+  const collectTags = (rawList: Array<string | null | undefined>): string[] => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of rawList) {
+      const t = (raw ?? "").trim();
+      if (!t || seen.has(t.toLowerCase())) continue;
+      seen.add(t.toLowerCase());
+      out.push(t);
+      if (out.length >= 6) break;
+    }
+    return out;
+  };
 
   // Locate orchestrator agent dynamically by configured label (default role=orchestrator)
   const orchestrator =
@@ -176,14 +203,23 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       (raw.threadId ? agentByThread.get(raw.threadId.toLowerCase()) : null) ??
       null;
 
+    const ov = lookupOverride(raw.id, raw.threadId, linkedAgent?.id);
     const client = resolveClientIdentity({
-      rawClient: raw.client ?? linkedAgent?.labels.client ?? null,
+      rawClient:
+        ov?.slug ??
+        agentMetaClient(linkedAgent) ??
+        raw.client ??
+        linkedAgent?.labels.client ??
+        null,
       cwd: linkedAgent?.cwd ?? null,
       title: raw.subject,
       routes: input.routes,
       aliases: cfg.clientAliases,
       hiddenClients: cfg.hiddenClients,
     });
+    if (ov?.name && client.name.toLowerCase() === client.slug.replace(/-/g, " ")) {
+      client.name = ov.name;
+    }
 
     if (
       client.hidden ||
@@ -218,6 +254,13 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       previewUrls: raw.previewUrls,
       attachments: raw.attachments,
       hygieneIssues: checkDraftHygiene(raw.draft?.bodyText, cfg.hygieneChecks),
+      tags: collectTags([
+        raw.channel,
+        raw.draft ? "draft ready" : null,
+        raw.starred ? "starred" : null,
+        raw.bucket !== "fyi" ? raw.bucket.replace(/_/g, " ") : null,
+        linkedAgent ? "linked agent" : null,
+      ]),
     };
 
     inboxMessages.push(msg);
@@ -260,14 +303,24 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       (dec.sourceThreadId ? inboxByThread.get(dec.sourceThreadId.toLowerCase()) : null) ??
       null;
 
+    const decOv = lookupOverride(`dec:${dec.id}`, dec.agentId, dec.sourceThreadId, linkedInbox?.id);
     const client = resolveClientIdentity({
-      rawClient: dec.client ?? linkedInbox?.clientSlug ?? linkedAgent?.labels.client ?? null,
+      rawClient:
+        decOv?.slug ??
+        agentMetaClient(linkedAgent) ??
+        dec.client ??
+        linkedInbox?.clientSlug ??
+        linkedAgent?.labels.client ??
+        null,
       cwd: linkedAgent?.cwd ?? null,
       title: dec.title,
       routes: input.routes,
       aliases: cfg.clientAliases,
       hiddenClients: cfg.hiddenClients,
     });
+    if (decOv?.name && client.name.toLowerCase() === client.slug.replace(/-/g, " ")) {
+      client.name = decOv.name;
+    }
     if (client.hidden || isPrivateText(`${dec.title} ${dec.refresher} ${dec.draft ?? ""}`)) continue;
     if (dec.agentId) matchedAgentIds.add(dec.agentId);
     if (linkedInbox) matchedInboxIds.add(linkedInbox.id);
@@ -299,6 +352,13 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       sourceThreadId: dec.sourceThreadId ?? linkedInbox?.threadId ?? null,
       previewUrls,
       hygieneIssues: checkDraftHygiene(effectiveDraft, cfg.hygieneChecks),
+      tags: collectTags([
+        effectiveDraft ? "draft ready" : null,
+        dec.draftChannel ?? linkedInbox?.channel,
+        linkedAgent?.labels.source ? `source:${linkedAgent.labels.source}` : null,
+        linkedAgent?.provider,
+        dec.sourceThreadId ? "gmail thread" : null,
+      ]),
       bucket: "needs-you",
       clientSlug: client.slug,
       clientName: client.name,
@@ -382,14 +442,24 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     }
     if (linkedInbox) matchedInboxIds.add(linkedInbox.id);
 
+    const agOv = lookupOverride(`paseo:${agent.id}`, agent.id, threadIds[0], linkedInbox?.id);
     const client = resolveClientIdentity({
-      rawClient: agent.labels.client ?? loop?.owner ?? linkedInbox?.clientSlug ?? null,
+      rawClient:
+        agOv?.slug ??
+        agentMetaClient(agent) ??
+        agent.labels.client ??
+        loop?.owner ??
+        linkedInbox?.clientSlug ??
+        null,
       cwd: agent.cwd,
       title: agent.title ?? linkedInbox?.subject ?? null,
       routes: input.routes,
       aliases: cfg.clientAliases,
       hiddenClients: cfg.hiddenClients,
     });
+    if (agOv?.name && client.name.toLowerCase() === client.slug.replace(/-/g, " ")) {
+      client.name = agOv.name;
+    }
     const combinedText = `${agent.title ?? ""} ${loop?.summary ?? ""} ${agent.cwd ?? ""} ${linkedInbox?.subject ?? ""}`;
     if (client.hidden || isPrivateText(combinedText)) continue;
 
@@ -465,6 +535,14 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       sourceThreadId: linkedInbox?.threadId ?? threadIds[0] ?? null,
       previewUrls,
       hygieneIssues: checkDraftHygiene(effectiveDraft, cfg.hygieneChecks),
+      tags: collectTags([
+        effectiveDraft ? "draft ready" : null,
+        agent.labels.source ? `source:${agent.labels.source}` : null,
+        linkedInbox?.channel ?? tracked?.channel,
+        loop?.id,
+        agent.provider,
+        agent.attentionReason ? `needs:${agent.attentionReason}` : null,
+      ]),
       bucket,
       clientSlug: client.slug,
       clientName: client.name,
@@ -521,6 +599,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       sourceThreadId: msg.threadId,
       previewUrls: msg.previewUrls,
       hygieneIssues: msg.hygieneIssues,
+      tags: collectTags(["draft ready", msg.channel, msg.starred ? "starred" : null]),
       bucket: "needs-you",
       clientSlug: msg.clientSlug,
       clientName: msg.clientName,
@@ -557,13 +636,17 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     if (matchedLoopIds.has(loop.id)) continue;
     if (loop.state === "done" && !includeDone) continue;
 
+    const loopOv = lookupOverride(`loop:${loop.id}`, loop.paseoId);
     const client = resolveClientIdentity({
-      rawClient: loop.owner,
+      rawClient: loopOv?.slug ?? loop.owner,
       title: loop.summary,
       routes: input.routes,
       aliases: cfg.clientAliases,
       hiddenClients: cfg.hiddenClients,
     });
+    if (loopOv?.name && client.name.toLowerCase() === client.slug.replace(/-/g, " ")) {
+      client.name = loopOv.name;
+    }
     if (client.hidden || isPrivateText(loop.summary)) continue;
 
     let bucket: DeskBucket;
@@ -591,6 +674,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       sourceThreadId: null,
       previewUrls: extractPreviewUrls(loop.summary),
       hygieneIssues: [],
+      tags: collectTags([loop.id, loop.state, loop.source]),
       bucket,
       clientSlug: client.slug,
       clientName: client.name,
@@ -625,13 +709,17 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
   for (const pq of input.proactiveItems) {
     if (pq.kind === "calendar") continue;
     if (seenSummaries.has(pq.summary.toLowerCase())) continue;
+    const pqOv = lookupOverride(`proactive:${pq.key}`);
     const client = resolveClientIdentity({
-      rawClient: pq.owner,
+      rawClient: pqOv?.slug ?? pq.owner,
       title: pq.summary,
       routes: input.routes,
       aliases: cfg.clientAliases,
       hiddenClients: cfg.hiddenClients,
     });
+    if (pqOv?.name && client.name.toLowerCase() === client.slug.replace(/-/g, " ")) {
+      client.name = pqOv.name;
+    }
     if (client.hidden || isPrivateText(`${pq.who ?? ""} ${pq.summary}`)) continue;
     seenSummaries.add(pq.summary.toLowerCase());
 
@@ -652,6 +740,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       sourceThreadId: null,
       previewUrls: extractPreviewUrls(pq.summary),
       hygieneIssues: [],
+      tags: collectTags([pq.source, pq.kind, pq.urgency === "high" ? "urgent" : null]),
       bucket: "needs-you",
       clientSlug: client.slug,
       clientName: client.name,
@@ -718,6 +807,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       sourceThreadId: st.threadId,
       previewUrls: [],
       hygieneIssues: [],
+      tags: collectTags([st.channel, `state:${st.state}`]),
       bucket,
       clientSlug: "general",
       clientName: "Tracked Inbox",
@@ -1037,6 +1127,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     orchestratorName: orchestrator?.title ?? null,
     counts: {
       needsYou: needsItems.length,
+      stagedDrafts: stagedDraftsCount,
       inbox: inboxMessages.length,
       inboxActionable: inboxActionable.length,
       working: workingItems.length,

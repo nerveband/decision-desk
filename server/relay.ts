@@ -19,6 +19,7 @@ export function formatRelayMessage(input: RpcInput<typeof deskRelayDecisionRpc>)
   if (input.threadId) headerParts.push(`Thread: ${input.threadId}`);
   if (input.draftId) headerParts.push(`Draft: ${input.draftId}`);
   if (input.agentId) headerParts.push(`Agent: ${input.agentId}`);
+  if (input.disposition) headerParts.push(`Disposition: ${input.disposition}`);
 
   const lines = [headerParts.join(" | "), `Item: ${input.title}`];
 
@@ -53,6 +54,21 @@ export function formatRelayMessage(input: RpcInput<typeof deskRelayDecisionRpc>)
     lines.push(
       `Draft reply request:\n${(input.note ?? input.editedDraft ?? "Complete doable reversible prep first and stage a word-for-word outgoing draft for approval.").trim()}`,
     );
+  } else if (input.action === "archive_email") {
+    const disp = input.disposition ?? "done";
+    if (disp === "waiting") {
+      lines.push(
+        `Instruction: Archive associated Gmail thread out of inbox and mark waiting on reply (client state).${input.note?.trim() ? ` Note: ${input.note.trim()}` : ""}`,
+      );
+    } else if (disp === "dismiss") {
+      lines.push(
+        `Instruction: Archive associated Gmail thread, close without action, and record as not needed.${input.note?.trim() ? ` Note: ${input.note.trim()}` : ""}`,
+      );
+    } else {
+      lines.push(
+        `Instruction: Archive associated Gmail thread (unstar, remove INBOX and agent labels), mark done, and archive linked worker if present.${input.note?.trim() ? ` Note: ${input.note.trim()}` : ""}`,
+      );
+    }
   } else {
     lines.push(`Dismiss reason: ${(input.reason ?? input.note ?? "Dismissed").trim()}`);
   }

@@ -42,42 +42,110 @@ export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
   }
 
   return (
-    <SettingsSection title="Display (this device)">
-      <SettingsCard>
-        <SettingsSelect
-          label="Default section"
-          value={settings.values.defaultSection}
-          options={[
-            { label: "Needs you", value: "needs-you" },
-            { label: "Inbox", value: "inbox" },
-            { label: "Working", value: "working" },
-            { label: "Waiting", value: "waiting" },
-            { label: "Calendar", value: "calendar" },
-            { label: "Briefs", value: "briefs" },
-            { label: "Open loops", value: "open-loops" },
-          ]}
-          onValueChange={(defaultSection) => void patch({ defaultSection })}
-        />
-        <SettingsSwitch
-          label="Hide FYI messages in Inbox"
-          hint="Focus the Inbox tab on actionable requests, drafts, and replies."
-          value={settings.values.hideFyiInbox}
-          onValueChange={(hideFyiInbox) => void patch({ hideFyiInbox })}
-        />
-        <SettingsSwitch
-          label="Auto-expand HTML email previews"
-          hint="Render incoming HTML emails and drafts inline via Paseo's sandboxed HtmlFrame."
-          value={settings.values.autoShowHtml}
-          onValueChange={(autoShowHtml) => void patch({ autoShowHtml })}
-        />
-        <SettingsSwitch
-          label="Show done loops"
-          hint="Include completed open-loop rows."
-          value={settings.values.showDoneLoops}
-          onValueChange={(showDoneLoops) => void patch({ showDoneLoops })}
-        />
-      </SettingsCard>
-    </SettingsSection>
+    <View style={{ gap: 16 }}>
+      <SettingsSection title="Navigation & sidebar counter (this device)">
+        <SettingsCard>
+          <SettingsSelect
+            label="Default section"
+            value={settings.values.defaultSection}
+            options={[
+              { label: "Needs you", value: "needs-you" },
+              { label: "Inbox", value: "inbox" },
+              { label: "Working", value: "working" },
+              { label: "Waiting", value: "waiting" },
+              { label: "Calendar", value: "calendar" },
+              { label: "Briefs", value: "briefs" },
+              { label: "Open loops", value: "open-loops" },
+            ]}
+            onValueChange={(defaultSection) => void patch({ defaultSection })}
+          />
+          <SettingsSelect
+            label="Sidebar counter badge"
+            hint="Controls what the number next to Decision Desk counts, or hides it."
+            value={settings.values.sidebarBadgeMode}
+            options={[
+              { label: "Needs you items", value: "needs-you" },
+              { label: "Staged drafts ready to approve", value: "drafts-only" },
+              { label: "Needs you + actionable Inbox", value: "needs-and-inbox" },
+              { label: "Off (hide counters)", value: "off" },
+            ]}
+            onValueChange={(sidebarBadgeMode) => void patch({ sidebarBadgeMode })}
+          />
+          <SettingsSwitch
+            label="Show separate Inbox row in sidebar"
+            hint="Turn off to keep a single Decision Desk row (Inbox stays a tab inside)."
+            value={settings.values.showInboxSidebarRow}
+            onValueChange={(showInboxSidebarRow) => void patch({ showInboxSidebarRow })}
+          />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title="What appears inside each thread">
+        <SettingsCard>
+          <SettingsSelect
+            label="Embedded thread chat default"
+            hint="Controls whether the live Paseo thread opens closed, as a read-only peek, or ready to type."
+            value={settings.values.defaultChatMode}
+            options={[
+              { label: "Closed (tap to open)", value: "closed" },
+              { label: "Read-only peek", value: "peek" },
+              { label: "Live chat open", value: "live" },
+            ]}
+            onValueChange={(defaultChatMode) => void patch({ defaultChatMode })}
+          />
+          <SettingsSwitch
+            label="Show tags on each thread"
+            hint="Displays channel, source, draft status, loop ID, and provider pills."
+            value={settings.values.showThreadTags}
+            onValueChange={(showThreadTags) => void patch({ showThreadTags })}
+          />
+          <SettingsSwitch
+            label="Show 1-line refresher"
+            hint="Plain-English context above the decision question."
+            value={settings.values.showRefresher}
+            onValueChange={(showRefresher) => void patch({ showRefresher })}
+          />
+          <SettingsSwitch
+            label="Show word-for-word outgoing draft"
+            hint="Displays the staged email or reply draft inline on the card."
+            value={settings.values.showDraftInline}
+            onValueChange={(showDraftInline) => void patch({ showDraftInline })}
+          />
+          <SettingsSwitch
+            label="Show preview links"
+            hint="Clickable share, doc, and meeting links attached to the thread."
+            value={settings.values.showPreviewLinks}
+            onValueChange={(showPreviewLinks) => void patch({ showPreviewLinks })}
+          />
+          <SettingsSwitch
+            label="Auto-expand HTML email previews"
+            hint="Render incoming HTML emails and drafts inline via Paseo's sandboxed HtmlFrame."
+            value={settings.values.autoShowHtml}
+            onValueChange={(autoShowHtml) => void patch({ autoShowHtml })}
+          />
+          <SettingsSwitch
+            label="Expand source & thread details by default"
+            hint="Keep account, thread ID, and open-loop metadata expanded."
+            value={settings.values.showSourceDetailsByDefault}
+            onValueChange={(showSourceDetailsByDefault) =>
+              void patch({ showSourceDetailsByDefault })
+            }
+          />
+          <SettingsSwitch
+            label="Hide FYI messages in Inbox"
+            hint="Focus the Inbox tab on actionable requests, drafts, and replies."
+            value={settings.values.hideFyiInbox}
+            onValueChange={(hideFyiInbox) => void patch({ hideFyiInbox })}
+          />
+          <SettingsSwitch
+            label="Show done loops"
+            hint="Include completed open-loop rows."
+            value={settings.values.showDoneLoops}
+            onValueChange={(showDoneLoops) => void patch({ showDoneLoops })}
+          />
+        </SettingsCard>
+      </SettingsSection>
+    </View>
   );
 }
 

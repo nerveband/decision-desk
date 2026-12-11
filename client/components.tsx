@@ -15,16 +15,21 @@ import type {
   BriefCard,
   CalendarProposal,
   ClientSummary,
+  DeskDeviceSettingsValues,
   DeskItem,
   RelayAction,
 } from "../shared/contracts";
 import {
+  DEFAULT_DEVICE_PREFS,
   bucketColor,
   bucketLabel,
   formatRelativeAge,
+  useLiveAgentStatus,
   type RelayPayload,
 } from "./data";
 import { DeskHtmlView } from "./html-view";
+import type { ArchiveEmailTarget, RetagTarget } from "./modals";
+import { DeskTooltip, WorkingPulseIndicator, WorkingStatusBanner } from "./motion";
 
 export interface RelayTarget {
   action: RelayAction;
@@ -81,10 +86,12 @@ export function StatePill({
   label,
   color,
   theme,
+  working = false,
 }: {
   label: string;
   color: string;
   theme: PluginHostProps["theme"];
+  working?: boolean;
 }) {
   return (
     <View
@@ -97,11 +104,46 @@ export function StatePill({
         borderRadius: 999,
         backgroundColor: theme.colors.surface2,
         borderWidth: 1,
-        borderColor: theme.colors.border,
+        borderColor: working ? color : theme.colors.border,
       }}
     >
-      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color }} />
+      {working ? (
+        <WorkingPulseIndicator color={color} size={7} />
+      ) : (
+        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color }} />
+      )}
       <Text style={{ color, fontSize: 12, fontWeight: "600" }}>{label}</Text>
+    </View>
+  );
+}
+
+export function TagPillRow({
+  tags,
+  theme,
+}: {
+  tags: readonly string[];
+  theme: PluginHostProps["theme"];
+}) {
+  if (!tags || tags.length === 0) return null;
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      {tags.slice(0, 5).map((tag) => (
+        <View
+          key={tag}
+          style={{
+            paddingHorizontal: 8,
+            paddingVertical: 3,
+            borderRadius: 999,
+            backgroundColor: theme.colors.surface2,
+            borderWidth: 1,
+            borderColor: theme.colors.border,
+          }}
+        >
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "500" }}>
+            {tag}
+          </Text>
+        </View>
+      ))}
     </View>
   );
 }
@@ -134,7 +176,8 @@ export function DeskButton({
       : subtle
         ? "transparent"
         : theme.colors.surface2;
-  const fg = primary || danger ? "#FFFFFF" : subtle ? theme.colors.foregroundMuted : theme.colors.foreground;
+  const fg =
+    primary || danger ? "#FFFFFF" : subtle ? theme.colors.foregroundMuted : theme.colors.foreground;
 
   return (
     <Pressable
@@ -170,23 +213,34 @@ export function QueueRow({
   item,
   selected,
   handedOff,
+  hostId = "",
+  showTags = false,
   theme,
   onPress,
 }: {
   item: DeskItem;
   selected: boolean;
   handedOff: boolean;
+  hostId?: string;
+  showTags?: boolean;
   theme: PluginHostProps["theme"];
   onPress: () => void;
 }) {
+  const liveStatus = useLiveAgentStatus(item.agentId, hostId, item.agentStatus);
+  const isWorking =
+    liveStatus === "running" ||
+    liveStatus === "initializing" ||
+    (!item.agentId && item.bucket === "working");
   const dotColor = handedOff
     ? theme.colors.statusSuccess
-    : bucketColor(item.bucket, item.overdue, theme);
-  const rightMeta = item.overdue
-    ? `${item.overdueDays}d late`
-    : item.dueDate
-      ? item.dueDate
-      : formatRelativeAge(item.timestamp);
+    : bucketColor(isWorking ? "working" : item.bucket, item.overdue, theme);
+  const rightMeta = isWorking
+    ? "working"
+    : item.overdue
+      ? `${item.overdueDays}d late`
+      : item.dueDate
+        ? item.dueDate
+        : formatRelativeAge(item.timestamp);
 
   return (
     <Pressable
@@ -210,7 +264,11 @@ export function QueueRow({
         borderColor: selected ? theme.colors.border : "transparent",
       })}
     >
-      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor }} />
+      {isWorking ? (
+        <WorkingPulseIndicator color={dotColor} size={7} />
+      ) : (
+        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor }} />
+      )}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text
           numberOfLines={1}
@@ -234,17 +292,21 @@ export function QueueRow({
         >
           {handedOff ? "Sent to orchestrator · " : ""}
           {item.clientName}
-          {item.draft ? " · draft ready" : ""}
-          {item.sourceBodyHtml ? " · email" : ""}
+          {showTags && item.tags.length > 0 ? ` · ${item.tags.slice(0, 2).join(" · ")}` : ""}
+          {!showTags && item.draft ? " · draft ready" : ""}
           {item.dueDate ? ` · due ${item.dueDate}` : ""}
         </Text>
       </View>
       {rightMeta ? (
         <Text
           style={{
-            color: item.overdue ? theme.colors.statusDanger : theme.colors.foregroundMuted,
+            color: isWorking
+              ? theme.colors.statusSuccess
+              : item.overdue
+                ? theme.colors.statusDanger
+                : theme.colors.foregroundMuted,
             fontSize: 12,
-            fontWeight: item.overdue ? "600" : "400",
+            fontWeight: isWorking || item.overdue ? "600" : "400",
           }}
         >
           {rightMeta}
@@ -262,8 +324,10 @@ export function DecisionCard({
   layout,
   navigation,
   showInlineDecisionButtons,
-  autoShowHtml = false,
+  prefs = DEFAULT_DEVICE_PREFS,
   onRelay,
+  onArchiveEmail,
+  onRetag,
   onOpenClient,
   onWake,
   onRequestArchive,
@@ -276,36 +340,62 @@ export function DecisionCard({
   layout: PluginHostProps["layout"];
   navigation: PluginScreenProps["navigation"];
   showInlineDecisionButtons: boolean;
-  autoShowHtml?: boolean;
+  prefs?: DeskDeviceSettingsValues;
   onRelay: (target: RelayTarget) => void;
+  onArchiveEmail?: (target: ArchiveEmailTarget) => void;
+  onRetag?: (target: RetagTarget) => void;
   onOpenClient?: (slug: string) => void;
   onWake: (item: DeskItem) => void;
   onRequestArchive: (item: DeskItem) => void;
   waking: boolean;
 }) {
   const toast = useToast();
-  const [sourceOpen, setSourceOpen] = useState(false);
+  const liveStatus = useLiveAgentStatus(item.agentId, hostId, item.agentStatus);
+  const isWorkingLive =
+    waking ||
+    liveStatus === "running" ||
+    liveStatus === "initializing" ||
+    (!item.agentId && item.bucket === "working");
+
+  const [sourceOpen, setSourceOpen] = useState(prefs.showSourceDetailsByDefault);
   const [emailPreviewOpen, setEmailPreviewOpen] = useState(false);
   const [draftAsHtml, setDraftAsHtml] = useState(false);
-  const [chatMode, setChatMode] = useState<"closed" | "peek" | "live">("closed");
+  const [chatMode, setChatMode] = useState<"closed" | "peek" | "live">(prefs.defaultChatMode);
+  const [wakeInfoOpen, setWakeInfoOpen] = useState(false);
 
   useEffect(() => {
-    setChatMode("closed");
-    setSourceOpen(false);
-    setEmailPreviewOpen(Boolean(autoShowHtml && item.sourceBodyHtml && !item.draft));
-    setDraftAsHtml(Boolean(autoShowHtml && item.draftHtml));
-  }, [item.id, autoShowHtml, item.sourceBodyHtml, item.draft, item.draftHtml]);
+    setChatMode(prefs.defaultChatMode);
+    setSourceOpen(prefs.showSourceDetailsByDefault);
+    setEmailPreviewOpen(Boolean(prefs.autoShowHtml && item.sourceBodyHtml && !item.draft));
+    setDraftAsHtml(Boolean(prefs.autoShowHtml && item.draftHtml));
+    setWakeInfoOpen(false);
+  }, [
+    item.id,
+    prefs.defaultChatMode,
+    prefs.showSourceDetailsByDefault,
+    prefs.autoShowHtml,
+    item.sourceBodyHtml,
+    item.draft,
+    item.draftHtml,
+  ]);
 
   const canEmbedChat = typeof AgentChat === "function" && Boolean(item.agentId);
   const canExternalLink = typeof ExternalLink === "function";
-  const pillColor = handedOffLabel
+  const hasGmailThread = Boolean(item.sourceAccount && item.sourceThreadId);
+
+  const effectiveBucket = isWorkingLive ? "working" : item.bucket;
+  const pillColor = isWorkingLive
     ? theme.colors.statusSuccess
-    : bucketColor(item.bucket, item.overdue, theme);
-  const pillText = handedOffLabel
-    ? handedOffLabel
-    : item.overdue
-      ? `${bucketLabel(item.bucket)} · ${item.overdueDays}d late`
-      : bucketLabel(item.bucket);
+    : handedOffLabel
+      ? theme.colors.statusSuccess
+      : bucketColor(effectiveBucket, item.overdue, theme);
+  const pillText = isWorkingLive
+    ? "Working"
+    : handedOffLabel
+      ? handedOffLabel
+      : item.overdue
+        ? `${bucketLabel(effectiveBucket)} · ${item.overdueDays}d late`
+        : bucketLabel(effectiveBucket);
 
   const makeTarget = (action: RelayAction): RelayTarget => ({
     action,
@@ -351,11 +441,11 @@ export function DecisionCard({
         backgroundColor: theme.colors.surface1,
         borderRadius: 16,
         borderWidth: 1,
-        borderColor: theme.colors.border,
+        borderColor: isWorkingLive ? theme.colors.statusSuccess : theme.colors.border,
         overflow: "hidden",
       }}
     >
-      {/* Header band */}
+      {/* Header band with clickable Client re-tag pill */}
       <View
         style={{
           flexDirection: "row",
@@ -363,13 +453,36 @@ export function DecisionCard({
           justifyContent: "space-between",
           gap: 10,
           paddingHorizontal: 16,
-          paddingVertical: 12,
+          paddingVertical: 11,
           backgroundColor: theme.colors.surface2,
           borderBottomWidth: 1,
           borderColor: theme.colors.border,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Change client tag for ${item.clientName}`}
+          disabled={!onRetag}
+          onPress={() =>
+            onRetag?.({
+              itemId: item.id,
+              title: item.title,
+              currentSlug: item.clientSlug,
+              currentName: item.clientName,
+              agentId: item.agentId,
+              threadId: item.sourceThreadId,
+            })
+          }
+          style={({ pressed }) => ({
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            flex: 1,
+            minWidth: 0,
+            minHeight: 36,
+            opacity: pressed ? 0.75 : 1,
+          })}
+        >
           <ClientMonogram monogram={item.clientMonogram} theme={theme} size={26} />
           <Text
             numberOfLines={1}
@@ -377,26 +490,39 @@ export function DecisionCard({
           >
             {item.clientName}
           </Text>
-        </View>
-        <StatePill label={pillText} color={pillColor} theme={theme} />
+          {onRetag ? <Icon name="Pencil" size={12} color={theme.colors.foregroundMuted} /> : null}
+        </Pressable>
+        <StatePill label={pillText} color={pillColor} theme={theme} working={isWorkingLive} />
       </View>
 
       {/* Body (>=16px readable mobile copy) */}
       <View style={{ padding: layout.compact ? 16 : 22, gap: 14 }}>
-        <Text
-          selectable
-          style={{
-            color: theme.colors.foreground,
-            fontSize: layout.compact ? 20 : 23,
-            fontWeight: "600",
-            lineHeight: layout.compact ? 26 : 30,
-          }}
-        >
-          {item.title}
-        </Text>
+        <View style={{ gap: 8 }}>
+          <Text
+            selectable
+            style={{
+              color: theme.colors.foreground,
+              fontSize: layout.compact ? 20 : 23,
+              fontWeight: "600",
+              lineHeight: layout.compact ? 26 : 30,
+            }}
+          >
+            {item.title}
+          </Text>
+          {prefs.showThreadTags ? <TagPillRow tags={item.tags} theme={theme} /> : null}
+        </View>
+
+        {/* Live animated working indicator when agent is actively running */}
+        {isWorkingLive ? (
+          <WorkingStatusBanner
+            theme={theme}
+            liveChatOpen={chatMode === "live"}
+            onSteer={canEmbedChat ? () => setChatMode("live") : undefined}
+          />
+        ) : null}
 
         {/* 1-line refresher */}
-        {item.refresher.trim() !== item.title.trim() ? (
+        {prefs.showRefresher && item.refresher.trim() !== item.title.trim() ? (
           <Text
             selectable
             style={{
@@ -409,8 +535,8 @@ export function DecisionCard({
           </Text>
         ) : null}
 
-        {/* Decision question */}
-        {item.question ? (
+        {/* Decision question (hidden while working so Approve isn't visually competing) */}
+        {!isWorkingLive && item.question ? (
           <Text
             style={{
               color: theme.colors.foreground,
@@ -424,7 +550,7 @@ export function DecisionCard({
         ) : null}
 
         {/* Word-for-word outgoing draft (plain or sandboxed HtmlFrame) */}
-        {item.draft ? (
+        {prefs.showDraftInline && item.draft ? (
           <View
             style={{
               backgroundColor: theme.colors.surface0,
@@ -500,9 +626,9 @@ export function DecisionCard({
           </View>
         ) : null}
 
-        {/* High-signal preview links (placed below draft so draft leads above the fold on mobile) */}
-        {item.previewUrls.length > 0 ? (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {/* High-signal preview links */}
+        {prefs.showPreviewLinks && item.previewUrls.length > 0 ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
             {item.previewUrls.slice(0, 3).map((url) => {
               const label = url.replace(/^https?:\/\/(www\.)?/i, "").slice(0, 34);
               if (canExternalLink) {
@@ -526,7 +652,7 @@ export function DecisionCard({
           </View>
         ) : null}
 
-        {/* Inline source email / message preview (sandboxed HtmlFrame) */}
+        {/* Inline source email / message preview */}
         {item.sourceBodyHtml || item.sourceBodyText ? (
           <View style={{ gap: 8 }}>
             <Pressable
@@ -568,38 +694,80 @@ export function DecisionCard({
           </View>
         ) : null}
 
-        {/* Desktop inline Approve / Edit / Dismiss (mobile uses sticky bottom thumb bar) */}
-        {showInlineDecisionButtons && item.bucket === "needs-you" ? (
+        {/* Decision controls (Approve is locked while the agent is actively working!) */}
+        {showInlineDecisionButtons && (item.bucket === "needs-you" || isWorkingLive) ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 2 }}>
+            {isWorkingLive ? (
+              <DeskTooltip
+                text="Approve stays disabled while this agent is working. Use Live chat to steer or wait until it finishes."
+                theme={theme}
+              >
+                <DeskButton
+                  label="Working..."
+                  icon="Loader"
+                  disabled
+                  theme={theme}
+                  onPress={() => {}}
+                />
+              </DeskTooltip>
+            ) : (
+              <DeskButton
+                label={item.draft ? "Approve & send..." : "Approve"}
+                icon="Check"
+                primary
+                theme={theme}
+                onPress={() => onRelay(makeTarget(item.draft ? "approve_close" : "approve"))}
+              />
+            )}
+
             <DeskButton
-              label={item.draft ? "Approve & send..." : "Approve"}
-              icon="Check"
-              primary
-              theme={theme}
-              onPress={() => onRelay(makeTarget(item.draft ? "approve_close" : "approve"))}
-            />
-            <DeskButton
-              label="Edit"
+              label={isWorkingLive ? "Queue note" : "Edit"}
               icon="Pencil"
               theme={theme}
               onPress={() => onRelay(makeTarget("edit"))}
             />
-            <DeskButton
-              label="Dismiss"
-              icon="X"
-              theme={theme}
-              onPress={() => onRelay(makeTarget("dismiss"))}
-            />
+
+            {hasGmailThread && onArchiveEmail ? (
+              <DeskTooltip
+                text="Archive the linked Gmail thread and mark Done, Waiting on reply, or Dismiss."
+                theme={theme}
+              >
+                <DeskButton
+                  label="Archive email"
+                  icon="Archive"
+                  theme={theme}
+                  onPress={() =>
+                    onArchiveEmail({
+                      itemId: item.id,
+                      clientName: item.clientName,
+                      clientSlug: item.clientSlug,
+                      title: item.title,
+                      account: item.sourceAccount!,
+                      threadId: item.sourceThreadId!,
+                      agentId: item.agentId,
+                    })
+                  }
+                />
+              </DeskTooltip>
+            ) : (
+              <DeskButton
+                label="Dismiss"
+                icon="X"
+                disabled={isWorkingLive}
+                theme={theme}
+                onPress={() => onRelay(makeTarget("dismiss"))}
+              />
+            )}
           </View>
         ) : null}
 
         {/* Thread & embedded conversation controls */}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
           {item.canOpenThread ? (
             <DeskButton
               label="Open thread"
               icon="ArrowUpRight"
-              primary={item.bucket !== "needs-you"}
+              primary={!isWorkingLive && item.bucket !== "needs-you"}
               theme={theme}
               onPress={openThread}
             />
@@ -607,21 +775,50 @@ export function DecisionCard({
 
           {canEmbedChat ? (
             <DeskButton
-              label={chatMode === "live" ? "Hide chat" : "Live chat"}
+              label={
+                chatMode === "live"
+                  ? "Hide chat"
+                  : isWorkingLive
+                    ? "Steer in live chat"
+                    : "Live chat"
+              }
               icon="MessageSquare"
+              primary={isWorkingLive && chatMode !== "live"}
               theme={theme}
               onPress={() => setChatMode((m) => (m === "live" ? "closed" : "live"))}
             />
           ) : null}
 
-          {item.canWake ? (
-            <DeskButton
-              label={waking ? "Waking..." : "Wake"}
-              icon="Zap"
-              disabled={waking}
-              theme={theme}
-              onPress={() => onWake(item)}
-            />
+          {item.canWake && !isWorkingLive ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <DeskTooltip
+                text="Wake nudges this idle agent to re-check status and report what needs a decision next. Never sends email or messages."
+                theme={theme}
+              >
+                <DeskButton
+                  label={waking ? "Waking..." : "Wake"}
+                  icon="Zap"
+                  disabled={waking}
+                  theme={theme}
+                  onPress={() => onWake(item)}
+                />
+              </DeskTooltip>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Explain Wake button"
+                onPress={() => setWakeInfoOpen((v) => !v)}
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 999,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: wakeInfoOpen ? theme.colors.surface2 : "transparent",
+                }}
+              >
+                <Icon name="HelpCircle" size={15} color={theme.colors.foregroundMuted} />
+              </Pressable>
+            </View>
           ) : null}
 
           {!layout.compact && onOpenClient ? (
@@ -646,7 +843,7 @@ export function DecisionCard({
 
           {!layout.compact && item.agentId && !item.agentArchived ? (
             <DeskButton
-              label="Archive..."
+              label="Archive agent..."
               icon="Archive"
               subtle
               theme={theme}
@@ -654,6 +851,23 @@ export function DecisionCard({
             />
           ) : null}
         </View>
+
+        {wakeInfoOpen ? (
+          <View
+            style={{
+              padding: 10,
+              borderRadius: 10,
+              backgroundColor: theme.colors.surface2,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+            }}
+          >
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 19 }}>
+              Wake sends a quick read-only check-in prompt to this idle Paseo agent so it reports back
+              with a 2-line status update. It never sends emails or external messages.
+            </Text>
+          </View>
+        ) : null}
 
         {/* Embedded Paseo AgentChat (live interactive steering or read-only peek) */}
         {chatMode !== "closed" && canEmbedChat && item.agentId ? (
@@ -667,7 +881,7 @@ export function DecisionCard({
             >
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
                 {chatMode === "live"
-                  ? "Embedded conversation (live steer)"
+                  ? "Embedded conversation (sending moves this thread to Working)"
                   : "Embedded conversation (read-only peek)"}
               </Text>
               <Pressable
@@ -744,7 +958,7 @@ export function DecisionCard({
               </Text>
               {item.agentId ? (
                 <Text selectable style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
-                  Thread: {item.agentShortId} ({item.agentStatus ?? "active"})
+                  Thread: {item.agentShortId} ({liveStatus ?? "active"})
                   {item.provider ? ` · ${item.provider}` : ""}
                 </Text>
               ) : null}
@@ -767,6 +981,24 @@ export function DecisionCard({
               ) : null}
               {layout.compact ? (
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 6 }}>
+                  {hasGmailThread && onArchiveEmail ? (
+                    <DeskButton
+                      label="Archive email"
+                      icon="Archive"
+                      theme={theme}
+                      onPress={() =>
+                        onArchiveEmail({
+                          itemId: item.id,
+                          clientName: item.clientName,
+                          clientSlug: item.clientSlug,
+                          title: item.title,
+                          account: item.sourceAccount!,
+                          threadId: item.sourceThreadId!,
+                          agentId: item.agentId,
+                        })
+                      }
+                    />
+                  ) : null}
                   {onOpenClient ? (
                     <DeskButton
                       label="Client space"
@@ -783,7 +1015,7 @@ export function DecisionCard({
                   />
                   {item.agentId && !item.agentArchived ? (
                     <DeskButton
-                      label="Archive..."
+                      label="Archive agent..."
                       icon="Archive"
                       theme={theme}
                       onPress={() => onRequestArchive(item)}
@@ -987,11 +1219,6 @@ export function BriefSummaryCard({
   );
 }
 
-/**
- * Cross-platform relay sheet (renders as native bottom sheet on iOS/Android, dialog on desktop).
- * Supports Approve & Close vs Approve & Wait on Reply, Edit, Dismiss, and Draft Reply.
- * Posts ONLY to the configured orchestrator agent.
- */
 export function RelaySheetModal({
   target,
   orchestratorName,
@@ -1079,7 +1306,6 @@ export function RelaySheetModal({
               WhatsApp, or calendar invites directly.
             </Text>
 
-            {/* Approval mode selector for staged drafts (Close vs Wait on reply) */}
             {isApproveMode && target.hasDraft ? (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                 <Pressable
@@ -1195,10 +1421,6 @@ export function RelaySheetModal({
   );
 }
 
-/**
- * Start a new top-level agent task directly from Decision Desk (blank idea or prefilled from an email/client).
- * Relays cleanly to the orchestrator so standard workspace routing & guardrails apply.
- */
 export interface StartTaskSeed {
   clientName?: string;
   clientSlug?: string;
@@ -1273,35 +1495,35 @@ export function StartTaskModal({
                   )
                   .slice(0, 6)
                   .map((c) => {
-                  const active = clientName.toLowerCase() === c.name.toLowerCase();
-                  return (
-                    <Pressable
-                      key={c.slug}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Select client ${c.name}`}
-                      onPress={() => setClientName(c.name)}
-                      style={{
-                        minHeight: 38,
-                        paddingHorizontal: 11,
-                        borderRadius: 999,
-                        justifyContent: "center",
-                        backgroundColor: active ? theme.colors.accent : theme.colors.surface2,
-                        borderWidth: 1,
-                        borderColor: active ? theme.colors.accent : theme.colors.border,
-                      }}
-                    >
-                      <Text
+                    const active = clientName.toLowerCase() === c.name.toLowerCase();
+                    return (
+                      <Pressable
+                        key={c.slug}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Select client ${c.name}`}
+                        onPress={() => setClientName(c.name)}
                         style={{
-                          color: active ? "#FFFFFF" : theme.colors.foreground,
-                          fontSize: 13,
-                          fontWeight: "600",
+                          minHeight: 38,
+                          paddingHorizontal: 11,
+                          borderRadius: 999,
+                          justifyContent: "center",
+                          backgroundColor: active ? theme.colors.accent : theme.colors.surface2,
+                          borderWidth: 1,
+                          borderColor: active ? theme.colors.accent : theme.colors.border,
                         }}
                       >
-                        {c.name}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+                        <Text
+                          style={{
+                            color: active ? "#FFFFFF" : theme.colors.foreground,
+                            fontSize: 13,
+                            fontWeight: "600",
+                          }}
+                        >
+                          {c.name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
               </View>
             ) : null}
 
@@ -1429,9 +1651,6 @@ export function StartTaskModal({
   );
 }
 
-/**
- * Live embedded Orchestrator conversation inside a cross-platform Modal sheet.
- */
 export function OrchestratorChatModal({
   open,
   orchestratorId,

@@ -19,9 +19,25 @@ export function DeskSidebarHeaderItem({
   currentScreen,
   openScreen,
 }: PluginSidebarItemProps) {
-  const { data } = useDeskSnapshot(host.id);
+  const { data, prefs } = useDeskSnapshot(host.id);
   const needsCount = data?.counts.needsYou ?? 0;
+  const stagedDrafts = data?.counts.stagedDrafts ?? 0;
   const inboxCount = data?.counts.inboxActionable ?? 0;
+
+  const badgeCount = (() => {
+    switch (prefs.sidebarBadgeMode) {
+      case "off":
+        return 0;
+      case "drafts-only":
+        return stagedDrafts;
+      case "needs-and-inbox":
+        return needsCount + inboxCount;
+      case "needs-you":
+      default:
+        return needsCount;
+    }
+  })();
+
   const isDeskHome =
     currentScreen?.screenId === "home" && currentScreen.params?.section !== "inbox";
   const isInboxScreen =
@@ -36,7 +52,7 @@ export function DeskSidebarHeaderItem({
         active={isDeskHome || currentScreen?.screenId === "client"}
         onPress={() => openScreen({ screenId: "home", params: { section: "needs-you" } })}
         trailing={
-          needsCount > 0 ? (
+          badgeCount > 0 ? (
             <View
               style={{
                 minWidth: 22,
@@ -49,13 +65,13 @@ export function DeskSidebarHeaderItem({
               }}
             >
               <Text style={{ color: theme.colors.surface0, fontSize: 11, fontWeight: "700" }}>
-                {needsCount > 99 ? "99+" : String(needsCount)}
+                {badgeCount > 99 ? "99+" : String(badgeCount)}
               </Text>
             </View>
           ) : null
         }
       />
-      {inboxCount > 0 ? (
+      {prefs.showInboxSidebarRow && inboxCount > 0 ? (
         <SidebarRow
           id="desk-inbox"
           icon="Inbox"
@@ -63,23 +79,25 @@ export function DeskSidebarHeaderItem({
           active={isInboxScreen}
           onPress={() => openScreen({ screenId: "home", params: { section: "inbox" } })}
           trailing={
-            <View
-              style={{
-                minWidth: 22,
-                height: 20,
-                paddingHorizontal: 6,
-                borderRadius: 999,
-                backgroundColor: theme.colors.surface2,
-                borderWidth: 1,
-                borderColor: theme.colors.border,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Text style={{ color: theme.colors.foreground, fontSize: 11, fontWeight: "700" }}>
-                {inboxCount > 99 ? "99+" : String(inboxCount)}
-              </Text>
-            </View>
+            prefs.sidebarBadgeMode !== "off" ? (
+              <View
+                style={{
+                  minWidth: 22,
+                  height: 20,
+                  paddingHorizontal: 6,
+                  borderRadius: 999,
+                  backgroundColor: theme.colors.surface2,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text style={{ color: theme.colors.foreground, fontSize: 11, fontWeight: "700" }}>
+                  {inboxCount > 99 ? "99+" : String(inboxCount)}
+                </Text>
+              </View>
+            ) : null
           }
         />
       ) : null}

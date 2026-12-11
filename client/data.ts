@@ -1,4 +1,5 @@
 import {
+  useAgent,
   usePaseo,
   useRpc,
   useSettings,
@@ -6,13 +7,15 @@ import {
   type PluginHostProps,
 } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   deskDeviceSettings,
   deskRelayDecisionRpc,
+  deskRetagRpc,
   deskSnapshotRpc,
   deskSyncRpc,
   deskWatchSub,
+  type ArchiveDisposition,
   type DeskDeviceSettingsValues,
   type DeskItem,
   type RelayAction,
@@ -20,43 +23,83 @@ import {
 
 export const DEFAULT_DEVICE_PREFS: DeskDeviceSettingsValues = {
   defaultSection: "needs-you",
-  showDoneLoops: false,
-  hideFyiInbox: true,
+  sidebarBadgeMode: "needs-you",
+  showInboxSidebarRow: true,
+  showThreadTags: true,
+  showRefresher: true,
+  showDraftInline: true,
+  showPreviewLinks: true,
   autoShowHtml: true,
+  showSourceDetailsByDefault: false,
+  defaultChatMode: "closed",
+  hideFyiInbox: true,
+  showDoneLoops: false,
 };
 
 export function useDeskPreferences(): DeskDeviceSettingsValues {
   const settings = useSettings(deskDeviceSettings);
   return useMemo(() => {
-    if (settings.status === "ready") return settings.values;
+    if (settings.status === "ready") {
+      return { ...DEFAULT_DEVICE_PREFS, ...settings.values };
+    }
     return DEFAULT_DEVICE_PREFS;
   }, [settings]);
 }
 
 /**
- * Offline-tolerant TanStack Query snapshot hook:
- * keeps the last successful snapshot visible when reconnecting or offline on mobile.
+ * Offline-tolerant TanStack Query snapshot hook with live Paseo agent_update invalidation.
+ * Keeps the last successful snapshot visible when reconnecting on mobile, and refreshes
+ * immediately when an agent transitions between running and idle.
  */
 export function useDeskSnapshot(hostId: string) {
   const prefs = useDeskPreferences();
+  const paseo = usePaseo();
   const fetchSnapshot = useRpc(deskSnapshotRpc);
   const queryClient = useQueryClient();
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const queryKey = useMemo(
     () => ["decision-desk-snapshot", hostId, prefs.showDoneLoops],
     [hostId, prefs.showDoneLoops],
   );
 
+  const scheduleInvalidate = () => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      void queryClient.invalidateQueries({ queryKey: ["decision-desk-snapshot", hostId] });
+    }, 280);
+  };
+
   useSubscription(deskWatchSub, {}, () => {
-    void queryClient.invalidateQueries({ queryKey: ["decision-desk-snapshot", hostId] });
+    scheduleInvalidate();
   });
+
+  // Subscribe directly to live Paseo agent_update events so embedded AgentChat turns update instantly
+  useEffect(() => {
+    let unsub: (() => void) | undefined;
+    try {
+      if (paseo?.agents && typeof paseo.agents.subscribe === "function") {
+        unsub = paseo.agents.subscribe(() => {
+          scheduleInvalidate();
+        });
+      }
+    } catch {
+      // Optional live subscription on older hosts
+    }
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      try {
+        unsub?.();
+      } catch {}
+    };
+  }, [paseo, hostId, queryClient]);
 
   const query = useQuery({
     queryKey,
     queryFn: () => fetchSnapshot({ includeDone: prefs.showDoneLoops }),
-    staleTime: 15_000,
+    staleTime: 10_000,
     gcTime: 1000 * 60 * 60 * 24,
-    refetchInterval: 25_000,
+    refetchInterval: 20_000,
     retry: 1,
     placeholderData: (prev) => prev,
   });
@@ -67,6 +110,30 @@ export function useDeskSnapshot(hostId: string) {
     isStaleOffline: Boolean(query.data && query.isError),
     refresh: () => queryClient.invalidateQueries({ queryKey: ["decision-desk-snapshot", hostId] }),
   };
+}
+
+/**
+ * Reads live Paseo agent status directly from the client cache so sending a message
+ * in embedded AgentChat flips Working state in 0 ms (before the daemon RPC round-trips).
+ */
+export function useLiveAgentStatus(
+  agentId: string | null | undefined,
+  _hostId: string,
+  fallbackStatus: DeskItem["agentStatus"],
+): DeskItem["agentStatus"] {
+  const safeAgentId = agentId || "__decision_desk_no_agent__";
+  const liveStatus = useAgent(safeAgentId, (agent) => agent.status);
+  if (!agentId) return fallbackStatus;
+  if (
+    liveStatus === "initializing" ||
+    liveStatus === "idle" ||
+    liveStatus === "running" ||
+    liveStatus === "error" ||
+    liveStatus === "closed"
+  ) {
+    return liveStatus;
+  }
+  return fallbackStatus;
 }
 
 export interface RelayPayload {
@@ -85,15 +152,27 @@ export interface RelayPayload {
   agentId?: string;
   channel?: string;
   modelHint?: string;
+  disposition?: ArchiveDisposition;
 }
 
 export function useDeskActions() {
   const paseo = usePaseo();
   const relayRpc = useRpc(deskRelayDecisionRpc);
+  const retagRpc = useRpc(deskRetagRpc);
   const syncRpc = useRpc(deskSyncRpc);
 
   async function relayDecision(input: RelayPayload) {
     return relayRpc(input);
+  }
+
+  async function retagClient(input: {
+    itemId: string;
+    agentId?: string;
+    threadId?: string;
+    clientSlug: string;
+    clientName?: string;
+  }) {
+    return retagRpc(input);
   }
 
   async function syncFeeds(force = false) {
@@ -127,7 +206,7 @@ export function useDeskActions() {
     await paseo.agents.ref(item.agentId).archive();
   }
 
-  return { relayDecision, syncFeeds, wakeAgent, archiveAgentConfirmed };
+  return { relayDecision, retagClient, syncFeeds, wakeAgent, archiveAgentConfirmed };
 }
 
 export function formatRelativeAge(iso: string | null): string {

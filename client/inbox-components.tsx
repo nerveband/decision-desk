@@ -9,16 +9,19 @@ import {
 } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import type { InboxMessage } from "../shared/contracts";
+import type { DeskDeviceSettingsValues, InboxMessage } from "../shared/contracts";
 import {
   ClientMonogram,
   DeskButton,
   StatePill,
+  TagPillRow,
   type RelayTarget,
   type StartTaskSeed,
 } from "./components";
-import { formatRelativeAge } from "./data";
+import { DEFAULT_DEVICE_PREFS, formatRelativeAge, useLiveAgentStatus } from "./data";
 import { DeskHtmlView } from "./html-view";
+import type { ArchiveEmailTarget, RetagTarget } from "./modals";
+import { DeskTooltip, WorkingStatusBanner } from "./motion";
 
 function channelLabel(channel: InboxMessage["channel"]): string {
   switch (channel) {
@@ -51,10 +54,7 @@ function inboxBucketLabel(bucket: InboxMessage["bucket"], hasDraft: boolean): st
   }
 }
 
-function inboxBucketColor(
-  msg: InboxMessage,
-  theme: PluginHostProps["theme"],
-): string {
+function inboxBucketColor(msg: InboxMessage, theme: PluginHostProps["theme"]): string {
   if (msg.draft) return theme.colors.statusSuccess;
   if (msg.bucket === "urgent" || msg.urgency === "high") return theme.colors.statusDanger;
   if (msg.bucket === "client_request" || msg.bucket === "reply_needed") {
@@ -67,12 +67,14 @@ export function InboxQueueRow({
   message,
   selected,
   handedOff,
+  showTags = false,
   theme,
   onPress,
 }: {
   message: InboxMessage;
   selected: boolean;
   handedOff: boolean;
+  showTags?: boolean;
   theme: PluginHostProps["theme"];
   onPress: () => void;
 }) {
@@ -124,7 +126,11 @@ export function InboxQueueRow({
           }}
         >
           {message.fromName} · {message.clientName} · {channelLabel(message.channel)}
-          {message.draft ? " · draft ready" : ""}
+          {showTags && message.tags.length > 0
+            ? ` · ${message.tags.slice(0, 2).join(" · ")}`
+            : message.draft
+              ? " · draft ready"
+              : ""}
         </Text>
       </View>
       {age ? (
@@ -136,7 +142,7 @@ export function InboxQueueRow({
 
 /**
  * Full inline email & message reader built on Paseo's sandboxed HtmlFrame + AgentChat.
- * Lets the user read HTML emails, review staged drafts, start tasks, or approve without opening Gmail.
+ * Supports client re-tagging, live agent steering, and Gmail archiving via orchestrator.
  */
 export function InboxMessageCard({
   message,
@@ -146,8 +152,11 @@ export function InboxMessageCard({
   layout,
   navigation,
   showInlineActionBar,
+  prefs = DEFAULT_DEVICE_PREFS,
   onStartTask,
   onRelay,
+  onArchiveEmail,
+  onRetag,
   onOpenClient,
 }: {
   message: InboxMessage;
@@ -157,22 +166,31 @@ export function InboxMessageCard({
   layout: PluginHostProps["layout"];
   navigation: PluginScreenProps["navigation"];
   showInlineActionBar: boolean;
+  prefs?: DeskDeviceSettingsValues;
   onStartTask: (seed: StartTaskSeed) => void;
   onRelay: (target: RelayTarget) => void;
+  onArchiveEmail?: (target: ArchiveEmailTarget) => void;
+  onRetag?: (target: RetagTarget) => void;
   onOpenClient?: (slug: string) => void;
 }) {
   const toast = useToast();
+  const liveAgentStatus = useLiveAgentStatus(message.linkedAgentId, hostId, null);
+  const isWorkingLive = liveAgentStatus === "running" || liveAgentStatus === "initializing";
+
   const [showPlainBody, setShowPlainBody] = useState(false);
-  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(prefs.defaultChatMode !== "closed");
 
   useEffect(() => {
     setShowPlainBody(false);
-    setChatOpen(false);
-  }, [message.id]);
+    setChatOpen(prefs.defaultChatMode !== "closed" && Boolean(message.linkedAgentId));
+  }, [message.id, prefs.defaultChatMode, message.linkedAgentId]);
 
   const canEmbedChat = typeof AgentChat === "function" && Boolean(message.linkedAgentId);
   const canExternalLink = typeof ExternalLink === "function";
   const hasNativeHtmlFrame = typeof HtmlFrame === "function";
+  const canArchiveGmail = Boolean(
+    message.channel === "gmail" && message.account && message.threadId && onArchiveEmail,
+  );
 
   function openLinkedAgent() {
     if (!message.linkedAgentId) return;
@@ -191,11 +209,11 @@ export function InboxMessageCard({
         backgroundColor: theme.colors.surface1,
         borderRadius: 16,
         borderWidth: 1,
-        borderColor: theme.colors.border,
+        borderColor: isWorkingLive ? theme.colors.statusSuccess : theme.colors.border,
         overflow: "hidden",
       }}
     >
-      {/* Header */}
+      {/* Header with clickable client re-tag */}
       <View
         style={{
           flexDirection: "row",
@@ -203,13 +221,35 @@ export function InboxMessageCard({
           justifyContent: "space-between",
           gap: 10,
           paddingHorizontal: 16,
-          paddingVertical: 12,
+          paddingVertical: 11,
           backgroundColor: theme.colors.surface2,
           borderBottomWidth: 1,
           borderColor: theme.colors.border,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Change client tag for ${message.clientName}`}
+          disabled={!onRetag}
+          onPress={() =>
+            onRetag?.({
+              itemId: message.id,
+              title: message.subject,
+              currentSlug: message.clientSlug,
+              currentName: message.clientName,
+              agentId: message.linkedAgentId,
+              threadId: message.threadId,
+            })
+          }
+          style={({ pressed }) => ({
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            flex: 1,
+            minWidth: 0,
+            opacity: pressed ? 0.75 : 1,
+          })}
+        >
           <ClientMonogram monogram={message.clientMonogram} theme={theme} size={26} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text
@@ -218,21 +258,33 @@ export function InboxMessageCard({
             >
               {message.fromName}
             </Text>
-            <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-              {message.clientName} · {channelLabel(message.channel)}
-              {message.account ? ` (${message.account})` : ""}
-            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+                {message.clientName} · {channelLabel(message.channel)}
+                {message.account ? ` (${message.account})` : ""}
+              </Text>
+              {onRetag ? <Icon name="Pencil" size={11} color={theme.colors.foregroundMuted} /> : null}
+            </View>
           </View>
-        </View>
+        </Pressable>
         <StatePill
-          label={handedOffLabel ?? inboxBucketLabel(message.bucket, Boolean(message.draft))}
-          color={handedOffLabel ? theme.colors.statusSuccess : inboxBucketColor(message, theme)}
+          label={
+            isWorkingLive
+              ? "Working"
+              : handedOffLabel ?? inboxBucketLabel(message.bucket, Boolean(message.draft))
+          }
+          color={
+            isWorkingLive || handedOffLabel
+              ? theme.colors.statusSuccess
+              : inboxBucketColor(message, theme)
+          }
           theme={theme}
+          working={isWorkingLive}
         />
       </View>
 
       <View style={{ padding: layout.compact ? 16 : 20, gap: 14 }}>
-        <View style={{ gap: 4 }}>
+        <View style={{ gap: 6 }}>
           <Text
             selectable
             style={{
@@ -250,9 +302,17 @@ export function InboxMessageCard({
               {message.fromAddress ? ` · ${message.fromAddress}` : ""}
             </Text>
           ) : null}
+          {prefs.showThreadTags ? <TagPillRow tags={message.tags} theme={theme} /> : null}
         </View>
 
-        {/* Attachments */}
+        {isWorkingLive ? (
+          <WorkingStatusBanner
+            theme={theme}
+            liveChatOpen={chatOpen}
+            onSteer={canEmbedChat ? () => setChatOpen(true) : undefined}
+          />
+        ) : null}
+
         {message.attachments.length > 0 ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
             {message.attachments.map((att, idx) => (
@@ -311,8 +371,7 @@ export function InboxMessageCard({
           />
         </View>
 
-        {/* Live preview URLs */}
-        {message.previewUrls.length > 0 ? (
+        {prefs.showPreviewLinks && message.previewUrls.length > 0 ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
             {message.previewUrls.slice(0, 3).map((url) => {
               const label = url.replace(/^https?:\/\/(www\.)?/i, "").slice(0, 34);
@@ -330,8 +389,7 @@ export function InboxMessageCard({
           </View>
         ) : null}
 
-        {/* Staged outgoing draft if already prepared */}
-        {message.draft ? (
+        {prefs.showDraftInline && message.draft ? (
           <View
             style={{
               backgroundColor: theme.colors.surface0,
@@ -357,10 +415,16 @@ export function InboxMessageCard({
           </View>
         ) : null}
 
-        {/* Action row (desktop; mobile uses sticky bottom thumb bar too) */}
         {showInlineActionBar ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {message.draft ? (
+            {isWorkingLive ? (
+              <DeskTooltip
+                text="Linked agent is currently working. Steer in live chat or wait until it finishes."
+                theme={theme}
+              >
+                <DeskButton label="Working..." icon="Loader" disabled theme={theme} onPress={() => {}} />
+              </DeskTooltip>
+            ) : message.draft ? (
               <DeskButton
                 label="Approve & send..."
                 icon="Check"
@@ -426,42 +490,61 @@ export function InboxMessageCard({
               }
             />
 
-            <DeskButton
-              label="Dismiss"
-              icon="X"
-              theme={theme}
-              onPress={() =>
-                onRelay({
-                  action: "dismiss",
-                  itemId: message.id,
-                  clientName: message.clientName,
-                  clientSlug: message.clientSlug,
-                  title: message.subject,
-                  draft: null,
-                  account: message.account,
-                  threadId: message.threadId,
-                  agentId: message.linkedAgentId,
-                  channel: message.channel,
-                })
-              }
-            />
+            {canArchiveGmail ? (
+              <DeskTooltip
+                text="Archive this Gmail thread and signal Done, Waiting on reply, or Not needed."
+                theme={theme}
+              >
+                <DeskButton
+                  label="Archive email"
+                  icon="Archive"
+                  theme={theme}
+                  onPress={() =>
+                    onArchiveEmail!({
+                      itemId: message.id,
+                      clientName: message.clientName,
+                      clientSlug: message.clientSlug,
+                      title: message.subject,
+                      account: message.account!,
+                      threadId: message.threadId!,
+                      agentId: message.linkedAgentId,
+                    })
+                  }
+                />
+              </DeskTooltip>
+            ) : (
+              <DeskButton
+                label="Dismiss"
+                icon="X"
+                theme={theme}
+                onPress={() =>
+                  onRelay({
+                    action: "dismiss",
+                    itemId: message.id,
+                    clientName: message.clientName,
+                    clientSlug: message.clientSlug,
+                    title: message.subject,
+                    draft: null,
+                    account: message.account,
+                    threadId: message.threadId,
+                    agentId: message.linkedAgentId,
+                    channel: message.channel,
+                  })
+                }
+              />
+            )}
           </View>
         ) : null}
 
-        {/* Linked thread & utility controls */}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {message.linkedAgentId ? (
-            <DeskButton
-              label="Open agent"
-              icon="ArrowUpRight"
-              theme={theme}
-              onPress={openLinkedAgent}
-            />
+            <DeskButton label="Open agent" icon="ArrowUpRight" theme={theme} onPress={openLinkedAgent} />
           ) : null}
           {canEmbedChat ? (
             <DeskButton
-              label={chatOpen ? "Hide live chat" : "Live chat"}
+              label={chatOpen ? "Hide live chat" : isWorkingLive ? "Steer in live chat" : "Live chat"}
               icon="MessageSquare"
+              primary={isWorkingLive && !chatOpen}
               theme={theme}
               onPress={() => setChatOpen((v) => !v)}
             />

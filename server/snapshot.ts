@@ -12,12 +12,15 @@ import type {
   DeskSnapshot,
   deskHostSettings,
   deskRelayDecisionRpc,
+  deskRetagRpc,
   deskSearchRpc,
   deskSnapshotRpc,
   deskSyncRpc,
 } from "../shared/contracts";
 import { buildDeskSnapshot, type RawPaseoAgent, type RawPaseoWorkspace } from "./aggregator";
+import { resolveClientIdentity } from "./clients";
 import { loadRuntimeConfig, type DeskRuntimeConfig } from "./config";
+import { loadClientOverrides, resolveOverridesPath, saveClientOverride } from "./overrides";
 import {
   parseBriefsJsonOrMarkdown,
   parseCampaignRadarJson,
@@ -167,6 +170,10 @@ export async function fetchLivePaseo(paseo: PluginHandlerContext["paseo"]): Prom
           requiresAttention: Boolean(a.requiresAttention) || hasPendingPerm,
           attentionReason: asString(a.attentionReason) ?? (hasPendingPerm ? "permission" : null),
           labels: asStringRecord(a.labels),
+          metadata:
+            a.metadata && typeof a.metadata === "object" && !Array.isArray(a.metadata)
+              ? (a.metadata as Record<string, unknown>)
+              : undefined,
         };
       })
       .filter((a) => a.id.length > 0);
@@ -252,6 +259,7 @@ export function createDeskHandlers(
         campaignFile,
         healthFile,
         briefsRes,
+        clientOverrides,
         live,
       ] = await Promise.all([
         readTextSafe(config.openLoopsPath),
@@ -265,6 +273,7 @@ export function createDeskHandlers(
         readTextSafe(config.campaignRadarPath),
         readTextSafe(config.collectorHealthPath),
         readBriefsSafe(config.briefsPath),
+        loadClientOverrides(),
         fetchLivePaseo(ctx.paseo),
       ]);
 
@@ -288,6 +297,7 @@ export function createDeskHandlers(
         campaignAlerts: campaignFile.ok ? parseCampaignRadarJson(campaignFile.text) : [],
         fileBriefs: briefsRes.briefs,
         collectorWarnings: healthFile.ok ? parseCollectorWarnings(healthFile.text) : [],
+        clientOverrides,
         sources: {
           configLoaded: config.configLoaded,
           paseoAgentsCount: live.agents.length,
@@ -321,6 +331,56 @@ export function createDeskHandlers(
     const config = await resolveCurrentConfig(settingsHandle);
     const live = await fetchLivePaseo(ctx.paseo);
     return relayDecisionToOrchestrator(input, live.agents, config, ctx.paseo);
+  }
+
+  async function retagClient(
+    input: RpcInput<typeof deskRetagRpc>,
+    ctx: PluginHandlerContext,
+  ) {
+    const config = await resolveCurrentConfig(settingsHandle);
+    const resolved = resolveClientIdentity({
+      rawClient: input.clientSlug,
+      aliases: config.clientAliases,
+      hiddenClients: [],
+    });
+    const finalName = input.clientName?.trim() || resolved.name;
+    const keys = [input.itemId, input.agentId, input.threadId].filter(
+      (v): v is string => typeof v === "string" && v.trim().length > 0,
+    );
+    await saveClientOverride({
+      keys,
+      slug: resolved.slug,
+      name: finalName,
+    });
+
+    let updatedAgentLabel = false;
+    if (input.agentId && input.agentId.trim()) {
+      try {
+        await ctx.paseo.agents
+          .ref(input.agentId)
+          .setMetadata({ "decision-desk.client": resolved.slug });
+        updatedAgentLabel = true;
+      } catch {
+        // Optional metadata capability on older hosts
+      }
+      try {
+        await execCommand(
+          "paseo",
+          ["agent", "update", input.agentId, "--label", `client=${resolved.slug}`],
+          { timeout: 10_000 },
+        );
+        updatedAgentLabel = true;
+      } catch {
+        // Local override file already persisted even if CLI update unavailable
+      }
+    }
+
+    return {
+      ok: true,
+      clientSlug: resolved.slug,
+      clientName: finalName,
+      updatedAgentLabel,
+    };
   }
 
   async function syncNow(_input: RpcInput<typeof deskSyncRpc>) {
@@ -460,6 +520,7 @@ export function createDeskHandlers(
         [config.proactiveQueuePath, "proactive"],
         [config.calendarProposalsPath, "calendar"],
         [config.briefsPath, "briefs"],
+        [resolveOverridesPath(), "overrides"],
       ];
       const watchedDirs = new Map<string, Set<string>>();
       for (const [filePath, label] of targets) {
@@ -497,6 +558,15 @@ export function createDeskHandlers(
       }
     });
 
+    let unsubscribeAgents: (() => void) | null = null;
+    try {
+      unsubscribeAgents = ctx.paseo.agents.subscribe(() => {
+        emit("agent-update");
+      });
+    } catch {
+      // Optional live agent event stream
+    }
+
     const interval = setInterval(() => {
       if (closed || ctx.signal.aborted) return;
       void ctx.push({ type: "changed", source: "tick", at: new Date().toISOString() }).catch(() => {});
@@ -508,6 +578,11 @@ export function createDeskHandlers(
         closed = true;
         if (debounceTimer) clearTimeout(debounceTimer);
         clearInterval(interval);
+        if (unsubscribeAgents) {
+          try {
+            unsubscribeAgents();
+          } catch {}
+        }
         for (const w of watchers) {
           try {
             w.close();
@@ -518,5 +593,5 @@ export function createDeskHandlers(
     );
   }
 
-  return { getSnapshot, relayDecision, syncNow, searchItems, watchChanges };
+  return { getSnapshot, relayDecision, retagClient, syncNow, searchItems, watchChanges };
 }

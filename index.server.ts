@@ -3,6 +3,7 @@ import { createDeskHandlers } from "./server/snapshot";
 import {
   deskHostSettings,
   deskRelayDecisionRpc,
+  deskRetagRpc,
   deskSearchRpc,
   deskSnapshotRpc,
   deskSyncRpc,
@@ -15,6 +16,7 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(deskSnapshotRpc, handlers.getSnapshot);
   server.handle(deskRelayDecisionRpc, handlers.relayDecision);
+  server.handle(deskRetagRpc, handlers.retagClient);
   server.handle(deskSyncRpc, handlers.syncNow);
   server.handle(deskSearchRpc, handlers.searchItems);
   server.handle(deskWatchSub, handlers.watchChanges);

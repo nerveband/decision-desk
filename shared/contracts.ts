@@ -82,6 +82,7 @@ export const InboxMessageSchema = z.object({
   previewUrls: z.array(z.string()),
   attachments: z.array(InboxAttachmentSchema),
   hygieneIssues: z.array(z.string()),
+  tags: z.array(z.string()),
 });
 export type InboxMessage = z.infer<typeof InboxMessageSchema>;
 
@@ -104,6 +105,7 @@ export const DeskItemSchema = z.object({
   sourceThreadId: z.string().nullable(),
   previewUrls: z.array(z.string()),
   hygieneIssues: z.array(z.string()),
+  tags: z.array(z.string()),
   bucket: DeskBucketSchema,
   clientSlug: z.string(),
   clientName: z.string(),
@@ -223,6 +225,7 @@ export const DeskSnapshotSchema = z.object({
   orchestratorName: z.string().nullable(),
   counts: z.object({
     needsYou: z.number(),
+    stagedDrafts: z.number(),
     inbox: z.number(),
     inboxActionable: z.number(),
     working: z.number(),
@@ -282,8 +285,12 @@ export const RelayActionSchema = z.enum([
   "dismiss",
   "start_task",
   "draft_reply",
+  "archive_email",
 ]);
 export type RelayAction = z.infer<typeof RelayActionSchema>;
+
+export const ArchiveDispositionSchema = z.enum(["done", "waiting", "dismiss"]);
+export type ArchiveDisposition = z.infer<typeof ArchiveDispositionSchema>;
 
 export const deskRelayDecisionRpc = defineRpc({
   name: "desk.relay",
@@ -303,6 +310,7 @@ export const deskRelayDecisionRpc = defineRpc({
     agentId: z.string().optional(),
     channel: z.string().optional(),
     modelHint: z.string().optional(),
+    disposition: ArchiveDispositionSchema.optional(),
   }),
   output: z.object({
     ok: z.boolean(),
@@ -310,6 +318,24 @@ export const deskRelayDecisionRpc = defineRpc({
     orchestratorName: z.string().nullable(),
     relayedAt: z.string(),
     messageSent: z.string(),
+    error: z.string().optional(),
+  }),
+});
+
+export const deskRetagRpc = defineRpc({
+  name: "desk.retag",
+  input: z.object({
+    itemId: z.string(),
+    agentId: z.string().optional(),
+    threadId: z.string().optional(),
+    clientSlug: z.string(),
+    clientName: z.string().optional(),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    clientSlug: z.string(),
+    clientName: z.string(),
+    updatedAgentLabel: z.boolean(),
     error: z.string().optional(),
   }),
 });
@@ -366,15 +392,34 @@ export const deskWatchSub = defineSubscription({
   }),
 });
 
+export const SidebarBadgeModeSchema = z.enum([
+  "needs-you",
+  "drafts-only",
+  "needs-and-inbox",
+  "off",
+]);
+export type SidebarBadgeMode = z.infer<typeof SidebarBadgeModeSchema>;
+
+export const DefaultChatModeSchema = z.enum(["closed", "peek", "live"]);
+export type DefaultChatMode = z.infer<typeof DefaultChatModeSchema>;
+
 export const deskDeviceSettings = defineSettings({
   id: "preferences",
   scope: "device",
-  version: 2,
+  version: 3,
   schema: z.object({
     defaultSection: DeskSectionSchema.default("needs-you"),
-    showDoneLoops: z.boolean().default(false),
-    hideFyiInbox: z.boolean().default(true),
+    sidebarBadgeMode: SidebarBadgeModeSchema.default("needs-you"),
+    showInboxSidebarRow: z.boolean().default(true),
+    showThreadTags: z.boolean().default(true),
+    showRefresher: z.boolean().default(true),
+    showDraftInline: z.boolean().default(true),
+    showPreviewLinks: z.boolean().default(true),
     autoShowHtml: z.boolean().default(true),
+    showSourceDetailsByDefault: z.boolean().default(false),
+    defaultChatMode: DefaultChatModeSchema.default("closed"),
+    hideFyiInbox: z.boolean().default(true),
+    showDoneLoops: z.boolean().default(false),
   }),
 });
 

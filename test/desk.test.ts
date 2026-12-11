@@ -326,6 +326,9 @@ routes:
     fileBriefs: [],
     collectorWarnings: [],
     routes,
+    clientOverrides: {
+      "paseo:agent-run-1": { slug: "harbor", name: "Harbor Civic", updatedAt: "2026-12-11T09:50:00Z" },
+    },
     sources: {
       configLoaded: true,
       paseoAgentsCount: 3,
@@ -345,18 +348,24 @@ routes:
   assert.equal(snapshot.orchestratorId, "orch-001");
   assert.equal(snapshot.inboxMessages.length, 1);
   assert.equal(snapshot.inboxMessages[0].linkedAgentId, "agent-run-1");
+  assert.ok(snapshot.inboxMessages[0].tags.includes("gmail"));
+  assert.ok(snapshot.inboxMessages[0].tags.includes("draft ready"));
   assert.equal(snapshot.items.some((i) => i.clientSlug === "private-vault"), false);
 
   const enriched = snapshot.items.find((i) => i.agentId === "agent-run-1");
   assert.ok(enriched);
+  assert.equal(enriched.clientSlug, "harbor");
+  assert.equal(enriched.clientName, "Harbor Civic");
+  assert.ok(enriched.tags.includes("draft ready"));
   assert.equal(enriched.draftId, "r-draft-99");
   assert.ok(enriched.sourceBodyHtml?.includes("final crops"));
   assert.ok(enriched.previewUrls.includes("https://preview.example.com/crops"));
+  assert.equal(snapshot.counts.stagedDrafts, 1);
   assert.equal(snapshot.counts.calendar, 1);
   assert.equal(snapshot.runningList.overdueWaiting.length, 1);
 });
 
-test("relayDecisionToOrchestrator formats approve_close and start_task and sends only to orchestrator", async () => {
+test("relayDecisionToOrchestrator formats approve_close, archive_email, and start_task and sends only to orchestrator", async () => {
   const sent: { id: string; text: string; options: unknown }[] = [];
   const fakePaseo = {
     agents: {
@@ -381,6 +390,20 @@ test("relayDecisionToOrchestrator formats approve_close and start_task and sends
   });
   assert.ok(closeMsg.includes("[Decision Desk] APPROVE_CLOSE"));
   assert.ok(closeMsg.includes("Draft: r-99"));
+
+  const archiveEmailMsg = formatRelayMessage({
+    action: "archive_email",
+    itemId: "gmail:maya@example.com:thr-1",
+    clientName: "Northwind Studio",
+    title: "Confirm Friday launch",
+    account: "maya@example.com",
+    threadId: "thr-1",
+    disposition: "waiting",
+    note: "Follow up Tuesday if quiet",
+  });
+  assert.ok(archiveEmailMsg.includes("[Decision Desk] ARCHIVE_EMAIL"));
+  assert.ok(archiveEmailMsg.includes("Disposition: waiting"));
+  assert.ok(archiveEmailMsg.includes("Thread: thr-1"));
 
   const startMsg = formatRelayMessage({
     action: "start_task",

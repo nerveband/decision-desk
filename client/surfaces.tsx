@@ -16,9 +16,17 @@ import {
   type RelayTarget,
   type StartTaskSeed,
 } from "./components";
-import { bucketColor, bucketLabel, useDeskActions, useDeskSnapshot, type RelayPayload } from "./data";
+import {
+  bucketColor,
+  bucketLabel,
+  useDeskActions,
+  useDeskSnapshot,
+  useLiveAgentStatus,
+  type RelayPayload,
+} from "./data";
 import { DeskHtmlView } from "./html-view";
 import { InboxMessageCard } from "./inbox-components";
+import { WorkingPulseIndicator, WorkingStatusBanner } from "./motion";
 
 /**
  * Scrolling footer card rendered inside interactive Paseo chats (before approvals & composer).
@@ -35,12 +43,17 @@ export function DeskChatFooterItem({
   const { relayDecision } = useDeskActions();
   const [relayTarget, setRelayTarget] = useState<RelayTarget | null>(null);
   const [sending, setSending] = useState(false);
+  const liveStatus = useLiveAgentStatus(agentId, host.id, null);
 
   if (!snapshot) return null;
 
   const isOrchestrator = snapshot.orchestratorId === agentId;
   const linkedItem = snapshot.items.find((i) => i.agentId === agentId) ?? null;
   const linkedInbox = snapshot.inboxMessages.find((m) => m.linkedAgentId === agentId) ?? null;
+  const isWorkingLive =
+    liveStatus === "running" ||
+    liveStatus === "initializing" ||
+    (!liveStatus && linkedItem?.bucket === "working");
 
   if (!isOrchestrator && !linkedItem && !linkedInbox) return null;
 
@@ -141,16 +154,27 @@ export function DeskChatFooterItem({
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 160 }}>
-          <Icon name={draftText ? "MailCheck" : "Layers"} size={15} color={theme.colors.accent} />
+          {isWorkingLive ? (
+            <WorkingPulseIndicator color={theme.colors.statusSuccess} size={7} />
+          ) : (
+            <Icon name={draftText ? "MailCheck" : "Layers"} size={15} color={theme.colors.accent} />
+          )}
           <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
             {clientName}
-            {draftText ? " · Draft ready for approval" : linkedItem ? ` · ${bucketLabel(linkedItem.bucket)}` : ""}
+            {isWorkingLive
+              ? " · Working (steer in chat)"
+              : draftText
+                ? " · Draft ready for approval"
+                : linkedItem
+                  ? ` · ${bucketLabel(linkedItem.bucket)}`
+                  : ""}
           </Text>
         </View>
         <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
           <Pressable
+            disabled={isWorkingLive}
             accessibilityRole="button"
-            accessibilityLabel="Approve from chat footer"
+            accessibilityLabel={isWorkingLive ? "Approve disabled while working" : "Approve from chat footer"}
             onPress={() =>
               setRelayTarget({
                 action: draftText ? "approve_close" : "approve",
@@ -170,12 +194,21 @@ export function DeskChatFooterItem({
               minHeight: 36,
               paddingHorizontal: 11,
               borderRadius: 9,
-              backgroundColor: theme.colors.accent,
+              backgroundColor: isWorkingLive ? theme.colors.surface2 : theme.colors.accent,
+              borderWidth: isWorkingLive ? 1 : 0,
+              borderColor: theme.colors.border,
+              opacity: isWorkingLive ? 0.6 : 1,
               justifyContent: "center",
             }}
           >
-            <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "600" }}>
-              {draftText ? "Approve draft" : "Approve"}
+            <Text
+              style={{
+                color: isWorkingLive ? theme.colors.foregroundMuted : "#FFFFFF",
+                fontSize: 13,
+                fontWeight: "600",
+              }}
+            >
+              {isWorkingLive ? "Working..." : draftText ? "Approve draft" : "Approve"}
             </Text>
           </Pressable>
           <Pressable
@@ -332,6 +365,15 @@ export function DeskAgentContextPanel({
     () => snapshot?.inboxMessages.find((m) => m.linkedAgentId === params.agentId) ?? null,
     [snapshot, params.agentId],
   );
+  const liveAgentStatus = useLiveAgentStatus(
+    params.agentId,
+    host.id,
+    linkedItem?.agentStatus ?? null,
+  );
+  const isWorkingLive =
+    liveAgentStatus === "running" ||
+    liveAgentStatus === "initializing" ||
+    (!liveAgentStatus && linkedItem?.bucket === "working");
 
   useEffect(() => {
     const label = linkedItem?.clientName ?? linkedInbox?.clientName;
@@ -382,8 +424,13 @@ export function DeskAgentContextPanel({
           </View>
           {linkedItem ? (
             <StatePill
-              label={bucketLabel(linkedItem.bucket)}
-              color={bucketColor(linkedItem.bucket, linkedItem.overdue, theme)}
+              label={isWorkingLive ? "Working" : bucketLabel(linkedItem.bucket)}
+              color={
+                isWorkingLive
+                  ? theme.colors.statusSuccess
+                  : bucketColor(linkedItem.bucket, linkedItem.overdue, theme)
+              }
+              working={isWorkingLive}
               theme={theme}
             />
           ) : null}
@@ -412,12 +459,14 @@ export function DeskAgentContextPanel({
           </View>
         ) : (
           <>
+            {isWorkingLive ? <WorkingStatusBanner theme={theme} /> : null}
             {/* Quick Approve / Edit / Dismiss */}
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
               <DeskButton
-                label={draftText ? "Approve & send..." : "Approve"}
-                icon="Check"
+                label={isWorkingLive ? "Working..." : draftText ? "Approve & send..." : "Approve"}
+                icon={isWorkingLive ? "Loader" : "Check"}
                 primary
+                disabled={isWorkingLive}
                 theme={theme}
                 onPress={() =>
                   setRelayTarget({
