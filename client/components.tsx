@@ -29,7 +29,13 @@ import {
 } from "./data";
 import { DeskHtmlView } from "./html-view";
 import type { ArchiveEmailTarget, RetagTarget } from "./modals";
-import { DeskTooltip, WorkingPulseIndicator, WorkingStatusBanner } from "./motion";
+import {
+  ContextTriggerBox,
+  DeskTooltip,
+  WorkingPulseIndicator,
+  WorkingStatusBanner,
+  type ChatModalTarget,
+} from "./motion";
 
 export interface RelayTarget {
   action: RelayAction;
@@ -108,7 +114,7 @@ export function StatePill({
       }}
     >
       {working ? (
-        <WorkingPulseIndicator color={color} size={7} />
+        <WorkingPulseIndicator color={color} size={13} />
       ) : (
         <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color }} />
       )}
@@ -217,6 +223,7 @@ export function QueueRow({
   showTags = false,
   theme,
   onPress,
+  onOpenContextMenu,
 }: {
   item: DeskItem;
   selected: boolean;
@@ -225,6 +232,7 @@ export function QueueRow({
   showTags?: boolean;
   theme: PluginHostProps["theme"];
   onPress: () => void;
+  onOpenContextMenu?: () => void;
 }) {
   const liveStatus = useLiveAgentStatus(item.agentId, hostId, item.agentStatus);
   const isWorking =
@@ -243,32 +251,34 @@ export function QueueRow({
         : formatRelativeAge(item.timestamp);
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${item.clientName}: ${item.title}`}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-        minHeight: 54,
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-        borderRadius: 12,
-        backgroundColor: selected
-          ? theme.colors.surface2
-          : pressed
-            ? theme.colors.surface1
-            : "transparent",
-        borderWidth: 1,
-        borderColor: selected ? theme.colors.border : "transparent",
-      })}
-    >
-      {isWorking ? (
-        <WorkingPulseIndicator color={dotColor} size={7} />
-      ) : (
-        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor }} />
-      )}
+    <ContextTriggerBox onOpenMenu={onOpenContextMenu}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${item.clientName}: ${item.title}`}
+        onPress={onPress}
+        onLongPress={onOpenContextMenu}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
+          minHeight: 54,
+          paddingHorizontal: 12,
+          paddingVertical: 10,
+          borderRadius: 12,
+          backgroundColor: selected
+            ? theme.colors.surface2
+            : pressed
+              ? theme.colors.surface1
+              : "transparent",
+          borderWidth: 1,
+          borderColor: selected ? theme.colors.border : "transparent",
+        })}
+      >
+        {isWorking ? (
+          <WorkingPulseIndicator color={dotColor} size={15} />
+        ) : (
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor }} />
+        )}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text
           numberOfLines={1}
@@ -312,7 +322,8 @@ export function QueueRow({
           {rightMeta}
         </Text>
       ) : null}
-    </Pressable>
+      </Pressable>
+    </ContextTriggerBox>
   );
 }
 
@@ -331,6 +342,8 @@ export function DecisionCard({
   onOpenClient,
   onWake,
   onRequestArchive,
+  onOpenChatModal,
+  chatDocked = false,
   waking,
 }: {
   item: DeskItem;
@@ -347,6 +360,8 @@ export function DecisionCard({
   onOpenClient?: (slug: string) => void;
   onWake: (item: DeskItem) => void;
   onRequestArchive: (item: DeskItem) => void;
+  onOpenChatModal?: (chat: ChatModalTarget) => void;
+  chatDocked?: boolean;
   waking: boolean;
 }) {
   const toast = useToast();
@@ -516,8 +531,22 @@ export function DecisionCard({
         {isWorkingLive ? (
           <WorkingStatusBanner
             theme={theme}
-            liveChatOpen={chatMode === "live"}
-            onSteer={canEmbedChat ? () => setChatMode("live") : undefined}
+            onSteer={
+              canEmbedChat && item.agentId
+                ? () => {
+                    if ((prefs.chatPlacement === "modal" || chatDocked) && onOpenChatModal) {
+                      onOpenChatModal({
+                        agentId: item.agentId!,
+                        title: item.title,
+                        clientName: item.clientName,
+                        fallbackStatus: item.agentStatus,
+                      });
+                    } else {
+                      setChatMode("live");
+                    }
+                  }
+                : undefined
+            }
           />
         ) : null}
 
@@ -776,16 +805,31 @@ export function DecisionCard({
           {canEmbedChat ? (
             <DeskButton
               label={
-                chatMode === "live"
-                  ? "Hide chat"
-                  : isWorkingLive
-                    ? "Steer in live chat"
-                    : "Live chat"
+                prefs.chatPlacement === "modal" || chatDocked
+                  ? isWorkingLive
+                    ? "Steer in chat modal"
+                    : "Chat modal"
+                  : chatMode === "live"
+                    ? "Hide chat"
+                    : isWorkingLive
+                      ? "Steer in live chat"
+                      : "Live chat"
               }
               icon="MessageSquare"
-              primary={isWorkingLive && chatMode !== "live"}
+              primary={isWorkingLive && chatMode !== "live" && !chatDocked}
               theme={theme}
-              onPress={() => setChatMode((m) => (m === "live" ? "closed" : "live"))}
+              onPress={() => {
+                if ((prefs.chatPlacement === "modal" || chatDocked) && onOpenChatModal && item.agentId) {
+                  onOpenChatModal({
+                    agentId: item.agentId,
+                    title: item.title,
+                    clientName: item.clientName,
+                    fallbackStatus: item.agentStatus,
+                  });
+                } else {
+                  setChatMode((m) => (m === "live" ? "closed" : "live"));
+                }
+              }}
             />
           ) : null}
 
@@ -869,8 +913,8 @@ export function DecisionCard({
           </View>
         ) : null}
 
-        {/* Embedded Paseo AgentChat (live interactive steering or read-only peek) */}
-        {chatMode !== "closed" && canEmbedChat && item.agentId ? (
+        {/* Embedded Paseo AgentChat (inline mode only; skipped when docked in 3rd column or using modal) */}
+        {!chatDocked && prefs.chatPlacement === "inline" && chatMode !== "closed" && canEmbedChat && item.agentId ? (
           <View style={{ gap: 6 }}>
             <View
               style={{

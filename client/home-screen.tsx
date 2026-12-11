@@ -6,7 +6,14 @@ import {
 import { Icon, ScrollView, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import type { DeskItem, DeskSection, InboxChannel, InboxMessage } from "../shared/contracts";
+import type {
+  ChatPlacement,
+  DeskItem,
+  DeskSection,
+  DeskViewMode,
+  InboxChannel,
+  InboxMessage,
+} from "../shared/contracts";
 import {
   ArchiveConfirmModal,
   BriefSummaryCard,
@@ -25,11 +32,21 @@ import {
   formatRelativeAge,
   greetingForHour,
   useDeskActions,
+  useDeskPreferencesControl,
   useDeskSnapshot,
   useLiveAgentStatus,
   type RelayPayload,
 } from "./data";
 import { InboxMessageCard, InboxQueueRow } from "./inbox-components";
+import {
+  DetailFocusModal,
+  DockedChatColumn,
+  ItemActionMenuModal,
+  ResizableSplitter,
+  ThreadChatModal,
+  type ChatModalTarget,
+  type ContextMenuTarget,
+} from "./layout-primitives";
 import {
   ArchiveEmailModal,
   ClientFilterModal,
@@ -38,9 +55,13 @@ import {
   type ArchiveEmailTarget,
   type RetagTarget,
 } from "./modals";
-import { WorkingPulseIndicator } from "./motion";
+import { ContextTriggerBox, WorkingPulseIndicator } from "./motion";
+import { SpatialCanvasView, type CanvasCardEntry } from "./views/canvas-view";
+import { BentoGridView, type GridCardEntry } from "./views/grid-view";
+import { KanbanBoardView } from "./views/kanban-view";
+import { TriageDeckView, type DeckCardEntry } from "./views/triage-deck";
 
-const MAX_DEFAULT_ROWS = 10;
+const MAX_DEFAULT_ROWS = 12;
 
 const SUPPORTS_ACTION_HOOKS =
   typeof useActionScope === "function" && typeof useActionHandler === "function";
@@ -111,6 +132,7 @@ function MediumQueueChip({
   dotColor,
   theme,
   onPress,
+  onOpenContextMenu,
 }: {
   label: string;
   sublabel: string;
@@ -119,48 +141,52 @@ function MediumQueueChip({
   dotColor: string;
   theme: PluginScreenProps["theme"];
   onPress: () => void;
+  onOpenContextMenu?: () => void;
 }) {
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${sublabel}: ${label}`}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        maxWidth: 230,
-        minHeight: 48,
-        paddingHorizontal: 12,
-        paddingVertical: 7,
-        borderRadius: 12,
-        backgroundColor: selected ? theme.colors.surface2 : theme.colors.surface1,
-        borderWidth: 1,
-        borderColor: selected ? theme.colors.accent : theme.colors.border,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        opacity: pressed ? 0.85 : 1,
-      })}
-    >
-      {working ? (
-        <WorkingPulseIndicator color={dotColor} size={6} />
-      ) : (
-        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: dotColor }} />
-      )}
-      <View style={{ flexShrink: 1, minWidth: 0 }}>
-        <Text
-          numberOfLines={1}
-          style={{
-            color: theme.colors.foreground,
-            fontSize: 13,
-            fontWeight: selected ? "600" : "500",
-          }}
-        >
-          {label}
-        </Text>
-        <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
-          {sublabel}
-        </Text>
-      </View>
-    </Pressable>
+    <ContextTriggerBox onOpenMenu={onOpenContextMenu}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${sublabel}: ${label}`}
+        onPress={onPress}
+        onLongPress={onOpenContextMenu}
+        style={({ pressed }) => ({
+          maxWidth: 230,
+          minHeight: 48,
+          paddingHorizontal: 12,
+          paddingVertical: 7,
+          borderRadius: 12,
+          backgroundColor: selected ? theme.colors.surface2 : theme.colors.surface1,
+          borderWidth: 1,
+          borderColor: selected ? theme.colors.accent : theme.colors.border,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          opacity: pressed ? 0.85 : 1,
+        })}
+      >
+        {working ? (
+          <WorkingPulseIndicator color={dotColor} size={14} />
+        ) : (
+          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: dotColor }} />
+        )}
+        <View style={{ flexShrink: 1, minWidth: 0 }}>
+          <Text
+            numberOfLines={1}
+            style={{
+              color: theme.colors.foreground,
+              fontSize: 13,
+              fontWeight: selected ? "600" : "500",
+            }}
+          >
+            {label}
+          </Text>
+          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
+            {sublabel}
+          </Text>
+        </View>
+      </Pressable>
+    </ContextTriggerBox>
   );
 }
 
@@ -170,12 +196,14 @@ function MediumQueueItemChip({
   selected,
   theme,
   onPress,
+  onOpenContextMenu,
 }: {
   item: DeskItem;
   hostId: string;
   selected: boolean;
   theme: PluginScreenProps["theme"];
   onPress: () => void;
+  onOpenContextMenu?: () => void;
 }) {
   const liveStatus = useLiveAgentStatus(item.agentId, hostId, item.agentStatus);
   const working =
@@ -191,9 +219,24 @@ function MediumQueueItemChip({
       dotColor={bucketColor(working ? "working" : item.bucket, item.overdue, theme)}
       theme={theme}
       onPress={onPress}
+      onOpenContextMenu={onOpenContextMenu}
     />
   );
 }
+
+const VIEW_MODES: { id: DeskViewMode; label: string; icon: string }[] = [
+  { id: "split", label: "Split", icon: "Columns2" },
+  { id: "deck", label: "Deck", icon: "Layers" },
+  { id: "kanban", label: "Kanban", icon: "Columns3" },
+  { id: "grid", label: "Grid", icon: "LayoutGrid" },
+  { id: "canvas", label: "Canvas", icon: "Move" },
+];
+
+const CHAT_PLACEMENTS: { id: ChatPlacement; label: string }[] = [
+  { id: "inline", label: "Inline" },
+  { id: "modal", label: "Modal" },
+  { id: "column", label: "3-Col" },
+];
 
 export function DeskHomeScreen({
   theme,
@@ -205,11 +248,24 @@ export function DeskHomeScreen({
 }: PluginScreenProps) {
   const toast = useToast();
   const { data, isLoading, isStaleOffline, error, prefs, refresh } = useDeskSnapshot(host.id);
-  const { relayDecision, retagClient, syncFeeds, wakeAgent, archiveAgentConfirmed } =
-    useDeskActions();
+  const { patchPrefs } = useDeskPreferencesControl();
+  const {
+    relayDecision,
+    retagClient,
+    saveCanvasLayout,
+    syncFeeds,
+    wakeAgent,
+    archiveAgentConfirmed,
+  } = useDeskActions();
 
   const initialSection = (params.section as DeskSection | undefined) ?? prefs.defaultSection;
   const [section, setSection] = useState<DeskSection>(initialSection);
+  const [viewMode, setViewMode] = useState<DeskViewMode>(prefs.viewMode);
+  const [chatPlacement, setChatPlacement] = useState<ChatPlacement>(prefs.chatPlacement);
+  const [queueWidth, setQueueWidth] = useState<number>(prefs.queuePaneWidth);
+  const [chatWidth, setChatWidth] = useState<number>(prefs.chatPaneWidth);
+  const [showMediumSidebar, setShowMediumSidebar] = useState<boolean>(prefs.showMediumSidebar);
+
   const [clientFilter, setClientFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [inboxChannelFilter, setInboxChannelFilter] = useState<"all" | "drafts" | InboxChannel>(
@@ -225,6 +281,10 @@ export function DeskHomeScreen({
   const [relayTarget, setRelayTarget] = useState<RelayTarget | null>(null);
   const [archiveEmailTarget, setArchiveEmailTarget] = useState<ArchiveEmailTarget | null>(null);
   const [retagTarget, setRetagTarget] = useState<RetagTarget | null>(null);
+  const [chatModalTarget, setChatModalTarget] = useState<ChatModalTarget | null>(null);
+  const [contextTarget, setContextTarget] = useState<ContextMenuTarget | null>(null);
+  const [detailModalTarget, setDetailModalTarget] = useState<ContextMenuTarget | null>(null);
+
   const [clientsModalOpen, setClientsModalOpen] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [relaying, setRelaying] = useState(false);
@@ -234,12 +294,6 @@ export function DeskHomeScreen({
   const [showHandled, setShowHandled] = useState(false);
   const refreshTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
-  useEffect(() => {
-    return () => {
-      for (const t of refreshTimersRef.current) clearTimeout(t);
-    };
-  }, []);
-
   const [startSeed, setStartSeed] = useState<StartTaskSeed | null>(null);
   const [bossChatOpen, setBossChatOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -247,6 +301,29 @@ export function DeskHomeScreen({
   const [archiveTarget, setArchiveTarget] = useState<DeskItem | null>(null);
   const [archiving, setArchiving] = useState(false);
   const [wakingId, setWakingId] = useState<string | null>(null);
+
+  // Sync device preference changes made in Customize/Settings
+  useEffect(() => {
+    setViewMode(prefs.viewMode);
+  }, [prefs.viewMode]);
+  useEffect(() => {
+    setChatPlacement(prefs.chatPlacement);
+  }, [prefs.chatPlacement]);
+  useEffect(() => {
+    setQueueWidth(prefs.queuePaneWidth);
+  }, [prefs.queuePaneWidth]);
+  useEffect(() => {
+    setChatWidth(prefs.chatPaneWidth);
+  }, [prefs.chatPaneWidth]);
+  useEffect(() => {
+    setShowMediumSidebar(prefs.showMediumSidebar);
+  }, [prefs.showMediumSidebar]);
+
+  useEffect(() => {
+    return () => {
+      for (const t of refreshTimersRef.current) clearTimeout(t);
+    };
+  }, []);
 
   useEffect(() => {
     if (params.section) {
@@ -262,7 +339,7 @@ export function DeskHomeScreen({
 
   useEffect(() => {
     setShowAllRows(false);
-  }, [section, clientFilter, inboxChannelFilter, searchQuery]);
+  }, [section, clientFilter, inboxChannelFilter, searchQuery, viewMode]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -284,28 +361,29 @@ export function DeskHomeScreen({
     );
   };
 
-  const filteredItems = useMemo(() => {
+  const allScopedItems = useMemo(() => {
     const items = (data?.items ?? []).filter((i) => !isItemCleared(i));
     const byClient =
       clientFilter === "all" ? items : items.filter((i) => i.clientSlug === clientFilter);
-    const bySection = (() => {
-      switch (section) {
-        case "needs-you":
-          return byClient.filter((i) => i.bucket === "needs-you");
-        case "working":
-          return byClient.filter((i) => i.bucket === "working");
-        case "waiting":
-          return byClient.filter((i) => i.bucket === "waiting" || i.bucket === "parked");
-        case "open-loops":
-          return byClient.filter((i) => Boolean(i.loopId));
-        default:
-          return [];
-      }
-    })();
     return normalizedQuery
-      ? bySection.filter((i) => itemMatchesQuery(i, normalizedQuery))
-      : bySection;
-  }, [data, section, clientFilter, normalizedQuery, clearedKeys, showHandled]);
+      ? byClient.filter((i) => itemMatchesQuery(i, normalizedQuery))
+      : byClient;
+  }, [data, clientFilter, normalizedQuery, clearedKeys, showHandled]);
+
+  const filteredItems = useMemo(() => {
+    switch (section) {
+      case "needs-you":
+        return allScopedItems.filter((i) => i.bucket === "needs-you");
+      case "working":
+        return allScopedItems.filter((i) => i.bucket === "working");
+      case "waiting":
+        return allScopedItems.filter((i) => i.bucket === "waiting" || i.bucket === "parked");
+      case "open-loops":
+        return allScopedItems.filter((i) => Boolean(i.loopId));
+      default:
+        return [];
+    }
+  }, [allScopedItems, section]);
 
   const filteredInbox = useMemo(() => {
     const all = (data?.inboxMessages ?? []).filter((m) => !isInboxCleared(m));
@@ -313,7 +391,11 @@ export function DeskHomeScreen({
       if (clientFilter !== "all" && m.clientSlug !== clientFilter) return false;
       if (!showFyi && m.bucket === "fyi" && !m.draft) return false;
       if (inboxChannelFilter === "drafts" && !m.draft) return false;
-      if (inboxChannelFilter !== "all" && inboxChannelFilter !== "drafts" && m.channel !== inboxChannelFilter) {
+      if (
+        inboxChannelFilter !== "all" &&
+        inboxChannelFilter !== "drafts" &&
+        m.channel !== inboxChannelFilter
+      ) {
         return false;
       }
       if (normalizedQuery && !inboxMatchesQuery(m, normalizedQuery)) return false;
@@ -328,7 +410,10 @@ export function DeskHomeScreen({
     return all.filter((c) => {
       if (clientFilter !== "all" && c.clientSlug !== clientFilter) return false;
       if (!normalizedQuery) return true;
-      const hay = [c.summary, c.clientName, c.who, c.proposedTime].filter(Boolean).join(" ").toLowerCase();
+      const hay = [c.summary, c.clientName, c.who, c.proposedTime]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
       return hay.includes(normalizedQuery);
     });
   }, [data, clientFilter, normalizedQuery, clearedKeys, showHandled]);
@@ -341,6 +426,14 @@ export function DeskHomeScreen({
     );
   }, [data, normalizedQuery]);
 
+  // Unified entries feed for Deck / Grid / Canvas views based on active section
+  const boardEntries = useMemo<(DeckCardEntry & GridCardEntry & CanvasCardEntry)[]>(() => {
+    if (section === "inbox") {
+      return filteredInbox.map((message) => ({ kind: "inbox", id: message.id, message }));
+    }
+    return filteredItems.map((item) => ({ kind: "item", id: item.id, item }));
+  }, [section, filteredInbox, filteredItems]);
+
   const selectedItem = useMemo(() => {
     if (filteredItems.length === 0) return null;
     return filteredItems.find((i) => i.id === selectedId) ?? filteredItems[0];
@@ -351,7 +444,6 @@ export function DeskHomeScreen({
     return filteredInbox.find((m) => m.id === selectedInboxId) ?? filteredInbox[0];
   }, [filteredInbox, selectedInboxId]);
 
-  // Live Paseo agent status for mobile thumb bar Approve lock
   const selectedItemLiveStatus = useLiveAgentStatus(
     selectedItem?.agentId,
     host.id,
@@ -365,16 +457,22 @@ export function DeskHomeScreen({
         (!selectedItem.agentId && selectedItem.bucket === "working")),
   );
 
-  const selectedInboxLiveStatus = useLiveAgentStatus(
-    selectedInbox?.linkedAgentId,
-    host.id,
-    null,
-  );
+  const selectedInboxLiveStatus = useLiveAgentStatus(selectedInbox?.linkedAgentId, host.id, null);
   const selectedInboxWorking =
     selectedInboxLiveStatus === "running" || selectedInboxLiveStatus === "initializing";
 
   const visibleRows = showAllRows ? filteredItems : filteredItems.slice(0, MAX_DEFAULT_ROWS);
   const visibleInboxRows = showAllRows ? filteredInbox : filteredInbox.slice(0, MAX_DEFAULT_ROWS);
+
+  function switchViewMode(next: DeskViewMode) {
+    setViewMode(next);
+    void patchPrefs({ viewMode: next });
+  }
+
+  function switchChatPlacement(next: ChatPlacement) {
+    setChatPlacement(next);
+    void patchPrefs({ chatPlacement: next });
+  }
 
   function selectNextItem() {
     if (section === "inbox") {
@@ -430,7 +528,6 @@ export function DeskHomeScreen({
                       : "Dismissed · relayed";
       setHandedOff((prev) => ({ ...prev, [payload.itemId]: badgeText }));
 
-      // Optimistically clear handled items from active queues right away
       const clearsQueue =
         payload.action === "approve_close" ||
         payload.action === "approve_wait" ||
@@ -455,7 +552,6 @@ export function DeskHomeScreen({
         { variant: "success" },
       );
       await refresh();
-      // Catch up after orchestrator finishes send-and-archive + feed prune
       for (const delay of [4000, 12000]) {
         const t = setTimeout(() => {
           void refresh();
@@ -549,14 +645,50 @@ export function DeskHomeScreen({
     }
   }
 
-  // 3-tier measured responsive layout:
-  // - Mobile (<680px content): sticky bottom thumb bar, card over queue
-  // - Medium (680-1019px content, e.g. 1117px desktop window beside Paseo sidebar):
-  //   spacious single-column focus view with compact queue switcher rail above card
-  // - Wide (>=1020px content, e.g. 1440px+ desktop): roomy 2-column Glasshouse split
+  // Responsive layout tiers (measured on container so 390px phone, 820px iPad, 1117px tight desktop,
+  // and 1440px+ widescreen all adapt cleanly with zero compression or overflow)
   const isMobile = layout.compact || (containerWidth > 0 && containerWidth < 680);
   const isWide = !isMobile && (containerWidth === 0 || containerWidth >= 1020);
   const isMedium = !isMobile && !isWide;
+
+  // Determine whether the docked 3rd-column Live Chat fits comfortably at the current width
+  const canDockThirdCol =
+    viewMode === "split" &&
+    chatPlacement === "column" &&
+    !isMobile &&
+    (containerWidth === 0 || containerWidth >= 760);
+
+  // Clamp draggable pane widths cleanly to available container width
+  const effectiveQueueW = Math.round(
+    Math.max(
+      220,
+      Math.min(
+        queueWidth,
+        isWide
+          ? canDockThirdCol
+            ? Math.max(250, Math.min(380, Math.round((containerWidth || 1200) * 0.27)))
+            : Math.min(520, Math.round((containerWidth || 1200) * 0.45))
+          : Math.min(310, Math.round((containerWidth || 840) * 0.38)),
+      ),
+    ),
+  );
+
+  const effectiveChatW = Math.round(
+    Math.max(
+      280,
+      Math.min(
+        chatWidth,
+        isWide
+          ? Math.min(520, Math.round((containerWidth || 1200) * 0.34))
+          : Math.min(360, Math.round((containerWidth || 840) * 0.44)),
+      ),
+    ),
+  );
+
+  const effectivePrefs = useMemo(
+    () => ({ ...prefs, viewMode, chatPlacement, queuePaneWidth: queueWidth, chatPaneWidth: chatWidth }),
+    [prefs, viewMode, chatPlacement, queueWidth, chatWidth],
+  );
 
   const handledCount = Object.keys(handedOff).length;
   const liveNeedsCount = (data?.items ?? []).filter(
@@ -580,10 +712,11 @@ export function DeskHomeScreen({
     { id: "open-loops", label: "Open loops", count: data?.counts.openLoops ?? 0 },
   ];
 
+  const isMultiViewSection = section !== "briefs" && section !== "calendar";
   const showMobileDecisionThumbBar =
-    isMobile && section === "needs-you" && Boolean(selectedItem);
+    isMobile && viewMode === "split" && section === "needs-you" && Boolean(selectedItem);
   const showMobileInboxThumbBar =
-    isMobile && section === "inbox" && Boolean(selectedInbox);
+    isMobile && viewMode === "split" && section === "inbox" && Boolean(selectedInbox);
   const hasMobileThumbBar = showMobileDecisionThumbBar || showMobileInboxThumbBar;
 
   const greetingName = data?.userName?.trim() || "";
@@ -598,6 +731,27 @@ export function DeskHomeScreen({
   const activeInboxIndex = selectedInbox
     ? Math.max(0, filteredInbox.findIndex((m) => m.id === selectedInbox.id))
     : 0;
+
+  // Use generous width for 3-column split, Kanban, Grid, and Canvas
+  const expandFullCanvas =
+    canDockThirdCol || viewMode === "kanban" || viewMode === "grid" || viewMode === "canvas";
+
+  const activeDockedChat =
+    section === "inbox" && selectedInbox
+      ? {
+          agentId: selectedInbox.linkedAgentId,
+          title: selectedInbox.subject,
+          clientName: selectedInbox.clientName,
+          fallbackStatus: null as DeskItem["agentStatus"],
+        }
+      : selectedItem
+        ? {
+            agentId: selectedItem.agentId,
+            title: selectedItem.title,
+            clientName: selectedItem.clientName,
+            fallbackStatus: selectedItem.agentStatus,
+          }
+        : null;
 
   return (
     <View
@@ -619,11 +773,11 @@ export function DeskHomeScreen({
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={{
-          paddingHorizontal: isMobile ? 16 : isMedium ? 24 : 36,
-          paddingTop: isMobile ? 14 : 26,
+          paddingHorizontal: isMobile ? 16 : expandFullCanvas ? 22 : isMedium ? 24 : 36,
+          paddingTop: isMobile ? 14 : 24,
           paddingBottom: hasMobileThumbBar ? 104 : 48,
           gap: 14,
-          maxWidth: isMedium ? 860 : 1220,
+          maxWidth: expandFullCanvas ? 1640 : isMedium && !showMediumSidebar ? 880 : 1280,
           width: "100%",
           alignSelf: "center",
         }}
@@ -732,57 +886,59 @@ export function DeskHomeScreen({
           </View>
         ) : null}
 
-        {/* Section pills */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
-        >
-          {sectionPills.map((pill) => {
-            const active = section === pill.id;
-            return (
-              <Pressable
-                key={pill.id}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                onPress={() => setSection(pill.id)}
-                style={({ pressed }) => ({
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 6,
-                  minHeight: 44,
-                  paddingHorizontal: 14,
-                  borderRadius: 999,
-                  backgroundColor: active ? theme.colors.accent : theme.colors.surface1,
-                  borderWidth: 1,
-                  borderColor: active ? theme.colors.accent : theme.colors.border,
-                  opacity: pressed ? 0.85 : 1,
-                })}
-              >
-                <Text
-                  style={{
-                    color: active ? "#FFFFFF" : theme.colors.foreground,
-                    fontSize: 14,
-                    fontWeight: active ? "600" : "500",
-                  }}
+        {/* Section pills (hidden in Kanban since Kanban shows all 4 live lanes together) */}
+        {viewMode !== "kanban" ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+          >
+            {sectionPills.map((pill) => {
+              const active = section === pill.id;
+              return (
+                <Pressable
+                  key={pill.id}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => setSection(pill.id)}
+                  style={({ pressed }) => ({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    minHeight: 44,
+                    paddingHorizontal: 14,
+                    borderRadius: 999,
+                    backgroundColor: active ? theme.colors.accent : theme.colors.surface1,
+                    borderWidth: 1,
+                    borderColor: active ? theme.colors.accent : theme.colors.border,
+                    opacity: pressed ? 0.85 : 1,
+                  })}
                 >
-                  {pill.label}
-                </Text>
-                <Text
-                  style={{
-                    color: active ? "rgba(255,255,255,0.82)" : theme.colors.foregroundMuted,
-                    fontSize: 12,
-                    fontWeight: "600",
-                  }}
-                >
-                  {pill.count}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+                  <Text
+                    style={{
+                      color: active ? "#FFFFFF" : theme.colors.foreground,
+                      fontSize: 14,
+                      fontWeight: active ? "600" : "500",
+                    }}
+                  >
+                    {pill.label}
+                  </Text>
+                  <Text
+                    style={{
+                      color: active ? "rgba(255,255,255,0.82)" : theme.colors.foregroundMuted,
+                      fontSize: 12,
+                      fontWeight: "600",
+                    }}
+                  >
+                    {pill.count}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
 
-        {/* Top Utility Toolbar: Search + Clients Quick-Filter + Customize + Copy list */}
+        {/* Top Utility Toolbar: Search + Clients Quick-Filter + Customize + Copy */}
         <View
           style={{
             flexDirection: isMobile ? "column" : "row",
@@ -833,7 +989,7 @@ export function DeskHomeScreen({
             ) : null}
           </View>
 
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Filter by client"
@@ -874,7 +1030,9 @@ export function DeskHomeScreen({
               <Icon
                 name="ChevronDown"
                 size={14}
-                color={clientFilter !== "all" ? "rgba(255,255,255,0.85)" : theme.colors.foregroundMuted}
+                color={
+                  clientFilter !== "all" ? "rgba(255,255,255,0.85)" : theme.colors.foregroundMuted
+                }
               />
             </Pressable>
 
@@ -972,6 +1130,147 @@ export function DeskHomeScreen({
           </View>
         </View>
 
+        {/* View Mode + Chat Placement Workbench Bar (Desktop, Tablet, and Mobile) */}
+        {isMultiViewSection ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 10, alignItems: "center", paddingVertical: 2 }}
+          >
+            {/* 5-Way View Mode Segmented Control */}
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                padding: 3,
+                borderRadius: 11,
+                backgroundColor: theme.colors.surface1,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                gap: 2,
+              }}
+            >
+              {VIEW_MODES.map((m) => {
+                const active = viewMode === m.id;
+                return (
+                  <Pressable
+                    key={m.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Switch to ${m.label} view`}
+                    accessibilityState={{ selected: active }}
+                    onPress={() => switchViewMode(m.id)}
+                    style={{
+                      minHeight: 36,
+                      paddingHorizontal: 10,
+                      borderRadius: 8,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 5,
+                      backgroundColor: active ? theme.colors.foreground : "transparent",
+                    }}
+                  >
+                    <Icon
+                      name={m.icon}
+                      size={14}
+                      color={active ? theme.colors.surface0 : theme.colors.foregroundMuted}
+                    />
+                    <Text
+                      style={{
+                        color: active ? theme.colors.surface0 : theme.colors.foreground,
+                        fontSize: 13,
+                        fontWeight: active ? "600" : "500",
+                      }}
+                    >
+                      {m.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {/* Chat Placement Switcher (Inline | Modal | 3-Col) */}
+            {viewMode === "split" ? (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  padding: 3,
+                  borderRadius: 11,
+                  backgroundColor: theme.colors.surface1,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                  gap: 2,
+                }}
+              >
+                <View style={{ paddingHorizontal: 6, flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <Icon name="MessageSquare" size={13} color={theme.colors.foregroundMuted} />
+                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
+                    Chat:
+                  </Text>
+                </View>
+                {CHAT_PLACEMENTS.filter((p) => (!isMobile ? true : p.id !== "column")).map((p) => {
+                  const active = chatPlacement === p.id;
+                  return (
+                    <Pressable
+                      key={p.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Chat placement ${p.label}`}
+                      accessibilityState={{ selected: active }}
+                      onPress={() => switchChatPlacement(p.id)}
+                      style={{
+                        minHeight: 34,
+                        paddingHorizontal: 9,
+                        borderRadius: 8,
+                        justifyContent: "center",
+                        backgroundColor: active ? theme.colors.accent : "transparent",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: active ? "#FFFFFF" : theme.colors.foreground,
+                          fontSize: 12,
+                          fontWeight: "600",
+                        }}
+                      >
+                        {p.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+
+            {/* Medium / Tablet sidebar toggle (lets 1117px & iPad switch between Compact Rail and Resizable Split Sidebar!) */}
+            {viewMode === "split" && isMedium && !canDockThirdCol ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={showMediumSidebar ? "Use compact rail" : "Show resizable sidebar"}
+                onPress={() => {
+                  const next = !showMediumSidebar;
+                  setShowMediumSidebar(next);
+                  void patchPrefs({ showMediumSidebar: next });
+                }}
+                style={{
+                  minHeight: 40,
+                  paddingHorizontal: 11,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: showMediumSidebar ? theme.colors.accent : theme.colors.border,
+                  backgroundColor: showMediumSidebar ? theme.colors.surface2 : theme.colors.surface1,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                }}
+              >
+                <Icon name="PanelLeft" size={14} color={theme.colors.foreground} />
+                <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+                  {showMediumSidebar ? "Hide sidebar" : "Show sidebar"}
+                </Text>
+              </Pressable>
+            ) : null}
+          </ScrollView>
+        ) : null}
+
         {/* Loading / hard error state */}
         {isLoading && !data ? (
           <View style={{ paddingVertical: 32, alignItems: "center" }}>
@@ -1000,312 +1299,72 @@ export function DeskHomeScreen({
           </View>
         ) : null}
 
-        {/* === UNIFIED INBOX VIEW (Email + WhatsApp + Slack + iMessage + Drafts) === */}
-        {data && section === "inbox" ? (
-          <View style={{ gap: 14 }}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+        {/* === INBOX CHANNEL FILTER PILLS (shared across Split / Deck / Grid / Canvas when Inbox active) === */}
+        {data && section === "inbox" && viewMode !== "kanban" ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+          >
+            {(
+              [
+                ["all", "All actionable"],
+                ["drafts", "Drafts ready"],
+                ["gmail", "Email"],
+                ["whatsapp", "WhatsApp"],
+                ["slack", "Slack"],
+                ["imessage", "iMessage"],
+              ] as const
+            ).map(([key, label]) => {
+              const active = inboxChannelFilter === key;
+              return (
+                <Pressable
+                  key={key}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Filter inbox ${label}`}
+                  onPress={() => setInboxChannelFilter(key)}
+                  style={{
+                    minHeight: 38,
+                    paddingHorizontal: 12,
+                    borderRadius: 999,
+                    justifyContent: "center",
+                    backgroundColor: active ? theme.colors.foreground : theme.colors.surface1,
+                    borderWidth: 1,
+                    borderColor: active ? theme.colors.foreground : theme.colors.border,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: active ? theme.colors.surface0 : theme.colors.foreground,
+                      fontSize: 13,
+                      fontWeight: "600",
+                    }}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Toggle FYI messages"
+              onPress={() => setShowFyi((v) => !v)}
+              style={{
+                minHeight: 38,
+                paddingHorizontal: 12,
+                borderRadius: 999,
+                justifyContent: "center",
+                backgroundColor: showFyi ? theme.colors.surface2 : "transparent",
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+              }}
             >
-              {(
-                [
-                  ["all", "All actionable"],
-                  ["drafts", "Drafts ready"],
-                  ["gmail", "Email"],
-                  ["whatsapp", "WhatsApp"],
-                  ["slack", "Slack"],
-                  ["imessage", "iMessage"],
-                ] as const
-              ).map(([key, label]) => {
-                const active = inboxChannelFilter === key;
-                return (
-                  <Pressable
-                    key={key}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Filter inbox ${label}`}
-                    onPress={() => setInboxChannelFilter(key)}
-                    style={{
-                      minHeight: 38,
-                      paddingHorizontal: 12,
-                      borderRadius: 999,
-                      justifyContent: "center",
-                      backgroundColor: active ? theme.colors.foreground : theme.colors.surface1,
-                      borderWidth: 1,
-                      borderColor: active ? theme.colors.foreground : theme.colors.border,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: active ? theme.colors.surface0 : theme.colors.foreground,
-                        fontSize: 13,
-                        fontWeight: "600",
-                      }}
-                    >
-                      {label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Toggle FYI messages"
-                onPress={() => setShowFyi((v) => !v)}
-                style={{
-                  minHeight: 38,
-                  paddingHorizontal: 12,
-                  borderRadius: 999,
-                  justifyContent: "center",
-                  backgroundColor: showFyi ? theme.colors.surface2 : "transparent",
-                  borderWidth: 1,
-                  borderColor: theme.colors.border,
-                }}
-              >
-                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "500" }}>
-                  {showFyi ? "Hiding noise only" : "Include FYI"}
-                </Text>
-              </Pressable>
-            </ScrollView>
-
-            {filteredInbox.length === 0 ? (
-              <View
-                style={{
-                  padding: 24,
-                  borderRadius: 16,
-                  backgroundColor: theme.colors.surface1,
-                  borderWidth: 1,
-                  borderColor: theme.colors.border,
-                  gap: 10,
-                }}
-              >
-                <Text style={{ color: theme.colors.foreground, fontSize: 17, fontWeight: "600" }}>
-                  {normalizedQuery ? "No matching messages" : "Inbox clear"}
-                </Text>
-                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 16 }}>
-                  {normalizedQuery
-                    ? `No inbox items matched "${searchQuery.trim()}".`
-                    : data.sources.inboxLoaded
-                      ? "No actionable emails or messages match this filter right now."
-                      : "Configure inboxFeedPath or gmailTriageLogPath in Settings to stream your inbox here."}
-                </Text>
-              </View>
-            ) : isMedium ? (
-              /* Medium desktop (e.g. 1117px window): compact switcher rail + spacious full-width card */
-              <View style={{ gap: 14 }}>
-                <View style={{ gap: 8 }}>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 8,
-                    }}
-                  >
-                    <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>
-                      Message {activeInboxIndex + 1} of {filteredInbox.length}
-                    </Text>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Previous message"
-                        onPress={selectPrevItem}
-                        style={{
-                          minHeight: 34,
-                          minWidth: 34,
-                          borderRadius: 8,
-                          borderWidth: 1,
-                          borderColor: theme.colors.border,
-                          backgroundColor: theme.colors.surface1,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Icon name="ChevronLeft" size={16} color={theme.colors.foreground} />
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Next message"
-                        onPress={selectNextItem}
-                        style={{
-                          minHeight: 34,
-                          minWidth: 34,
-                          borderRadius: 8,
-                          borderWidth: 1,
-                          borderColor: theme.colors.border,
-                          backgroundColor: theme.colors.surface1,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Icon name="ChevronRight" size={16} color={theme.colors.foreground} />
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => setMediumListOpen((v) => !v)}
-                        style={{
-                          minHeight: 34,
-                          paddingHorizontal: 10,
-                          borderRadius: 8,
-                          borderWidth: 1,
-                          borderColor: theme.colors.border,
-                          backgroundColor: mediumListOpen ? theme.colors.surface2 : theme.colors.surface1,
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
-                          {mediumListOpen ? "Compact rail" : `All ${filteredInbox.length}`}
-                        </Text>
-                      </Pressable>
-                    </View>
-                  </View>
-
-                  {mediumListOpen ? (
-                    <View style={{ gap: 4 }}>
-                      {visibleInboxRows.map((msg) => (
-                        <InboxQueueRow
-                          key={msg.id}
-                          message={msg}
-                          selected={selectedInbox?.id === msg.id}
-                          handedOff={Boolean(handedOff[msg.id])}
-                          showTags={prefs.showThreadTags}
-                          theme={theme}
-                          onPress={() => {
-                            setSelectedInboxId(msg.id);
-                            setMediumListOpen(false);
-                          }}
-                        />
-                      ))}
-                    </View>
-                  ) : (
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
-                    >
-                      {filteredInbox.slice(0, 14).map((msg) => (
-                        <MediumQueueChip
-                          key={msg.id}
-                          label={msg.subject}
-                          sublabel={`${msg.clientName} · ${msg.fromName}`}
-                          selected={selectedInbox?.id === msg.id}
-                          working={false}
-                          dotColor={
-                            msg.draft
-                              ? theme.colors.statusSuccess
-                              : msg.urgency === "high"
-                                ? theme.colors.statusDanger
-                                : theme.colors.statusWarning
-                          }
-                          theme={theme}
-                          onPress={() => setSelectedInboxId(msg.id)}
-                        />
-                      ))}
-                    </ScrollView>
-                  )}
-                </View>
-
-                {selectedInbox ? (
-                  <InboxMessageCard
-                    message={selectedInbox}
-                    handedOffLabel={handedOff[selectedInbox.id] ?? null}
-                    theme={theme}
-                    hostId={host.id}
-                    layout={layout}
-                    navigation={navigation}
-                    showInlineActionBar
-                    prefs={prefs}
-                    onStartTask={setStartSeed}
-                    onRelay={setRelayTarget}
-                    onArchiveEmail={setArchiveEmailTarget}
-                    onRetag={setRetagTarget}
-                    onOpenClient={(slug) =>
-                      openScreen({ screenId: "client", params: { client: slug } })
-                    }
-                  />
-                ) : null}
-              </View>
-            ) : (
-              /* Mobile or Wide 2-column */
-              <View
-                style={{
-                  flexDirection: isWide ? "row" : "column",
-                  gap: 18,
-                  alignItems: "flex-start",
-                }}
-              >
-                {isMobile && selectedInbox ? (
-                  <View style={{ width: "100%" }}>
-                    <InboxMessageCard
-                      message={selectedInbox}
-                      handedOffLabel={handedOff[selectedInbox.id] ?? null}
-                      theme={theme}
-                      hostId={host.id}
-                      layout={layout}
-                      navigation={navigation}
-                      showInlineActionBar={false}
-                      prefs={prefs}
-                      onStartTask={setStartSeed}
-                      onRelay={setRelayTarget}
-                      onArchiveEmail={setArchiveEmailTarget}
-                      onRetag={setRetagTarget}
-                      onOpenClient={(slug) =>
-                        openScreen({ screenId: "client", params: { client: slug } })
-                      }
-                    />
-                  </View>
-                ) : null}
-
-                <View style={{ flex: isWide ? 1 : undefined, width: isWide ? undefined : "100%", gap: 4 }}>
-                  {visibleInboxRows.map((msg) => (
-                    <InboxQueueRow
-                      key={msg.id}
-                      message={msg}
-                      selected={selectedInbox?.id === msg.id}
-                      handedOff={Boolean(handedOff[msg.id])}
-                      showTags={prefs.showThreadTags}
-                      theme={theme}
-                      onPress={() => setSelectedInboxId(msg.id)}
-                    />
-                  ))}
-                  {filteredInbox.length > MAX_DEFAULT_ROWS ? (
-                    <DeskButton
-                      label={
-                        showAllRows
-                          ? "Show fewer"
-                          : `Show all ${filteredInbox.length} messages`
-                      }
-                      icon={showAllRows ? "ChevronUp" : "ChevronDown"}
-                      theme={theme}
-                      onPress={() => setShowAllRows((v) => !v)}
-                    />
-                  ) : null}
-                </View>
-
-                {isWide && selectedInbox ? (
-                  <View style={{ flex: 1.35 }}>
-                    <InboxMessageCard
-                      message={selectedInbox}
-                      handedOffLabel={handedOff[selectedInbox.id] ?? null}
-                      theme={theme}
-                      hostId={host.id}
-                      layout={layout}
-                      navigation={navigation}
-                      showInlineActionBar
-                      prefs={prefs}
-                      onStartTask={setStartSeed}
-                      onRelay={setRelayTarget}
-                      onArchiveEmail={setArchiveEmailTarget}
-                      onRetag={setRetagTarget}
-                      onOpenClient={(slug) =>
-                        openScreen({ screenId: "client", params: { client: slug } })
-                      }
-                    />
-                  </View>
-                ) : null}
-              </View>
-            )}
-          </View>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "500" }}>
+                {showFyi ? "Hiding noise only" : "Include FYI"}
+              </Text>
+            </Pressable>
+          </ScrollView>
         ) : null}
 
         {/* === BRIEFS VIEW === */}
@@ -1322,7 +1381,9 @@ export function DeskHomeScreen({
                 }}
               >
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 16 }}>
-                  {normalizedQuery ? `No briefs matched "${searchQuery.trim()}".` : "No briefs available yet."}
+                  {normalizedQuery
+                    ? `No briefs matched "${searchQuery.trim()}".`
+                    : "No briefs available yet."}
                 </Text>
               </View>
             ) : (
@@ -1366,8 +1427,411 @@ export function DeskHomeScreen({
           </View>
         ) : null}
 
-        {/* === QUEUE + ACTIVE DECISION VIEW (Needs you / Working / Waiting / Open loops) === */}
-        {data && section !== "inbox" && section !== "briefs" && section !== "calendar" ? (
+        {/* === MULTI-MODE WORKBENCH VIEWS (DECK / KANBAN / GRID / CANVAS) === */}
+        {data && isMultiViewSection && viewMode === "deck" ? (
+          <TriageDeckView
+            entries={boardEntries}
+            hostId={host.id}
+            theme={theme}
+            prefs={effectivePrefs}
+            isMobile={isMobile}
+            onRelay={setRelayTarget}
+            onArchiveEmail={setArchiveEmailTarget}
+            onRetag={setRetagTarget}
+            onStartTask={setStartSeed}
+            onOpenChatModal={setChatModalTarget}
+            onOpenDetail={setDetailModalTarget}
+            onOpenContextMenu={setContextTarget}
+          />
+        ) : null}
+
+        {data && isMultiViewSection && viewMode === "kanban" ? (
+          <KanbanBoardView
+            needsItems={allScopedItems.filter((i) => i.bucket === "needs-you")}
+            workingItems={allScopedItems.filter((i) => i.bucket === "working")}
+            waitingItems={allScopedItems.filter((i) => i.bucket === "waiting" || i.bucket === "parked")}
+            inboxMessages={filteredInbox}
+            hostId={host.id}
+            theme={theme}
+            prefs={effectivePrefs}
+            isMobile={isMobile}
+            onOpenDetail={setDetailModalTarget}
+            onOpenContextMenu={setContextTarget}
+            onOpenChatModal={setChatModalTarget}
+            onRelay={setRelayTarget}
+            onArchiveEmail={setArchiveEmailTarget}
+            onStartTask={setStartSeed}
+            onWake={handleWake}
+          />
+        ) : null}
+
+        {data && isMultiViewSection && viewMode === "grid" ? (
+          <BentoGridView
+            entries={boardEntries}
+            containerWidth={containerWidth || (isMobile ? 390 : 1200)}
+            groupBy={prefs.gridGroupBy}
+            onChangeGroupBy={(gridGroupBy) => void patchPrefs({ gridGroupBy })}
+            hostId={host.id}
+            theme={theme}
+            prefs={effectivePrefs}
+            onOpenDetail={setDetailModalTarget}
+            onOpenContextMenu={setContextTarget}
+            onOpenChatModal={setChatModalTarget}
+            onOpenClient={(slug) => openScreen({ screenId: "client", params: { client: slug } })}
+            onRelay={setRelayTarget}
+            onArchiveEmail={setArchiveEmailTarget}
+            onRetag={setRetagTarget}
+            onStartTask={setStartSeed}
+          />
+        ) : null}
+
+        {data && isMultiViewSection && viewMode === "canvas" ? (
+          <SpatialCanvasView
+            entries={boardEntries}
+            savedPositions={data.canvasPositions ?? {}}
+            hostId={host.id}
+            theme={theme}
+            prefs={effectivePrefs}
+            onSavePositions={(positions, reset) => {
+              void saveCanvasLayout(positions, Boolean(reset));
+            }}
+            onOpenDetail={setDetailModalTarget}
+            onOpenContextMenu={setContextTarget}
+            onOpenChatModal={setChatModalTarget}
+          />
+        ) : null}
+
+        {/* === SPLIT VIEW (RESIZABLE 2-COLUMN / 3-COLUMN / TABLET RAIL / MOBILE) === */}
+        {data && isMultiViewSection && viewMode === "split" && section === "inbox" ? (
+          filteredInbox.length === 0 ? (
+            <View
+              style={{
+                padding: 24,
+                borderRadius: 16,
+                backgroundColor: theme.colors.surface1,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                gap: 10,
+              }}
+            >
+              <Text style={{ color: theme.colors.foreground, fontSize: 17, fontWeight: "600" }}>
+                {normalizedQuery ? "No matching messages" : "Inbox clear"}
+              </Text>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 16 }}>
+                {normalizedQuery
+                  ? `No inbox items matched "${searchQuery.trim()}".`
+                  : data.sources.inboxLoaded
+                    ? "No actionable emails or messages match this filter right now."
+                    : "Configure inboxFeedPath in Settings to stream your inbox here."}
+              </Text>
+            </View>
+          ) : isMedium && !showMediumSidebar ? (
+            <View style={{ gap: 14 }}>
+              <View style={{ gap: 8 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>
+                    Message {activeInboxIndex + 1} of {filteredInbox.length}
+                  </Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Previous message"
+                      onPress={selectPrevItem}
+                      style={{
+                        minHeight: 34,
+                        minWidth: 34,
+                        borderRadius: 8,
+                        borderWidth: 1,
+                        borderColor: theme.colors.border,
+                        backgroundColor: theme.colors.surface1,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <Icon name="ChevronLeft" size={16} color={theme.colors.foreground} />
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Next message"
+                      onPress={selectNextItem}
+                      style={{
+                        minHeight: 34,
+                        minWidth: 34,
+                        borderRadius: 8,
+                        borderWidth: 1,
+                        borderColor: theme.colors.border,
+                        backgroundColor: theme.colors.surface1,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <Icon name="ChevronRight" size={16} color={theme.colors.foreground} />
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setMediumListOpen((v) => !v)}
+                      style={{
+                        minHeight: 34,
+                        paddingHorizontal: 10,
+                        borderRadius: 8,
+                        borderWidth: 1,
+                        borderColor: theme.colors.border,
+                        backgroundColor: mediumListOpen ? theme.colors.surface2 : theme.colors.surface1,
+                        justifyContent: "center",
+                      }}
+                    >
+                      <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+                        {mediumListOpen ? "Compact rail" : `All ${filteredInbox.length}`}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+
+                {mediumListOpen ? (
+                  <View style={{ gap: 4 }}>
+                    {visibleInboxRows.map((msg) => (
+                      <InboxQueueRow
+                        key={msg.id}
+                        message={msg}
+                        selected={selectedInbox?.id === msg.id}
+                        handedOff={Boolean(handedOff[msg.id])}
+                        showTags={prefs.showThreadTags}
+                        theme={theme}
+                        onPress={() => {
+                          setSelectedInboxId(msg.id);
+                          setMediumListOpen(false);
+                        }}
+                        onOpenContextMenu={() => setContextTarget({ kind: "inbox", message: msg })}
+                      />
+                    ))}
+                  </View>
+                ) : (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+                  >
+                    {filteredInbox.slice(0, 14).map((msg) => (
+                      <MediumQueueChip
+                        key={msg.id}
+                        label={msg.subject}
+                        sublabel={`${msg.clientName} · ${msg.fromName}`}
+                        selected={selectedInbox?.id === msg.id}
+                        working={false}
+                        dotColor={
+                          msg.draft
+                            ? theme.colors.statusSuccess
+                            : msg.urgency === "high"
+                              ? theme.colors.statusDanger
+                              : theme.colors.statusWarning
+                        }
+                        theme={theme}
+                        onPress={() => setSelectedInboxId(msg.id)}
+                        onOpenContextMenu={() => setContextTarget({ kind: "inbox", message: msg })}
+                      />
+                    ))}
+                  </ScrollView>
+                )}
+              </View>
+
+              <View style={{ flexDirection: canDockThirdCol ? "row" : "column", alignItems: "flex-start" }}>
+                {selectedInbox ? (
+                  <View style={{ flex: 1, width: canDockThirdCol ? undefined : "100%", minWidth: 0 }}>
+                    <InboxMessageCard
+                      message={selectedInbox}
+                      handedOffLabel={handedOff[selectedInbox.id] ?? null}
+                      theme={theme}
+                      hostId={host.id}
+                      layout={layout}
+                      navigation={navigation}
+                      showInlineActionBar
+                      prefs={effectivePrefs}
+                      chatDocked={canDockThirdCol}
+                      onStartTask={setStartSeed}
+                      onRelay={setRelayTarget}
+                      onArchiveEmail={setArchiveEmailTarget}
+                      onRetag={setRetagTarget}
+                      onOpenChatModal={setChatModalTarget}
+                      onOpenClient={(slug) =>
+                        openScreen({ screenId: "client", params: { client: slug } })
+                      }
+                    />
+                  </View>
+                ) : null}
+
+                {canDockThirdCol && activeDockedChat ? (
+                  <>
+                    <ResizableSplitter
+                      value={effectiveChatW}
+                      min={280}
+                      max={520}
+                      defaultValue={360}
+                      invertDelta
+                      theme={theme}
+                      accessibilityLabel="Resize live chat column"
+                      onChange={setChatWidth}
+                      onCommit={(w) => void patchPrefs({ chatPaneWidth: w })}
+                    />
+                    <DockedChatColumn
+                      agentId={activeDockedChat.agentId}
+                      title={activeDockedChat.title}
+                      clientName={activeDockedChat.clientName}
+                      fallbackStatus={activeDockedChat.fallbackStatus}
+                      hostId={host.id}
+                      width={effectiveChatW}
+                      theme={theme}
+                      navigation={navigation}
+                      onPopOutModal={() => {
+                        if (activeDockedChat.agentId) {
+                          setChatModalTarget({
+                            agentId: activeDockedChat.agentId,
+                            title: activeDockedChat.title,
+                            clientName: activeDockedChat.clientName,
+                            fallbackStatus: activeDockedChat.fallbackStatus,
+                          });
+                        }
+                      }}
+                      onSwitchInline={() => switchChatPlacement("inline")}
+                    />
+                  </>
+                ) : null}
+              </View>
+            </View>
+          ) : (
+            <View
+              style={{
+                flexDirection: isMobile ? "column" : "row",
+                alignItems: "flex-start",
+                gap: isMobile ? 16 : 0,
+              }}
+            >
+              {isMobile && selectedInbox ? (
+                <View style={{ width: "100%" }}>
+                  <InboxMessageCard
+                    message={selectedInbox}
+                    handedOffLabel={handedOff[selectedInbox.id] ?? null}
+                    theme={theme}
+                    hostId={host.id}
+                    layout={layout}
+                    navigation={navigation}
+                    showInlineActionBar={false}
+                    prefs={effectivePrefs}
+                    onStartTask={setStartSeed}
+                    onRelay={setRelayTarget}
+                    onArchiveEmail={setArchiveEmailTarget}
+                    onRetag={setRetagTarget}
+                    onOpenChatModal={setChatModalTarget}
+                    onOpenClient={(slug) =>
+                      openScreen({ screenId: "client", params: { client: slug } })
+                    }
+                  />
+                </View>
+              ) : null}
+
+              {/* Resizable Inbox sidebar list */}
+              <View style={{ width: isMobile ? "100%" : effectiveQueueW, gap: 4 }}>
+                {visibleInboxRows.map((msg) => (
+                  <InboxQueueRow
+                    key={msg.id}
+                    message={msg}
+                    selected={selectedInbox?.id === msg.id}
+                    handedOff={Boolean(handedOff[msg.id])}
+                    showTags={prefs.showThreadTags}
+                    theme={theme}
+                    onPress={() => setSelectedInboxId(msg.id)}
+                    onOpenContextMenu={() => setContextTarget({ kind: "inbox", message: msg })}
+                  />
+                ))}
+                {filteredInbox.length > MAX_DEFAULT_ROWS ? (
+                  <DeskButton
+                    label={
+                      showAllRows ? "Show fewer" : `Show all ${filteredInbox.length} messages`
+                    }
+                    icon={showAllRows ? "ChevronUp" : "ChevronDown"}
+                    theme={theme}
+                    onPress={() => setShowAllRows((v) => !v)}
+                  />
+                ) : null}
+              </View>
+
+              {!isMobile ? (
+                <ResizableSplitter
+                  value={effectiveQueueW}
+                  min={220}
+                  max={520}
+                  defaultValue={340}
+                  theme={theme}
+                  accessibilityLabel="Resize inbox list sidebar"
+                  onChange={setQueueWidth}
+                  onCommit={(w) => void patchPrefs({ queuePaneWidth: w })}
+                />
+              ) : null}
+
+              {!isMobile && selectedInbox ? (
+                <View style={{ flex: 1, minWidth: 300 }}>
+                  <InboxMessageCard
+                    message={selectedInbox}
+                    handedOffLabel={handedOff[selectedInbox.id] ?? null}
+                    theme={theme}
+                    hostId={host.id}
+                    layout={layout}
+                    navigation={navigation}
+                    showInlineActionBar
+                    prefs={effectivePrefs}
+                    chatDocked={canDockThirdCol}
+                    onStartTask={setStartSeed}
+                    onRelay={setRelayTarget}
+                    onArchiveEmail={setArchiveEmailTarget}
+                    onRetag={setRetagTarget}
+                    onOpenChatModal={setChatModalTarget}
+                    onOpenClient={(slug) =>
+                      openScreen({ screenId: "client", params: { client: slug } })
+                    }
+                  />
+                </View>
+              ) : null}
+
+              {canDockThirdCol && activeDockedChat ? (
+                <>
+                  <ResizableSplitter
+                    value={effectiveChatW}
+                    min={280}
+                    max={520}
+                    defaultValue={380}
+                    invertDelta
+                    theme={theme}
+                    accessibilityLabel="Resize live chat column"
+                    onChange={setChatWidth}
+                    onCommit={(w) => void patchPrefs({ chatPaneWidth: w })}
+                  />
+                  <DockedChatColumn
+                    agentId={activeDockedChat.agentId}
+                    title={activeDockedChat.title}
+                    clientName={activeDockedChat.clientName}
+                    fallbackStatus={activeDockedChat.fallbackStatus}
+                    hostId={host.id}
+                    width={effectiveChatW}
+                    theme={theme}
+                    navigation={navigation}
+                    onPopOutModal={() => {
+                      if (activeDockedChat.agentId) {
+                        setChatModalTarget({
+                          agentId: activeDockedChat.agentId,
+                          title: activeDockedChat.title,
+                          clientName: activeDockedChat.clientName,
+                          fallbackStatus: activeDockedChat.fallbackStatus,
+                        });
+                      }
+                    }}
+                    onSwitchInline={() => switchChatPlacement("inline")}
+                  />
+                </>
+              ) : null}
+            </View>
+          )
+        ) : null}
+
+        {data && isMultiViewSection && viewMode === "split" && section !== "inbox" ? (
           filteredItems.length === 0 ? (
             <View
               style={{
@@ -1388,18 +1852,10 @@ export function DeskHomeScreen({
                   : data.runningList.closingPrompt}
               </Text>
             </View>
-          ) : isMedium ? (
-            /* Medium desktop (e.g. 1117px): uncramped single-column focus with compact switcher rail */
+          ) : isMedium && !showMediumSidebar ? (
             <View style={{ gap: 14 }}>
               <View style={{ gap: 8 }}>
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                  }}
-                >
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                   <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>
                     Item {activeItemIndex + 1} of {filteredItems.length}
                   </Text>
@@ -1473,6 +1929,7 @@ export function DeskHomeScreen({
                           setSelectedId(item.id);
                           setMediumListOpen(false);
                         }}
+                        onOpenContextMenu={() => setContextTarget({ kind: "item", item })}
                       />
                     ))}
                   </View>
@@ -1490,41 +1947,84 @@ export function DeskHomeScreen({
                         selected={selectedItem?.id === item.id}
                         theme={theme}
                         onPress={() => setSelectedId(item.id)}
+                        onOpenContextMenu={() => setContextTarget({ kind: "item", item })}
                       />
                     ))}
                   </ScrollView>
                 )}
               </View>
 
-              {selectedItem ? (
-                <DecisionCard
-                  item={selectedItem}
-                  handedOffLabel={handedOff[selectedItem.id] ?? null}
-                  theme={theme}
-                  hostId={host.id}
-                  layout={layout}
-                  navigation={navigation}
-                  showInlineDecisionButtons
-                  prefs={prefs}
-                  onRelay={setRelayTarget}
-                  onArchiveEmail={setArchiveEmailTarget}
-                  onRetag={setRetagTarget}
-                  onOpenClient={(slug) =>
-                    openScreen({ screenId: "client", params: { client: slug } })
-                  }
-                  onWake={handleWake}
-                  onRequestArchive={setArchiveTarget}
-                  waking={wakingId === selectedItem.id}
-                />
-              ) : null}
+              <View style={{ flexDirection: canDockThirdCol ? "row" : "column", alignItems: "flex-start" }}>
+                {selectedItem ? (
+                  <View style={{ flex: 1, width: canDockThirdCol ? undefined : "100%", minWidth: 0 }}>
+                    <DecisionCard
+                      item={selectedItem}
+                      handedOffLabel={handedOff[selectedItem.id] ?? null}
+                      theme={theme}
+                      hostId={host.id}
+                      layout={layout}
+                      navigation={navigation}
+                      showInlineDecisionButtons
+                      prefs={effectivePrefs}
+                      chatDocked={canDockThirdCol}
+                      onRelay={setRelayTarget}
+                      onArchiveEmail={setArchiveEmailTarget}
+                      onRetag={setRetagTarget}
+                      onOpenChatModal={setChatModalTarget}
+                      onOpenClient={(slug) =>
+                        openScreen({ screenId: "client", params: { client: slug } })
+                      }
+                      onWake={handleWake}
+                      onRequestArchive={setArchiveTarget}
+                      waking={wakingId === selectedItem.id}
+                    />
+                  </View>
+                ) : null}
+
+                {canDockThirdCol && activeDockedChat ? (
+                  <>
+                    <ResizableSplitter
+                      value={effectiveChatW}
+                      min={280}
+                      max={520}
+                      defaultValue={360}
+                      invertDelta
+                      theme={theme}
+                      accessibilityLabel="Resize live chat column"
+                      onChange={setChatWidth}
+                      onCommit={(w) => void patchPrefs({ chatPaneWidth: w })}
+                    />
+                    <DockedChatColumn
+                      agentId={activeDockedChat.agentId}
+                      title={activeDockedChat.title}
+                      clientName={activeDockedChat.clientName}
+                      fallbackStatus={activeDockedChat.fallbackStatus}
+                      hostId={host.id}
+                      width={effectiveChatW}
+                      theme={theme}
+                      navigation={navigation}
+                      onPopOutModal={() => {
+                        if (activeDockedChat.agentId) {
+                          setChatModalTarget({
+                            agentId: activeDockedChat.agentId,
+                            title: activeDockedChat.title,
+                            clientName: activeDockedChat.clientName,
+                            fallbackStatus: activeDockedChat.fallbackStatus,
+                          });
+                        }
+                      }}
+                      onSwitchInline={() => switchChatPlacement("inline")}
+                    />
+                  </>
+                ) : null}
+              </View>
             </View>
           ) : (
-            /* Mobile or Wide 2-column */
             <View
               style={{
-                flexDirection: isWide ? "row" : "column",
-                gap: 18,
+                flexDirection: isMobile ? "column" : "row",
                 alignItems: "flex-start",
+                gap: isMobile ? 16 : 0,
               }}
             >
               {isMobile && selectedItem ? (
@@ -1537,10 +2037,11 @@ export function DeskHomeScreen({
                     layout={layout}
                     navigation={navigation}
                     showInlineDecisionButtons={false}
-                    prefs={prefs}
+                    prefs={effectivePrefs}
                     onRelay={setRelayTarget}
                     onArchiveEmail={setArchiveEmailTarget}
                     onRetag={setRetagTarget}
+                    onOpenChatModal={setChatModalTarget}
                     onOpenClient={(slug) =>
                       openScreen({ screenId: "client", params: { client: slug } })
                     }
@@ -1551,13 +2052,8 @@ export function DeskHomeScreen({
                 </View>
               ) : null}
 
-              <View
-                style={{
-                  flex: isWide ? 1 : undefined,
-                  width: isWide ? undefined : "100%",
-                  gap: 4,
-                }}
-              >
+              {/* Resizable Queue sidebar */}
+              <View style={{ width: isMobile ? "100%" : effectiveQueueW, gap: 4 }}>
                 {visibleRows.map((item) => (
                   <QueueRow
                     key={item.id}
@@ -1568,15 +2064,12 @@ export function DeskHomeScreen({
                     showTags={prefs.showThreadTags}
                     theme={theme}
                     onPress={() => setSelectedId(item.id)}
+                    onOpenContextMenu={() => setContextTarget({ kind: "item", item })}
                   />
                 ))}
                 {filteredItems.length > MAX_DEFAULT_ROWS ? (
                   <DeskButton
-                    label={
-                      showAllRows
-                        ? "Show fewer"
-                        : `Show all ${filteredItems.length} items`
-                    }
+                    label={showAllRows ? "Show fewer" : `Show all ${filteredItems.length} items`}
                     icon={showAllRows ? "ChevronUp" : "ChevronDown"}
                     theme={theme}
                     onPress={() => setShowAllRows((v) => !v)}
@@ -1584,8 +2077,21 @@ export function DeskHomeScreen({
                 ) : null}
               </View>
 
-              {isWide && selectedItem ? (
-                <View style={{ flex: 1.35 }}>
+              {!isMobile ? (
+                <ResizableSplitter
+                  value={effectiveQueueW}
+                  min={220}
+                  max={520}
+                  defaultValue={340}
+                  theme={theme}
+                  accessibilityLabel="Resize queue sidebar"
+                  onChange={setQueueWidth}
+                  onCommit={(w) => void patchPrefs({ queuePaneWidth: w })}
+                />
+              ) : null}
+
+              {!isMobile && selectedItem ? (
+                <View style={{ flex: 1, minWidth: 300 }}>
                   <DecisionCard
                     item={selectedItem}
                     handedOffLabel={handedOff[selectedItem.id] ?? null}
@@ -1594,10 +2100,12 @@ export function DeskHomeScreen({
                     layout={layout}
                     navigation={navigation}
                     showInlineDecisionButtons
-                    prefs={prefs}
+                    prefs={effectivePrefs}
+                    chatDocked={canDockThirdCol}
                     onRelay={setRelayTarget}
                     onArchiveEmail={setArchiveEmailTarget}
                     onRetag={setRetagTarget}
+                    onOpenChatModal={setChatModalTarget}
                     onOpenClient={(slug) =>
                       openScreen({ screenId: "client", params: { client: slug } })
                     }
@@ -1607,12 +2115,49 @@ export function DeskHomeScreen({
                   />
                 </View>
               ) : null}
+
+              {canDockThirdCol && activeDockedChat ? (
+                <>
+                  <ResizableSplitter
+                    value={effectiveChatW}
+                    min={280}
+                    max={520}
+                    defaultValue={380}
+                    invertDelta
+                    theme={theme}
+                    accessibilityLabel="Resize live chat column"
+                    onChange={setChatWidth}
+                    onCommit={(w) => void patchPrefs({ chatPaneWidth: w })}
+                  />
+                  <DockedChatColumn
+                    agentId={activeDockedChat.agentId}
+                    title={activeDockedChat.title}
+                    clientName={activeDockedChat.clientName}
+                    fallbackStatus={activeDockedChat.fallbackStatus}
+                    hostId={host.id}
+                    width={effectiveChatW}
+                    theme={theme}
+                    navigation={navigation}
+                    onPopOutModal={() => {
+                      if (activeDockedChat.agentId) {
+                        setChatModalTarget({
+                          agentId: activeDockedChat.agentId,
+                          title: activeDockedChat.title,
+                          clientName: activeDockedChat.clientName,
+                          fallbackStatus: activeDockedChat.fallbackStatus,
+                        });
+                      }
+                    }}
+                    onSwitchInline={() => switchChatPlacement("inline")}
+                  />
+                </>
+              ) : null}
             </View>
           )
         ) : null}
       </ScrollView>
 
-      {/* Sticky mobile bottom thumb-reach bar (Needs you) */}
+      {/* Sticky mobile bottom thumb-reach bar (Needs you Split) */}
       {showMobileDecisionThumbBar && selectedItem ? (
         <View
           style={{
@@ -1698,7 +2243,7 @@ export function DeskHomeScreen({
         </View>
       ) : null}
 
-      {/* Sticky mobile bottom thumb-reach bar (Unified Inbox) */}
+      {/* Sticky mobile bottom thumb-reach bar (Unified Inbox Split) */}
       {showMobileInboxThumbBar && selectedInbox ? (
         <View
           style={{
@@ -1806,6 +2351,7 @@ export function DeskHomeScreen({
         </View>
       ) : null}
 
+      {/* === MODALS === */}
       <RelaySheetModal
         target={relayTarget}
         orchestratorName={data?.orchestratorName ?? null}
@@ -1847,6 +2393,63 @@ export function DeskHomeScreen({
         open={customizeOpen}
         theme={theme}
         onClose={() => setCustomizeOpen(false)}
+      />
+
+      <ThreadChatModal
+        target={chatModalTarget}
+        hostId={host.id}
+        theme={theme}
+        layout={layout}
+        navigation={navigation}
+        onClose={() => setChatModalTarget(null)}
+      />
+
+      <ItemActionMenuModal
+        target={contextTarget}
+        hostId={host.id}
+        theme={theme}
+        navigation={navigation}
+        onClose={() => setContextTarget(null)}
+        onApprove={setRelayTarget}
+        onEdit={setRelayTarget}
+        onArchiveEmail={setArchiveEmailTarget}
+        onRetag={setRetagTarget}
+        onOpenChatModal={setChatModalTarget}
+        onWake={handleWake}
+        onStartTask={setStartSeed}
+        onOpenClient={(slug) => openScreen({ screenId: "client", params: { client: slug } })}
+        onArchiveAgent={setArchiveTarget}
+        onDismiss={setRelayTarget}
+      />
+
+      <DetailFocusModal
+        target={detailModalTarget}
+        handedOffLabel={
+          detailModalTarget
+            ? handedOff[
+                detailModalTarget.kind === "item"
+                  ? detailModalTarget.item.id
+                  : detailModalTarget.message.id
+              ] ?? null
+            : null
+        }
+        theme={theme}
+        hostId={host.id}
+        layout={layout}
+        navigation={navigation}
+        prefs={effectivePrefs}
+        waking={
+          detailModalTarget?.kind === "item" && wakingId === detailModalTarget.item.id
+        }
+        onClose={() => setDetailModalTarget(null)}
+        onRelay={setRelayTarget}
+        onArchiveEmail={setArchiveEmailTarget}
+        onRetag={setRetagTarget}
+        onOpenClient={(slug) => openScreen({ screenId: "client", params: { client: slug } })}
+        onWake={handleWake}
+        onStartTask={setStartSeed}
+        onRequestArchive={setArchiveTarget}
+        onOpenChatModal={setChatModalTarget}
       />
 
       <StartTaskModal

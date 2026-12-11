@@ -6,7 +6,9 @@ Decision Desk turns Paseo into a cross-platform personal decision desk and unifi
 
 Decision Desk brings together active Paseo work threads, staged outgoing drafts, unified inbox messages, open loops, daily briefs, and calendar holds in one native Paseo workflow:
 
-- Needs you decisions with a one-line refresher, a clear decision question, word-for-word outgoing drafts, deterministic draft hygiene checks, live working animations that lock Approve while a thread is running, and thumb-reach Approve, Edit, and Dismiss controls.
+- Five cross-platform workbench views that adapt seamlessly to phone, tablet, and desktop: Split (with draggable column dividers and optional 3-Column live chat dock), Swipe Triage Deck, Kanban Board, Bento Card Grid, and Spatial Drag-and-Drop Canvas.
+- Live agent conversations via `AgentChat` inside the card, in a focused modal, or docked in a resizable 3rd column, plus right-click and long-press quick action menus on every thread and message.
+- Needs you decisions with a one-line refresher, a clear decision question, word-for-word outgoing drafts, deterministic draft hygiene checks, rotating circular working animations that lock Approve while a thread is running, and thumb-reach Approve, Edit, and Dismiss controls.
 - Unified Inbox view rendering sanitized HTML emails and staged drafts inline inside Paseo's sandboxed `HtmlFrame` with remote tracking beacons blocked, plus one-tap Start task, Draft reply, and Archive email (Done, Waiting, or Dismiss) signals.
 - Top-bar search across threads, clients, drafts, and tags; a searchable Clients quick-filter button with one-tap client re-tagging for mistagged threads; and an in-place Customize sheet for per-thread visibility, tags, default chat mode, and sidebar counter preferences.
 - Embedded live conversations via `AgentChat` for both worker threads and your orchestrator agent without leaving the desk, plus responsive single-column focus at narrower desktop widths.

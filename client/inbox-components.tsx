@@ -21,7 +21,12 @@ import {
 import { DEFAULT_DEVICE_PREFS, formatRelativeAge, useLiveAgentStatus } from "./data";
 import { DeskHtmlView } from "./html-view";
 import type { ArchiveEmailTarget, RetagTarget } from "./modals";
-import { DeskTooltip, WorkingStatusBanner } from "./motion";
+import {
+  ContextTriggerBox,
+  DeskTooltip,
+  WorkingStatusBanner,
+  type ChatModalTarget,
+} from "./motion";
 
 function channelLabel(channel: InboxMessage["channel"]): string {
   switch (channel) {
@@ -70,6 +75,7 @@ export function InboxQueueRow({
   showTags = false,
   theme,
   onPress,
+  onOpenContextMenu,
 }: {
   message: InboxMessage;
   selected: boolean;
@@ -77,32 +83,35 @@ export function InboxQueueRow({
   showTags?: boolean;
   theme: PluginHostProps["theme"];
   onPress: () => void;
+  onOpenContextMenu?: () => void;
 }) {
   const dotColor = handedOff ? theme.colors.statusSuccess : inboxBucketColor(message, theme);
   const age = formatRelativeAge(message.receivedAt);
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${message.clientName}: ${message.subject}`}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-        minHeight: 58,
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-        borderRadius: 12,
-        backgroundColor: selected
-          ? theme.colors.surface2
-          : pressed
-            ? theme.colors.surface1
-            : "transparent",
-        borderWidth: 1,
-        borderColor: selected ? theme.colors.border : "transparent",
-      })}
-    >
+    <ContextTriggerBox onOpenMenu={onOpenContextMenu}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${message.clientName}: ${message.subject}`}
+        onPress={onPress}
+        onLongPress={onOpenContextMenu}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
+          minHeight: 58,
+          paddingHorizontal: 12,
+          paddingVertical: 10,
+          borderRadius: 12,
+          backgroundColor: selected
+            ? theme.colors.surface2
+            : pressed
+              ? theme.colors.surface1
+              : "transparent",
+          borderWidth: 1,
+          borderColor: selected ? theme.colors.border : "transparent",
+        })}
+      >
       <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor }} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text
@@ -136,7 +145,8 @@ export function InboxQueueRow({
       {age ? (
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{age}</Text>
       ) : null}
-    </Pressable>
+      </Pressable>
+    </ContextTriggerBox>
   );
 }
 
@@ -158,6 +168,8 @@ export function InboxMessageCard({
   onArchiveEmail,
   onRetag,
   onOpenClient,
+  onOpenChatModal,
+  chatDocked = false,
 }: {
   message: InboxMessage;
   handedOffLabel: string | null;
@@ -172,6 +184,8 @@ export function InboxMessageCard({
   onArchiveEmail?: (target: ArchiveEmailTarget) => void;
   onRetag?: (target: RetagTarget) => void;
   onOpenClient?: (slug: string) => void;
+  onOpenChatModal?: (chat: ChatModalTarget) => void;
+  chatDocked?: boolean;
 }) {
   const toast = useToast();
   const liveAgentStatus = useLiveAgentStatus(message.linkedAgentId, hostId, null);
@@ -308,8 +322,22 @@ export function InboxMessageCard({
         {isWorkingLive ? (
           <WorkingStatusBanner
             theme={theme}
-            liveChatOpen={chatOpen}
-            onSteer={canEmbedChat ? () => setChatOpen(true) : undefined}
+            onSteer={
+              canEmbedChat && message.linkedAgentId
+                ? () => {
+                    if ((prefs.chatPlacement === "modal" || chatDocked) && onOpenChatModal) {
+                      onOpenChatModal({
+                        agentId: message.linkedAgentId!,
+                        title: message.subject,
+                        clientName: message.clientName,
+                        fallbackStatus: null,
+                      });
+                    } else {
+                      setChatOpen(true);
+                    }
+                  }
+                : undefined
+            }
           />
         ) : null}
 
@@ -542,11 +570,32 @@ export function InboxMessageCard({
           ) : null}
           {canEmbedChat ? (
             <DeskButton
-              label={chatOpen ? "Hide live chat" : isWorkingLive ? "Steer in live chat" : "Live chat"}
+              label={
+                prefs.chatPlacement === "modal" || chatDocked
+                  ? isWorkingLive
+                    ? "Steer in chat modal"
+                    : "Chat modal"
+                  : chatOpen
+                    ? "Hide live chat"
+                    : isWorkingLive
+                      ? "Steer in live chat"
+                      : "Live chat"
+              }
               icon="MessageSquare"
-              primary={isWorkingLive && !chatOpen}
+              primary={isWorkingLive && !chatOpen && !chatDocked}
               theme={theme}
-              onPress={() => setChatOpen((v) => !v)}
+              onPress={() => {
+                if ((prefs.chatPlacement === "modal" || chatDocked) && onOpenChatModal && message.linkedAgentId) {
+                  onOpenChatModal({
+                    agentId: message.linkedAgentId,
+                    title: message.subject,
+                    clientName: message.clientName,
+                    fallbackStatus: null,
+                  });
+                } else {
+                  setChatOpen((v) => !v);
+                }
+              }}
             />
           ) : null}
           {onOpenClient ? (
@@ -571,7 +620,7 @@ export function InboxMessageCard({
           />
         </View>
 
-        {chatOpen && canEmbedChat && message.linkedAgentId ? (
+        {!chatDocked && prefs.chatPlacement === "inline" && chatOpen && canEmbedChat && message.linkedAgentId ? (
           <View
             style={{
               height: layout.compact ? 340 : 400,

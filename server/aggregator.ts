@@ -65,6 +65,7 @@ export interface BuildDeskSnapshotInput {
   collectorWarnings: readonly string[];
   routes: readonly RouteEntry[];
   clientOverrides?: Readonly<Record<string, ClientOverrideEntry>>;
+  canvasPositions?: Readonly<Record<string, { x: number; y: number }>>;
   sources: DeskSnapshot["sources"];
   options?: {
     includeDone?: boolean;
@@ -1152,6 +1153,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       plainText: plainLines.join("\n"),
     },
     workspaceBadges,
+    canvasPositions: { ...(input.canvasPositions ?? {}) },
     sources: input.sources,
   };
 }

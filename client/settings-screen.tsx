@@ -60,6 +60,30 @@ export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
             onValueChange={(defaultSection) => void patch({ defaultSection })}
           />
           <SettingsSelect
+            label="Default view mode"
+            hint="Switch anytime in the Decision Desk toolbar."
+            value={settings.values.viewMode}
+            options={[
+              { label: "Split (resizable columns)", value: "split" },
+              { label: "Triage Deck (swipe cards)", value: "deck" },
+              { label: "Kanban board", value: "kanban" },
+              { label: "Bento Grid", value: "grid" },
+              { label: "Spatial Canvas (drag & drop)", value: "canvas" },
+            ]}
+            onValueChange={(viewMode) => void patch({ viewMode })}
+          />
+          <SettingsSelect
+            label="Live agent chat layout"
+            hint="Where live thread chats open from Decision Desk."
+            value={settings.values.chatPlacement}
+            options={[
+              { label: "Inline inside card", value: "inline" },
+              { label: "Focused modal sheet", value: "modal" },
+              { label: "3-Column docked chat", value: "column" },
+            ]}
+            onValueChange={(chatPlacement) => void patch({ chatPlacement })}
+          />
+          <SettingsSelect
             label="Sidebar counter badge"
             hint="Controls what the number next to Decision Desk counts, or hides it."
             value={settings.values.sidebarBadgeMode}

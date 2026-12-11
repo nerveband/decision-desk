@@ -5,9 +5,11 @@ import { Pressable, Text, View } from "react-native";
 import {
   deskDeviceSettings,
   type ArchiveDisposition,
+  type ChatPlacement,
   type ClientSummary,
   type DefaultChatMode,
   type DeskDeviceSettingsValues,
+  type DeskViewMode,
   type SidebarBadgeMode,
 } from "../shared/contracts";
 import { ClientMonogram, DeskButton } from "./components";
@@ -566,6 +568,20 @@ export function CustomizeViewModal({
     }
   }
 
+  const viewModes: { id: DeskViewMode; label: string }[] = [
+    { id: "split", label: "Split" },
+    { id: "deck", label: "Triage Deck" },
+    { id: "kanban", label: "Kanban" },
+    { id: "grid", label: "Bento Grid" },
+    { id: "canvas", label: "Canvas" },
+  ];
+
+  const chatPlacements: { id: ChatPlacement; label: string }[] = [
+    { id: "inline", label: "Inline in card" },
+    { id: "modal", label: "Focused modal" },
+    { id: "column", label: "3-Column dock" },
+  ];
+
   const badgeModes: { id: SidebarBadgeMode; label: string }[] = [
     { id: "needs-you", label: "Needs you" },
     { id: "drafts-only", label: "Staged drafts" },
@@ -628,6 +644,85 @@ export function CustomizeViewModal({
     >
       <Modal.Content>
         <View style={{ gap: 16 }}>
+          {/* Default View Mode */}
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
+              Workspace view mode
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {viewModes.map((m) => {
+                const active = values.viewMode === m.id;
+                return (
+                  <Pressable
+                    key={m.id}
+                    accessibilityRole="button"
+                    onPress={() => void patch({ viewMode: m.id })}
+                    style={{
+                      minHeight: 38,
+                      paddingHorizontal: 11,
+                      borderRadius: 9,
+                      justifyContent: "center",
+                      backgroundColor: active ? theme.colors.accent : theme.colors.surface2,
+                      borderWidth: 1,
+                      borderColor: active ? theme.colors.accent : theme.colors.border,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: active ? "#FFFFFF" : theme.colors.foreground,
+                        fontSize: 13,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {m.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Chat Placement */}
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
+              Live agent chat layout
+            </Text>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 18 }}>
+              Open live Paseo threads inside the card, in a large modal, or docked as a resizable 3rd column.
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {chatPlacements.map((p) => {
+                const active = values.chatPlacement === p.id;
+                return (
+                  <Pressable
+                    key={p.id}
+                    accessibilityRole="button"
+                    onPress={() => void patch({ chatPlacement: p.id })}
+                    style={{
+                      minHeight: 38,
+                      paddingHorizontal: 11,
+                      borderRadius: 9,
+                      justifyContent: "center",
+                      backgroundColor: active ? theme.colors.accent : theme.colors.surface2,
+                      borderWidth: 1,
+                      borderColor: active ? theme.colors.accent : theme.colors.border,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: active ? "#FFFFFF" : theme.colors.foreground,
+                        fontSize: 13,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {p.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
           {/* Sidebar counter meaning */}
           <View style={{ gap: 8 }}>
             <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>

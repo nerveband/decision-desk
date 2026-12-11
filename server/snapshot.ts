@@ -13,6 +13,7 @@ import type {
   deskHostSettings,
   deskRelayDecisionRpc,
   deskRetagRpc,
+  deskSaveCanvasRpc,
   deskSearchRpc,
   deskSnapshotRpc,
   deskSyncRpc,
@@ -20,7 +21,13 @@ import type {
 import { buildDeskSnapshot, type RawPaseoAgent, type RawPaseoWorkspace } from "./aggregator";
 import { resolveClientIdentity } from "./clients";
 import { loadRuntimeConfig, type DeskRuntimeConfig } from "./config";
-import { loadClientOverrides, resolveOverridesPath, saveClientOverride } from "./overrides";
+import {
+  loadCanvasPositions,
+  loadClientOverrides,
+  resolveOverridesPath,
+  saveCanvasPositions,
+  saveClientOverride,
+} from "./overrides";
 import {
   parseBriefsJsonOrMarkdown,
   parseCampaignRadarJson,
@@ -260,6 +267,7 @@ export function createDeskHandlers(
         healthFile,
         briefsRes,
         clientOverrides,
+        canvasPositions,
         live,
       ] = await Promise.all([
         readTextSafe(config.openLoopsPath),
@@ -274,6 +282,7 @@ export function createDeskHandlers(
         readTextSafe(config.collectorHealthPath),
         readBriefsSafe(config.briefsPath),
         loadClientOverrides(),
+        loadCanvasPositions(),
         fetchLivePaseo(ctx.paseo),
       ]);
 
@@ -303,6 +312,7 @@ export function createDeskHandlers(
         fileBriefs: briefsRes.briefs,
         collectorWarnings: healthFile.ok ? parseCollectorWarnings(healthFile.text) : [],
         clientOverrides,
+        canvasPositions,
         sources: {
           configLoaded: config.configLoaded,
           paseoAgentsCount: live.agents.length,
@@ -385,6 +395,14 @@ export function createDeskHandlers(
       clientSlug: resolved.slug,
       clientName: finalName,
       updatedAgentLabel,
+    };
+  }
+
+  async function saveCanvas(input: RpcInput<typeof deskSaveCanvasRpc>) {
+    const saved = await saveCanvasPositions(input.positions, Boolean(input.reset));
+    return {
+      ok: true,
+      count: Object.keys(saved).length,
     };
   }
 
@@ -598,5 +616,5 @@ export function createDeskHandlers(
     );
   }
 
-  return { getSnapshot, relayDecision, retagClient, syncNow, searchItems, watchChanges };
+  return { getSnapshot, relayDecision, retagClient, saveCanvas, syncNow, searchItems, watchChanges };
 }

@@ -329,6 +329,9 @@ routes:
     clientOverrides: {
       "paseo:agent-run-1": { slug: "harbor", name: "Harbor Civic", updatedAt: "2026-12-11T09:50:00Z" },
     },
+    canvasPositions: {
+      "paseo:agent-run-1": { x: 240, y: 120 },
+    },
     sources: {
       configLoaded: true,
       paseoAgentsCount: 3,
@@ -361,6 +364,7 @@ routes:
   assert.ok(enriched.sourceBodyHtml?.includes("final crops"));
   assert.ok(enriched.previewUrls.includes("https://preview.example.com/crops"));
   assert.equal(snapshot.counts.stagedDrafts, 1);
+  assert.deepEqual(snapshot.canvasPositions["paseo:agent-run-1"], { x: 240, y: 120 });
   assert.equal(snapshot.counts.calendar, 1);
   assert.equal(snapshot.runningList.overdueWaiting.length, 1);
 });

@@ -12,6 +12,7 @@ import {
   deskDeviceSettings,
   deskRelayDecisionRpc,
   deskRetagRpc,
+  deskSaveCanvasRpc,
   deskSnapshotRpc,
   deskSyncRpc,
   deskWatchSub,
@@ -23,6 +24,12 @@ import {
 
 export const DEFAULT_DEVICE_PREFS: DeskDeviceSettingsValues = {
   defaultSection: "needs-you",
+  viewMode: "split",
+  chatPlacement: "inline",
+  queuePaneWidth: 340,
+  chatPaneWidth: 380,
+  gridGroupBy: "client",
+  showMediumSidebar: false,
   sidebarBadgeMode: "needs-you",
   showInboxSidebarRow: false,
   showThreadTags: true,
@@ -44,6 +51,23 @@ export function useDeskPreferences(): DeskDeviceSettingsValues {
     }
     return DEFAULT_DEVICE_PREFS;
   }, [settings]);
+}
+
+export function useDeskPreferencesControl() {
+  const settings = useSettings(deskDeviceSettings);
+  const values = useMemo(() => {
+    if (settings.status === "ready") {
+      return { ...DEFAULT_DEVICE_PREFS, ...settings.values };
+    }
+    return DEFAULT_DEVICE_PREFS;
+  }, [settings]);
+
+  async function patchPrefs(next: Partial<DeskDeviceSettingsValues>): Promise<boolean> {
+    if (settings.status !== "ready") return false;
+    return settings.save({ ...values, ...next }, settings.revision);
+  }
+
+  return { prefs: values, patchPrefs, ready: settings.status === "ready" };
 }
 
 /**
@@ -159,6 +183,7 @@ export function useDeskActions() {
   const paseo = usePaseo();
   const relayRpc = useRpc(deskRelayDecisionRpc);
   const retagRpc = useRpc(deskRetagRpc);
+  const canvasRpc = useRpc(deskSaveCanvasRpc);
   const syncRpc = useRpc(deskSyncRpc);
 
   async function relayDecision(input: RelayPayload) {
@@ -173,6 +198,13 @@ export function useDeskActions() {
     clientName?: string;
   }) {
     return retagRpc(input);
+  }
+
+  async function saveCanvasLayout(
+    positions: Record<string, { x: number; y: number }>,
+    reset = false,
+  ) {
+    return canvasRpc({ positions, reset });
   }
 
   async function syncFeeds(force = false) {
@@ -206,7 +238,7 @@ export function useDeskActions() {
     await paseo.agents.ref(item.agentId).archive();
   }
 
-  return { relayDecision, retagClient, syncFeeds, wakeAgent, archiveAgentConfirmed };
+  return { relayDecision, retagClient, saveCanvasLayout, syncFeeds, wakeAgent, archiveAgentConfirmed };
 }
 
 export function formatRelativeAge(iso: string | null): string {

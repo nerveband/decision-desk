@@ -253,6 +253,15 @@ export const DeskSnapshotSchema = z.object({
       clientName: z.string(),
     }),
   ),
+  canvasPositions: z
+    .record(
+      z.string(),
+      z.object({
+        x: z.number(),
+        y: z.number(),
+      }),
+    )
+    .default({}),
   sources: z.object({
     configLoaded: z.boolean(),
     paseoAgentsCount: z.number(),
@@ -340,6 +349,24 @@ export const deskRetagRpc = defineRpc({
   }),
 });
 
+export const deskSaveCanvasRpc = defineRpc({
+  name: "desk.canvas",
+  input: z.object({
+    positions: z.record(
+      z.string(),
+      z.object({
+        x: z.number(),
+        y: z.number(),
+      }),
+    ),
+    reset: z.boolean().optional(),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    count: z.number(),
+  }),
+});
+
 export const deskSyncRpc = defineRpc({
   name: "desk.sync",
   input: z.object({
@@ -403,12 +430,27 @@ export type SidebarBadgeMode = z.infer<typeof SidebarBadgeModeSchema>;
 export const DefaultChatModeSchema = z.enum(["closed", "peek", "live"]);
 export type DefaultChatMode = z.infer<typeof DefaultChatModeSchema>;
 
+export const DeskViewModeSchema = z.enum(["split", "deck", "kanban", "grid", "canvas"]);
+export type DeskViewMode = z.infer<typeof DeskViewModeSchema>;
+
+export const ChatPlacementSchema = z.enum(["inline", "modal", "column"]);
+export type ChatPlacement = z.infer<typeof ChatPlacementSchema>;
+
+export const GridGroupBySchema = z.enum(["client", "bucket", "none"]);
+export type GridGroupBy = z.infer<typeof GridGroupBySchema>;
+
 export const deskDeviceSettings = defineSettings({
   id: "preferences",
   scope: "device",
-  version: 4,
+  version: 5,
   schema: z.object({
     defaultSection: DeskSectionSchema.default("needs-you"),
+    viewMode: DeskViewModeSchema.default("split"),
+    chatPlacement: ChatPlacementSchema.default("inline"),
+    queuePaneWidth: z.number().min(220).max(560).default(340),
+    chatPaneWidth: z.number().min(280).max(600).default(380),
+    gridGroupBy: GridGroupBySchema.default("client"),
+    showMediumSidebar: z.boolean().default(false),
     sidebarBadgeMode: SidebarBadgeModeSchema.default("needs-you"),
     showInboxSidebarRow: z.boolean().default(false),
     showThreadTags: z.boolean().default(true),

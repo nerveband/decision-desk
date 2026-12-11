@@ -4,6 +4,7 @@ import {
   deskHostSettings,
   deskRelayDecisionRpc,
   deskRetagRpc,
+  deskSaveCanvasRpc,
   deskSearchRpc,
   deskSnapshotRpc,
   deskSyncRpc,
@@ -17,6 +18,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(deskSnapshotRpc, handlers.getSnapshot);
   server.handle(deskRelayDecisionRpc, handlers.relayDecision);
   server.handle(deskRetagRpc, handlers.retagClient);
+  server.handle(deskSaveCanvasRpc, handlers.saveCanvas);
   server.handle(deskSyncRpc, handlers.syncNow);
   server.handle(deskSearchRpc, handlers.searchItems);
   server.handle(deskWatchSub, handlers.watchChanges);

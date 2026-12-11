@@ -2,24 +2,55 @@ import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, Easing, Pressable, Text, View } from "react-native";
+import type { DeskItem } from "../shared/contracts";
 
-const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+export interface ChatModalTarget {
+  agentId: string;
+  title: string;
+  clientName: string;
+  fallbackStatus: DeskItem["agentStatus"];
+}
 
-function useReducedMotion(): boolean {
+/**
+ * Cross-platform wrapper enabling right-click context menus on desktop/web
+ * (via React Native Web's onContextMenu prop) without any browser DOM globals.
+ */
+export function ContextTriggerBox({
+  onOpenMenu,
+  children,
+}: {
+  onOpenMenu?: () => void;
+  children: ReactNode;
+}) {
+  if (!onOpenMenu) return <>{children}</>;
+  const webProps = {
+    onContextMenu: (e: { preventDefault?: () => void }) => {
+      e?.preventDefault?.();
+      onOpenMenu();
+    },
+  } as Record<string, unknown>;
+
+  return <View {...webProps}>{children}</View>;
+}
+
+const EASE_OUT_FAST = Easing.bezier(0.23, 1, 0.32, 1);
+
+function useReduceMotion(): boolean {
   const [reduced, setReduced] = useState(false);
 
   useEffect(() => {
-    let mounted = true;
+    let active = true;
     AccessibilityInfo.isReduceMotionEnabled()
       .then((val) => {
-        if (mounted) setReduced(Boolean(val));
+        if (active) setReduced(Boolean(val));
       })
       .catch(() => {});
+
     const sub = AccessibilityInfo.addEventListener?.("reduceMotionChanged", (val) => {
-      if (mounted) setReduced(Boolean(val));
+      setReduced(Boolean(val));
     });
     return () => {
-      mounted = false;
+      active = false;
       sub?.remove?.();
     };
   }, []);
@@ -28,133 +59,125 @@ function useReducedMotion(): boolean {
 }
 
 /**
- * Calm state-indication pulse ring for actively working agents.
- * Animates GPU-composited transform + opacity only (never scale(0)) and respects reduced motion.
+ * Crisp circular rotating working spinner (GPU transform-only).
+ * Immediately unmistakable at a glance in queue rows, cards, banners, and footers.
+ * Falls back to a gentle opacity breath when OS Reduce Motion is enabled.
  */
 export function WorkingPulseIndicator({
   color,
-  size = 10,
+  size = 14,
 }: {
   color: string;
   size?: number;
 }) {
-  const reducedMotion = useReducedMotion();
-  const progress = useRef(new Animated.Value(0)).current;
+  const reduceMotion = useReduceMotion();
+  const spin = useRef(new Animated.Value(0)).current;
+  const breath = useRef(new Animated.Value(0.65)).current;
 
   useEffect(() => {
-    if (reducedMotion) {
-      progress.setValue(0);
-      return;
+    if (reduceMotion) {
+      const loop = Animated.loop(
+        Animated.sequence([
+          Animated.timing(breath, {
+            toValue: 1,
+            duration: 900,
+            easing: EASE_OUT_FAST,
+            useNativeDriver: false,
+          }),
+          Animated.timing(breath, {
+            toValue: 0.45,
+            duration: 900,
+            easing: EASE_OUT_FAST,
+            useNativeDriver: false,
+          }),
+        ]),
+      );
+      loop.start();
+      return () => loop.stop();
     }
+
+    spin.setValue(0);
     const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(progress, {
-          toValue: 1,
-          duration: 1350,
-          easing: EASE_OUT,
-          useNativeDriver: true,
-        }),
-        Animated.timing(progress, {
-          toValue: 0,
-          duration: 0,
-          useNativeDriver: true,
-        }),
-      ]),
+      Animated.timing(spin, {
+        toValue: 1,
+        duration: 820,
+        easing: Easing.linear,
+        useNativeDriver: false,
+      }),
     );
     loop.start();
-    return () => {
-      loop.stop();
-    };
-  }, [progress, reducedMotion]);
+    return () => loop.stop();
+  }, [reduceMotion, spin, breath]);
 
-  const ringScale = progress.interpolate({
+  const diameter = Math.max(12, size <= 9 ? size * 2 : size);
+  const stroke = diameter >= 18 ? 2.5 : 2;
+  const rotate = spin.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.95, 2.15],
-  });
-  const ringOpacity = progress.interpolate({
-    inputRange: [0, 0.2, 1],
-    outputRange: [0.55, 0.45, 0],
+    outputRange: ["0deg", "360deg"],
   });
 
   return (
     <View
+      accessibilityLabel="Working"
       style={{
-        width: size * 2,
-        height: size * 2,
+        width: diameter,
+        height: diameter,
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      {!reducedMotion ? (
-        <Animated.View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            width: size,
-            height: size,
-            borderRadius: size / 2,
-            backgroundColor: color,
-            opacity: ringOpacity,
-            transform: [{ scale: ringScale }],
-          }}
-        />
-      ) : null}
+      {/* Subtle circular track */}
       <View
         style={{
-          width: size,
-          height: size,
-          borderRadius: size / 2,
-          backgroundColor: color,
+          position: "absolute",
+          width: diameter,
+          height: diameter,
+          borderRadius: diameter / 2,
+          borderWidth: stroke,
+          borderColor: color,
+          opacity: 0.2,
         }}
       />
+      {reduceMotion ? (
+        <Animated.View
+          style={{
+            width: Math.round(diameter * 0.5),
+            height: Math.round(diameter * 0.5),
+            borderRadius: diameter / 4,
+            backgroundColor: color,
+            opacity: breath,
+          }}
+        />
+      ) : (
+        <Animated.View
+          style={{
+            width: diameter,
+            height: diameter,
+            borderRadius: diameter / 2,
+            borderWidth: stroke,
+            borderColor: "transparent",
+            borderTopColor: color,
+            borderRightColor: color,
+            transform: [{ rotate }],
+          }}
+        />
+      )}
     </View>
   );
 }
 
 /**
- * Clear inline banner shown when the active thread is actively processing.
- * Uses GPU-only staggered opacity dots + pulse ring so the user immediately sees
- * that Approve is intentionally locked until the agent returns.
+ * Calm banner shown on working cards explaining why Approve is temporarily locked.
  */
 export function WorkingStatusBanner({
   theme,
   onSteer,
-  liveChatOpen,
+  steerLabel = "Steer",
 }: {
   theme: PluginHostProps["theme"];
   onSteer?: () => void;
-  liveChatOpen?: boolean;
+  steerLabel?: string;
 }) {
-  const reducedMotion = useReducedMotion();
-  const shimmer = useRef(new Animated.Value(0.55)).current;
-
-  useEffect(() => {
-    if (reducedMotion) {
-      shimmer.setValue(1);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(shimmer, {
-          toValue: 1,
-          duration: 900,
-          easing: EASE_OUT,
-          useNativeDriver: true,
-        }),
-        Animated.timing(shimmer, {
-          toValue: 0.55,
-          duration: 900,
-          easing: EASE_OUT,
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    loop.start();
-    return () => {
-      loop.stop();
-    };
-  }, [shimmer, reducedMotion]);
-
   return (
     <View
       style={{
@@ -162,7 +185,6 @@ export function WorkingStatusBanner({
         alignItems: "center",
         justifyContent: "space-between",
         gap: 10,
-        flexWrap: "wrap",
         paddingHorizontal: 14,
         paddingVertical: 11,
         borderRadius: 12,
@@ -171,45 +193,38 @@ export function WorkingStatusBanner({
         borderColor: theme.colors.statusSuccess,
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 180 }}>
-        <WorkingPulseIndicator color={theme.colors.statusSuccess} size={9} />
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Animated.Text
-            style={{
-              color: theme.colors.foreground,
-              fontSize: 14,
-              fontWeight: "600",
-              opacity: shimmer,
-            }}
-          >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 11, flex: 1 }}>
+        <WorkingPulseIndicator color={theme.colors.statusSuccess} size={18} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>
             Agent is working...
-          </Animated.Text>
+          </Text>
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 18 }}>
             Approve stays disabled until this turn finishes. Use Live chat to steer.
           </Text>
         </View>
       </View>
-      {onSteer && !liveChatOpen ? (
+      {onSteer ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Steer agent in live chat"
+          accessibilityLabel={steerLabel}
           onPress={onSteer}
           style={({ pressed }) => ({
-            minHeight: 38,
-            paddingHorizontal: 12,
+            minHeight: 36,
+            paddingHorizontal: 11,
             borderRadius: 9,
             backgroundColor: theme.colors.surface1,
             borderWidth: 1,
             borderColor: theme.colors.border,
             flexDirection: "row",
             alignItems: "center",
-            gap: 6,
+            gap: 5,
             opacity: pressed ? 0.78 : 1,
           })}
         >
           <Icon name="MessageSquare" size={14} color={theme.colors.foreground} />
           <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
-            Steer
+            {steerLabel}
           </Text>
         </Pressable>
       ) : null}
@@ -218,8 +233,8 @@ export function WorkingStatusBanner({
 }
 
 /**
- * Cross-platform hover tooltip (desktop/web) with fast 150ms ease-out opacity/translate entrance.
- * Zero DOM globals; relies purely on React Native Pressable hover events.
+ * Cross-platform hover tooltip for desktop/web (uses RN Pressable onHoverIn/onHoverOut,
+ * zero DOM APIs). Fast 140ms ease-out entrance.
  */
 export function DeskTooltip({
   text,
@@ -230,33 +245,42 @@ export function DeskTooltip({
   theme: PluginHostProps["theme"];
   children: ReactNode;
 }) {
-  const reducedMotion = useReducedMotion();
   const [visible, setVisible] = useState(false);
   const anim = useRef(new Animated.Value(0)).current;
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    Animated.timing(anim, {
-      toValue: visible ? 1 : 0,
-      duration: reducedMotion ? 0 : 150,
-      easing: EASE_OUT,
-      useNativeDriver: true,
-    }).start();
-  }, [visible, anim, reducedMotion]);
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
 
-  const translateY = anim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [4, 0],
-  });
+  function handleHoverIn() {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      setVisible(true);
+      anim.setValue(0);
+      Animated.timing(anim, {
+        toValue: 1,
+        duration: 140,
+        easing: EASE_OUT_FAST,
+        useNativeDriver: false,
+      }).start();
+    }, 200);
+  }
+
+  function handleHoverOut() {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setVisible(false);
+  }
 
   return (
-    <View style={{ position: "relative" }}>
-      <Pressable
-        onHoverIn={() => setVisible(true)}
-        onHoverOut={() => setVisible(false)}
-        accessibilityHint={text}
-      >
-        {children}
-      </Pressable>
+    <Pressable
+      onHoverIn={handleHoverIn}
+      onHoverOut={handleHoverOut}
+      style={{ position: "relative" }}
+    >
+      {children}
       {visible ? (
         <Animated.View
           pointerEvents="none"
@@ -264,16 +288,23 @@ export function DeskTooltip({
             position: "absolute",
             bottom: "100%",
             left: 0,
-            marginBottom: 6,
+            marginBottom: 8,
             minWidth: 210,
             maxWidth: 280,
-            paddingHorizontal: 10,
-            paddingVertical: 7,
-            borderRadius: 9,
+            paddingHorizontal: 11,
+            paddingVertical: 8,
+            borderRadius: 10,
             backgroundColor: theme.colors.foreground,
-            zIndex: 40,
+            zIndex: 50,
             opacity: anim,
-            transform: [{ translateY }],
+            transform: [
+              {
+                translateY: anim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [4, 0],
+                }),
+              },
+            ],
           }}
         >
           <Text style={{ color: theme.colors.surface0, fontSize: 12, lineHeight: 17 }}>
@@ -281,6 +312,6 @@ export function DeskTooltip({
           </Text>
         </Animated.View>
       ) : null}
-    </View>
+    </Pressable>
   );
 }
