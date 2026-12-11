@@ -1,6 +1,6 @@
 {
   "name": "decision-desk-paseo",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Mobile-first personal decision desk and unified inbox for Paseo with inline HTML email views, embedded AgentChat, and orchestrator-only approval relay.",
   "license": "MIT",
   "repository": {

@@ -145,7 +145,8 @@ export default function contribute(client: PluginClientContext) {
   }
 
   // 9. Actions, rebindable shortcuts, and Command Center items (global, workspace, agent)
-  if (client.addAction) {
+  const supportsActions = typeof (client as { addAction?: unknown }).addAction === "function";
+  if (supportsActions) {
     cleanups.push(
       client.addAction({
         id: "open-desk",
@@ -212,7 +213,7 @@ export default function contribute(client: PluginClientContext) {
       }),
     );
 
-    if (client.addKeybinding) {
+    if (typeof (client as { addKeybinding?: unknown }).addKeybinding === "function") {
       cleanups.push(client.addKeybinding({ action: "open-desk", combo: "Mod+Shift+D" }));
       cleanups.push(client.addKeybinding({ action: "open-inbox", combo: "Mod+Shift+I" }));
       cleanups.push(
@@ -259,6 +260,44 @@ export default function contribute(client: PluginClientContext) {
         id: "cc-open-calendar",
         action: "open-calendar",
         keywords: ["calendar", "holds", "proposals", "schedule"],
+      }),
+    );
+  } else {
+    // Paseo 0.19.x fallback (e.g. mobile apps predating addAction)
+    cleanups.push(
+      client.addCommandCenterItem({
+        id: "cc-open-desk",
+        title: "Decision Desk: Open",
+        icon: "Layers",
+        keywords: ["decision", "desk", "needs you", "approvals", "drafts"],
+        context: "global",
+        onSelect({ openScreen }) {
+          openScreen({ screenId: "home" });
+        },
+      }),
+    );
+    cleanups.push(
+      client.addCommandCenterItem({
+        id: "cc-open-inbox",
+        title: "Decision Desk: Open Unified Inbox",
+        icon: "Inbox",
+        keywords: ["inbox", "email", "whatsapp", "slack", "imessage"],
+        context: "global",
+        onSelect({ openScreen }) {
+          openScreen({ screenId: "home", params: { section: "inbox" } });
+        },
+      }),
+    );
+    cleanups.push(
+      client.addCommandCenterItem({
+        id: "cc-start-task",
+        title: "Decision Desk: Start Task",
+        icon: "Sparkles",
+        keywords: ["start", "new", "task", "thread", "agent"],
+        context: "global",
+        onSelect({ openScreen }) {
+          openScreen({ screenId: "home", params: { startTask: "1" } });
+        },
       }),
     );
   }

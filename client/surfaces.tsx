@@ -221,7 +221,7 @@ export function DeskComposerPill({
   openPopover,
 }: PluginComposerPillItemProps) {
   const { data: snapshot } = useDeskSnapshot(host.id);
-  if (!snapshot) return null;
+  if (!snapshot || typeof ComposerPill !== "function") return null;
 
   const isOrchestrator = snapshot.orchestratorId === agentId;
   const linkedItem = snapshot.items.find((i) => i.agentId === agentId) ?? null;

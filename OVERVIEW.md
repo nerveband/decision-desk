@@ -18,7 +18,7 @@ The plugin server runs inside the Paseo daemon, reads active Paseo agents and wo
 
 ## Setup
 
-Decision Desk works immediately with live Paseo agents and workspaces on macOS, Linux, Windows, web, iOS, and Android running Paseo 0.20.0 or later. No external accounts, tokens, or downloaded software are required.
+Decision Desk works immediately with live Paseo agents and workspaces on macOS, Linux, Windows, web, iOS, and Android running Paseo 0.19.0 or later. No external accounts, tokens, or downloaded software are required.
 
 To connect optional local read-only feeds (such as an inbox feed, staged decisions, open loops, calendar proposals, briefs, or a local refresh command), configure paths in **Settings > Plugins > Decision Desk > Data feeds** or create `~/.config/decision-desk/config.json` on the daemon host. Development commands and JSON schemas are documented in the repository README.
 

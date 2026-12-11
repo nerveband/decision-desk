@@ -28,7 +28,7 @@ export function DeskSidebarHeaderItem({
     currentScreen?.screenId === "home" && currentScreen.params?.section === "inbox";
 
   return (
-    <View>
+    <>
       <SidebarRow
         id="desk-home"
         icon="Layers"
@@ -83,7 +83,7 @@ export function DeskSidebarHeaderItem({
           }
         />
       ) : null}
-    </View>
+    </>
   );
 }
 

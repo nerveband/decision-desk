@@ -32,6 +32,25 @@ import { InboxMessageCard, InboxQueueRow } from "./inbox-components";
 
 const MAX_DEFAULT_ROWS = 10;
 
+const SUPPORTS_ACTION_HOOKS =
+  typeof useActionScope === "function" && typeof useActionHandler === "function";
+
+function DeskKeyboardShortcuts({
+  onNext,
+  onPrev,
+  onStartTask,
+}: {
+  onNext: () => void;
+  onPrev: () => void;
+  onStartTask: () => void;
+}) {
+  const deskScope = useActionScope("decision-desk");
+  useActionHandler("item.next", onNext, { scope: deskScope });
+  useActionHandler("item.prev", onPrev, { scope: deskScope });
+  useActionHandler("task.start", onStartTask, { scope: deskScope });
+  return null;
+}
+
 export function DeskHomeScreen({
   theme,
   host,
@@ -81,9 +100,6 @@ export function DeskHomeScreen({
     setShowAllRows(false);
   }, [section, clientFilter, inboxChannelFilter]);
 
-  // Scope keyboard shortcuts when Decision Desk screen is active
-  const deskScope = useActionScope("decision-desk");
-
   const filteredItems = useMemo(() => {
     const items = data?.items ?? [];
     const byClient =
@@ -126,49 +142,33 @@ export function DeskHomeScreen({
   const visibleRows = showAllRows ? filteredItems : filteredItems.slice(0, MAX_DEFAULT_ROWS);
   const visibleInboxRows = showAllRows ? filteredInbox : filteredInbox.slice(0, MAX_DEFAULT_ROWS);
 
-  useActionHandler(
-    "item.next",
-    () => {
-      if (section === "inbox") {
-        if (filteredInbox.length === 0) return;
-        const idx = filteredInbox.findIndex((m) => m.id === selectedInbox?.id);
-        const next = filteredInbox[(idx + 1) % filteredInbox.length];
-        if (next) setSelectedInboxId(next.id);
-        return;
-      }
-      if (filteredItems.length === 0) return;
-      const idx = filteredItems.findIndex((i) => i.id === selectedItem?.id);
-      const next = filteredItems[(idx + 1) % filteredItems.length];
-      if (next) setSelectedId(next.id);
-    },
-    { scope: deskScope },
-  );
+  function selectNextItem() {
+    if (section === "inbox") {
+      if (filteredInbox.length === 0) return;
+      const idx = filteredInbox.findIndex((m) => m.id === selectedInbox?.id);
+      const next = filteredInbox[(idx + 1) % filteredInbox.length];
+      if (next) setSelectedInboxId(next.id);
+      return;
+    }
+    if (filteredItems.length === 0) return;
+    const idx = filteredItems.findIndex((i) => i.id === selectedItem?.id);
+    const next = filteredItems[(idx + 1) % filteredItems.length];
+    if (next) setSelectedId(next.id);
+  }
 
-  useActionHandler(
-    "item.prev",
-    () => {
-      if (section === "inbox") {
-        if (filteredInbox.length === 0) return;
-        const idx = filteredInbox.findIndex((m) => m.id === selectedInbox?.id);
-        const prev = filteredInbox[(idx - 1 + filteredInbox.length) % filteredInbox.length];
-        if (prev) setSelectedInboxId(prev.id);
-        return;
-      }
-      if (filteredItems.length === 0) return;
-      const idx = filteredItems.findIndex((i) => i.id === selectedItem?.id);
-      const prev = filteredItems[(idx - 1 + filteredItems.length) % filteredItems.length];
-      if (prev) setSelectedId(prev.id);
-    },
-    { scope: deskScope },
-  );
-
-  useActionHandler(
-    "task.start",
-    () => {
-      setStartSeed({});
-    },
-    { scope: deskScope },
-  );
+  function selectPrevItem() {
+    if (section === "inbox") {
+      if (filteredInbox.length === 0) return;
+      const idx = filteredInbox.findIndex((m) => m.id === selectedInbox?.id);
+      const prev = filteredInbox[(idx - 1 + filteredInbox.length) % filteredInbox.length];
+      if (prev) setSelectedInboxId(prev.id);
+      return;
+    }
+    if (filteredItems.length === 0) return;
+    const idx = filteredItems.findIndex((i) => i.id === selectedItem?.id);
+    const prev = filteredItems[(idx - 1 + filteredItems.length) % filteredItems.length];
+    if (prev) setSelectedId(prev.id);
+  }
 
   const filteredCalendar = useMemo(() => {
     const all = data?.calendarProposals ?? [];
@@ -290,6 +290,13 @@ export function DeskHomeScreen({
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
+      {SUPPORTS_ACTION_HOOKS ? (
+        <DeskKeyboardShortcuts
+          onNext={selectNextItem}
+          onPrev={selectPrevItem}
+          onStartTask={() => setStartSeed({})}
+        />
+      ) : null}
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={{
@@ -1074,7 +1081,7 @@ export function DeskHomeScreen({
             />
           ) : (
             <DeskButton
-              label="Start task"
+              label="Start"
               icon="Sparkles"
               primary
               fullWidth
