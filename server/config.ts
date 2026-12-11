@@ -31,6 +31,14 @@ export interface DeskRuntimeConfig {
   hiddenClients: string[];
   privacyBlockPatterns: string[];
   hygieneChecks: HygieneRuleConfig;
+  pwa: {
+    enabled: boolean;
+    host: string;
+    port: number;
+    authToken: string;
+    publicOrigin: string;
+    paseoUrl: string;
+  };
 }
 
 export function expandTilde(filePath: string | null | undefined): string | null {
@@ -73,6 +81,14 @@ interface LocalConfigFile {
     blockEmDash?: boolean;
     blockEmoji?: boolean;
     lowercaseTerms?: string[];
+  };
+  pwa?: {
+    enabled?: boolean;
+    host?: string;
+    port?: number;
+    authToken?: string;
+    publicOrigin?: string;
+    paseoUrl?: string;
   };
 }
 
@@ -160,6 +176,39 @@ export async function loadRuntimeConfig(
       lowercaseTerms: Array.isArray(fileCfg.hygieneChecks?.lowercaseTerms)
         ? fileCfg.hygieneChecks.lowercaseTerms.map((s) => String(s)).filter(Boolean)
         : [],
+    },
+    pwa: {
+      enabled:
+        typeof hostSettings?.pwaEnabled === "boolean"
+          ? hostSettings.pwaEnabled
+          : process.env.DECISION_DESK_PWA_ENABLED === "1" ||
+            process.env.DECISION_DESK_PWA_ENABLED === "true" ||
+            Boolean(fileCfg.pwa?.enabled),
+      host:
+        (hostSettings?.pwaHost ?? "").trim() ||
+        (process.env.DECISION_DESK_PWA_HOST ?? "").trim() ||
+        (fileCfg.pwa?.host ?? "").trim() ||
+        "127.0.0.1",
+      port: (() => {
+        const raw =
+          hostSettings?.pwaPort ??
+          (process.env.DECISION_DESK_PWA_PORT ? Number(process.env.DECISION_DESK_PWA_PORT) : undefined) ??
+          fileCfg.pwa?.port ??
+          6777;
+        return Number.isInteger(raw) && raw >= 1024 && raw <= 65535 ? raw : 6777;
+      })(),
+      authToken:
+        (hostSettings?.pwaAuthToken ?? "").trim() ||
+        (process.env.DECISION_DESK_PWA_TOKEN ?? "").trim() ||
+        (fileCfg.pwa?.authToken ?? "").trim(),
+      publicOrigin:
+        (hostSettings?.pwaPublicOrigin ?? "").trim() ||
+        (process.env.DECISION_DESK_PWA_PUBLIC_ORIGIN ?? "").trim() ||
+        (fileCfg.pwa?.publicOrigin ?? "").trim(),
+      paseoUrl:
+        (hostSettings?.pwaPaseoUrl ?? "").trim() ||
+        (process.env.DECISION_DESK_PWA_PASEO_URL ?? "").trim() ||
+        (fileCfg.pwa?.paseoUrl ?? "").trim(),
     },
   };
 }

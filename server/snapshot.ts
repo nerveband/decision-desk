@@ -11,6 +11,7 @@ import path from "node:path";
 import type {
   DeskSnapshot,
   deskHostSettings,
+  deskPwaStatusRpc,
   deskRelayDecisionRpc,
   deskRetagRpc,
   deskSaveCanvasRpc,
@@ -42,8 +43,9 @@ import {
   type ParsedBriefRecord,
 } from "./parsers";
 import { relayDecisionToOrchestrator } from "./relay";
+import { createPwaCompanionServer } from "./pwa/pwa-server";
 
-let lastGoodSnapshot: DeskSnapshot | null = null;
+const lastGoodSnapshots = new Map<string, DeskSnapshot>();
 let syncInFlight: Promise<{ ok: boolean; ran: boolean; syncedAt: string; message: string }> | null =
   null;
 
@@ -248,10 +250,14 @@ function mergeInboxFeeds(
 export function createDeskHandlers(
   settingsHandle: PluginSettings<typeof deskHostSettings.schema>,
 ) {
-  async function getSnapshot(
-    input: RpcInput<typeof deskSnapshotRpc>,
-    ctx: PluginHandlerContext,
+  const activeDisposers = new Set<() => void>();
+  let latestPaseo: PluginHandlerContext["paseo"] | null = null;
+
+  async function buildSnapshotCore(
+    includeDone: boolean,
+    paseoClient: PluginHandlerContext["paseo"] | null,
   ): Promise<DeskSnapshot> {
+    const cacheKey = includeDone ? "done" : "active";
     try {
       const config = await resolveCurrentConfig(settingsHandle);
       const [
@@ -283,7 +289,7 @@ export function createDeskHandlers(
         readBriefsSafe(config.briefsPath),
         loadClientOverrides(),
         loadCanvasState(),
-        fetchLivePaseo(ctx.paseo),
+        paseoClient ? fetchLivePaseo(paseoClient) : Promise.resolve({ agents: [], workspaces: [] }),
       ]);
 
       // Use live inbox-feed.json as authoritative when present; fall back to append-only
@@ -326,23 +332,39 @@ export function createDeskHandlers(
           canRefreshNow: Boolean(config.refreshCommand),
         },
         options: {
-          includeDone: Boolean(input.includeDone),
+          includeDone,
         },
       });
 
-      lastGoodSnapshot = snapshot;
+      lastGoodSnapshots.set(cacheKey, snapshot);
       return snapshot;
     } catch (err) {
       console.error("[decision-desk] Snapshot build failed, using cached fallback:", err);
-      if (lastGoodSnapshot) return lastGoodSnapshot;
+      const cached = lastGoodSnapshots.get(cacheKey);
+      if (cached) {
+        return {
+          ...cached,
+          stale: true,
+          staleReason: err instanceof Error ? err.message : "Snapshot refresh failed",
+        };
+      }
       throw err;
     }
+  }
+
+  async function getSnapshot(
+    input: RpcInput<typeof deskSnapshotRpc>,
+    ctx: PluginHandlerContext,
+  ): Promise<DeskSnapshot> {
+    latestPaseo = ctx.paseo;
+    return buildSnapshotCore(Boolean(input.includeDone), ctx.paseo);
   }
 
   async function relayDecision(
     input: RpcInput<typeof deskRelayDecisionRpc>,
     ctx: PluginHandlerContext,
   ) {
+    latestPaseo = ctx.paseo;
     const config = await resolveCurrentConfig(settingsHandle);
     const live = await fetchLivePaseo(ctx.paseo);
     return relayDecisionToOrchestrator(input, live.agents, config, ctx.paseo);
@@ -401,7 +423,9 @@ export function createDeskHandlers(
   async function saveCanvas(input: RpcInput<typeof deskSaveCanvasRpc>) {
     const state = await updateCanvasState(input);
     return {
-      ok: true,
+      ok: !state.rejectedStale,
+      rejectedStale: state.rejectedStale,
+      revision: state.revision,
       count: Object.keys(state.positions).length + state.notes.length,
       activeLayoutId: state.activeLayoutId,
       activeLayoutName: state.activeLayoutName,
@@ -451,7 +475,7 @@ export function createDeskHandlers(
   }
 
   async function searchItems(input: RpcInput<typeof deskSearchRpc>, ctx: PluginHandlerContext) {
-    const snap = lastGoodSnapshot ?? (await getSnapshot({ includeDone: false }, ctx));
+    const snap = lastGoodSnapshots.get("active") ?? (await getSnapshot({ includeDone: false }, ctx));
     const q = input.query.trim().toLowerCase();
     const results: Array<{
       id: string;
@@ -524,9 +548,47 @@ export function createDeskHandlers(
     _input: unknown,
     ctx: PluginSubscriptionContext<{ type: "changed"; source: string; at: string }>,
   ): void {
+    latestPaseo = ctx.paseo;
+    if (ctx.signal.aborted) return;
+
     const watchers: fs.FSWatcher[] = [];
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let interval: ReturnType<typeof setInterval> | null = null;
+    let unsubscribeAgents: (() => void) | null = null;
     let closed = false;
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      activeDisposers.delete(cleanup);
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      if (interval) {
+        clearInterval(interval);
+        interval = null;
+      }
+      if (unsubscribeAgents) {
+        try {
+          unsubscribeAgents();
+        } catch {}
+        unsubscribeAgents = null;
+      }
+      for (const w of watchers) {
+        try {
+          w.close();
+        } catch {}
+      }
+      watchers.length = 0;
+    };
+
+    activeDisposers.add(cleanup);
+    ctx.signal.addEventListener("abort", cleanup, { once: true });
+    if (ctx.signal.aborted) {
+      cleanup();
+      return;
+    }
 
     const emit = (source: string) => {
       if (closed || ctx.signal.aborted) return;
@@ -563,6 +625,7 @@ export function createDeskHandlers(
         set.add(`${base}:${label}`);
       }
       for (const [dir, entries] of watchedDirs.entries()) {
+        if (closed || ctx.signal.aborted) break;
         try {
           if (!fs.existsSync(dir)) continue;
           const watcher = fs.watch(dir, (_ev, filename) => {
@@ -584,9 +647,9 @@ export function createDeskHandlers(
           // Ignore unavailable directories
         }
       }
+      if (closed || ctx.signal.aborted) cleanup();
     });
 
-    let unsubscribeAgents: (() => void) | null = null;
     try {
       unsubscribeAgents = ctx.paseo.agents.subscribe(() => {
         emit("agent-update");
@@ -595,31 +658,93 @@ export function createDeskHandlers(
       // Optional live agent event stream
     }
 
-    const interval = setInterval(() => {
-      if (closed || ctx.signal.aborted) return;
+    interval = setInterval(() => {
+      if (closed || ctx.signal.aborted) {
+        cleanup();
+        return;
+      }
       void ctx.push({ type: "changed", source: "tick", at: new Date().toISOString() }).catch(() => {});
     }, 30_000);
 
-    ctx.signal.addEventListener(
-      "abort",
-      () => {
-        closed = true;
-        if (debounceTimer) clearTimeout(debounceTimer);
-        clearInterval(interval);
-        if (unsubscribeAgents) {
-          try {
-            unsubscribeAgents();
-          } catch {}
-        }
-        for (const w of watchers) {
-          try {
-            w.close();
-          } catch {}
-        }
-      },
-      { once: true },
-    );
+    if (ctx.signal.aborted) cleanup();
   }
 
-  return { getSnapshot, relayDecision, retagClient, saveCanvas, syncNow, searchItems, watchChanges };
+  const pwaServer = createPwaCompanionServer({
+    getSnapshot: (includeDone) => buildSnapshotCore(includeDone, latestPaseo),
+    relayDecision: async (rawInput) => {
+      if (!latestPaseo) {
+        return {
+          ok: false,
+          orchestratorId: null,
+          orchestratorName: null,
+          relayedAt: new Date().toISOString(),
+          messageSent: "",
+          error: "Open Decision Desk once in Paseo so the daemon connection is active.",
+        };
+      }
+      const config = await resolveCurrentConfig(settingsHandle);
+      const live = await fetchLivePaseo(latestPaseo);
+      return relayDecisionToOrchestrator(
+        rawInput as unknown as RpcInput<typeof deskRelayDecisionRpc>,
+        live.agents,
+        config,
+        latestPaseo,
+      );
+    },
+    syncNow: (force) => syncNow({ force }),
+  });
+
+  const syncPwaFromConfig = async () => {
+    const cfg = await resolveCurrentConfig(settingsHandle);
+    return pwaServer.syncConfig(cfg.pwa);
+  };
+
+  void syncPwaFromConfig().catch(() => {});
+
+  let unsubHostSettings: (() => void) | null = null;
+  try {
+    if (typeof settingsHandle.subscribe === "function") {
+      unsubHostSettings = settingsHandle.subscribe(() => {
+        void syncPwaFromConfig().catch(() => {});
+      });
+    }
+  } catch {
+    // Optional live settings subscription
+  }
+
+  async function getPwaStatus(
+    input: RpcInput<typeof deskPwaStatusRpc>,
+    ctx: PluginHandlerContext,
+  ) {
+    latestPaseo = ctx.paseo;
+    if (input?.sync) {
+      return syncPwaFromConfig();
+    }
+    return pwaServer.getStatus();
+  }
+
+  function dispose() {
+    for (const d of Array.from(activeDisposers)) {
+      d();
+    }
+    if (unsubHostSettings) {
+      try {
+        unsubHostSettings();
+      } catch {}
+      unsubHostSettings = null;
+    }
+    void pwaServer.stop();
+  }
+
+  return {
+    getSnapshot,
+    relayDecision,
+    retagClient,
+    saveCanvas,
+    syncNow,
+    searchItems,
+    watchChanges,
+    getPwaStatus,
+    dispose,
+  };
 }

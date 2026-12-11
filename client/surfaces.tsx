@@ -39,13 +39,14 @@ export function DeskChatFooterItem({
   openScreen,
 }: PluginChatFooterItemProps) {
   const toast = useToast();
-  const { data: snapshot, refresh } = useDeskSnapshot(host.id);
+  const { data: snapshot, prefs, refresh } = useDeskSnapshot(host.id);
   const { relayDecision } = useDeskActions();
   const [relayTarget, setRelayTarget] = useState<RelayTarget | null>(null);
   const [sending, setSending] = useState(false);
   const liveStatus = useLiveAgentStatus(agentId, host.id, null);
 
   if (!snapshot) return null;
+  if (prefs.chatFooterMode === "off") return null;
 
   const isOrchestrator = snapshot.orchestratorId === agentId;
   const linkedItem = snapshot.items.find((i) => i.agentId === agentId) ?? null;
@@ -56,6 +57,67 @@ export function DeskChatFooterItem({
     (!liveStatus && linkedItem?.bucket === "working");
 
   if (!isOrchestrator && !linkedItem && !linkedInbox) return null;
+
+  // Pick ONE authoritative actionable record so identifiers and draft text never mix across unrelated items
+  const actionableItem =
+    linkedItem &&
+    linkedItem.bucket === "needs-you" &&
+    (Boolean(linkedItem.draft) || Boolean(linkedItem.question))
+      ? linkedItem
+      : null;
+  const actionableInbox =
+    !actionableItem &&
+    (!linkedItem || linkedItem.bucket === "needs-you") &&
+    linkedInbox &&
+    Boolean(linkedInbox.draft?.bodyText)
+      ? linkedInbox
+      : null;
+
+  const actionableRecord = actionableItem
+    ? {
+        itemId: actionableItem.id,
+        clientName: actionableItem.clientName,
+        title: actionableItem.title,
+        draftText: actionableItem.draft,
+        draftId: actionableItem.draftId,
+        threadId: actionableItem.sourceThreadId,
+        account: actionableItem.sourceAccount,
+        channel: actionableItem.draftChannel ?? actionableItem.trackedChannel,
+      }
+    : actionableInbox
+      ? {
+          itemId: actionableInbox.id,
+          clientName: actionableInbox.clientName,
+          title: actionableInbox.subject,
+          draftText: actionableInbox.draft?.bodyText ?? null,
+          draftId: actionableInbox.draft?.id ?? null,
+          threadId: actionableInbox.threadId,
+          account: actionableInbox.account,
+          channel: actionableInbox.channel,
+        }
+      : null;
+
+  const clientName =
+    actionableRecord?.clientName ?? linkedItem?.clientName ?? linkedInbox?.clientName ?? "Workspace";
+  const draftText = actionableRecord?.draftText ?? null;
+  const hasActionableFooter = Boolean(actionableRecord);
+
+  // Earned presence: in default "actionable-only" mode, never duplicate Paseo's
+  // built-in working spinner/timer or show a banner when nothing needs approval.
+  if (prefs.chatFooterMode === "actionable-only") {
+    if (isWorkingLive) return null;
+    if (isOrchestrator) {
+      if (
+        snapshot.counts.stagedDrafts === 0 &&
+        snapshot.counts.needsYou === 0 &&
+        snapshot.counts.inboxActionable === 0
+      ) {
+        return null;
+      }
+    } else if (!hasActionableFooter) {
+      return null;
+    }
+  }
 
   async function handleRelay(payload: RelayPayload) {
     setSending(true);
@@ -106,9 +168,9 @@ export function DeskChatFooterItem({
           accessibilityLabel="Open Decision Desk"
           onPress={() => openScreen({ screenId: "home" })}
           style={{
-            minHeight: 36,
-            paddingHorizontal: 12,
-            borderRadius: 9,
+            minHeight: 44,
+            paddingHorizontal: 14,
+            borderRadius: 10,
             backgroundColor: theme.colors.surface2,
             borderWidth: 1,
             borderColor: theme.colors.border,
@@ -122,13 +184,6 @@ export function DeskChatFooterItem({
       </View>
     );
   }
-
-  const clientName = linkedItem?.clientName ?? linkedInbox?.clientName ?? "Workspace";
-  const title = linkedItem?.title ?? linkedInbox?.subject ?? "Linked thread";
-  const draftText = linkedItem?.draft ?? linkedInbox?.draft?.bodyText ?? null;
-  const draftId = linkedItem?.draftId ?? linkedInbox?.draft?.id ?? null;
-  const threadId = linkedItem?.sourceThreadId ?? linkedInbox?.threadId ?? null;
-  const account = linkedItem?.sourceAccount ?? linkedInbox?.account ?? null;
 
   return (
     <View
@@ -162,7 +217,7 @@ export function DeskChatFooterItem({
           <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
             {clientName}
             {isWorkingLive
-              ? " · Working (steer in chat)"
+              ? " · Working"
               : draftText
                 ? " · Draft ready for approval"
                 : linkedItem
@@ -171,54 +226,52 @@ export function DeskChatFooterItem({
           </Text>
         </View>
         <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-          <Pressable
-            disabled={isWorkingLive}
-            accessibilityRole="button"
-            accessibilityLabel={isWorkingLive ? "Approve disabled while working" : "Approve from chat footer"}
-            onPress={() =>
-              setRelayTarget({
-                action: draftText ? "approve_wait" : "approve",
-                itemId: linkedItem?.id ?? linkedInbox?.id ?? `paseo:${agentId}`,
-                clientName,
-                title,
-                draft: draftText,
-                account,
-                threadId,
-                draftId,
-                agentId,
-                channel: linkedInbox?.channel ?? linkedItem?.draftChannel,
-                hasDraft: Boolean(draftText),
-              })
-            }
-            style={{
-              minHeight: 36,
-              paddingHorizontal: 11,
-              borderRadius: 9,
-              backgroundColor: isWorkingLive ? theme.colors.surface2 : theme.colors.accent,
-              borderWidth: isWorkingLive ? 1 : 0,
-              borderColor: theme.colors.border,
-              opacity: isWorkingLive ? 0.6 : 1,
-              justifyContent: "center",
-            }}
-          >
-            <Text
+          {actionableRecord && !isWorkingLive ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Approve from chat footer"
+              onPress={() =>
+                setRelayTarget({
+                  action: actionableRecord.draftText ? "approve_wait" : "approve",
+                  itemId: actionableRecord.itemId,
+                  clientName: actionableRecord.clientName,
+                  title: actionableRecord.title,
+                  draft: actionableRecord.draftText,
+                  account: actionableRecord.account,
+                  threadId: actionableRecord.threadId,
+                  draftId: actionableRecord.draftId,
+                  agentId,
+                  channel: actionableRecord.channel,
+                  hasDraft: Boolean(actionableRecord.draftText),
+                })
+              }
               style={{
-                color: isWorkingLive ? theme.colors.foregroundMuted : "#FFFFFF",
-                fontSize: 13,
-                fontWeight: "600",
+                minHeight: 44,
+                paddingHorizontal: 14,
+                borderRadius: 10,
+                backgroundColor: theme.colors.accent,
+                justifyContent: "center",
               }}
             >
-              {isWorkingLive ? "Working..." : draftText ? "Approve draft" : "Approve"}
-            </Text>
-          </Pressable>
+              <Text
+                style={{
+                  color: "#FFFFFF",
+                  fontSize: 13,
+                  fontWeight: "600",
+                }}
+              >
+                {actionableRecord.draftText ? "Approve draft" : "Approve"}
+              </Text>
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Open Decision Desk"
             onPress={() => openScreen({ screenId: "home" })}
             style={{
-              minHeight: 36,
-              paddingHorizontal: 11,
-              borderRadius: 9,
+              minHeight: 44,
+              paddingHorizontal: 14,
+              borderRadius: 10,
               backgroundColor: theme.colors.surface2,
               borderWidth: 1,
               borderColor: theme.colors.border,
@@ -398,12 +451,45 @@ export function DeskAgentContextPanel({
     }
   }
 
-  const draftText = linkedItem?.draft ?? linkedInbox?.draft?.bodyText ?? null;
-  const draftHtml = linkedItem?.draftHtml ?? linkedInbox?.draft?.bodyHtml ?? null;
-  const emailHtml = linkedItem?.sourceBodyHtml ?? linkedInbox?.bodyHtml ?? null;
-  const emailText = linkedItem?.sourceBodyText ?? linkedInbox?.bodyText ?? null;
-  const clientName = linkedItem?.clientName ?? linkedInbox?.clientName ?? "Workspace";
-  const title = linkedItem?.title ?? linkedInbox?.subject ?? "Agent thread";
+  // Derive display and relay metadata atomically from ONE chosen record so draft and thread IDs never mismatch
+  const useItemSource = Boolean(linkedItem && (linkedItem.draft || !linkedInbox?.draft?.bodyText));
+  const panelRecord =
+    useItemSource && linkedItem
+      ? {
+          itemId: linkedItem.id,
+          clientName: linkedItem.clientName,
+          title: linkedItem.title,
+          draftText: linkedItem.draft,
+          draftHtml: linkedItem.draftHtml ?? null,
+          draftId: linkedItem.draftId,
+          emailHtml: linkedItem.sourceBodyHtml ?? null,
+          emailText: linkedItem.sourceBodyText ?? null,
+          account: linkedItem.sourceAccount,
+          threadId: linkedItem.sourceThreadId,
+          channel: linkedItem.draftChannel ?? linkedItem.trackedChannel,
+        }
+      : linkedInbox
+        ? {
+            itemId: linkedInbox.id,
+            clientName: linkedInbox.clientName,
+            title: linkedInbox.subject,
+            draftText: linkedInbox.draft?.bodyText ?? null,
+            draftHtml: linkedInbox.draft?.bodyHtml ?? null,
+            draftId: linkedInbox.draft?.id ?? null,
+            emailHtml: linkedInbox.bodyHtml ?? null,
+            emailText: linkedInbox.bodyText ?? null,
+            account: linkedInbox.account,
+            threadId: linkedInbox.threadId,
+            channel: linkedInbox.channel,
+          }
+        : null;
+
+  const draftText = panelRecord?.draftText ?? null;
+  const draftHtml = panelRecord?.draftHtml ?? null;
+  const emailHtml = panelRecord?.emailHtml ?? null;
+  const emailText = panelRecord?.emailText ?? null;
+  const clientName = panelRecord?.clientName ?? "Workspace";
+  const title = panelRecord?.title ?? "Agent thread";
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
@@ -436,7 +522,7 @@ export function DeskAgentContextPanel({
           ) : null}
         </View>
 
-        {!linkedItem && !linkedInbox ? (
+        {!panelRecord ? (
           <View
             style={{
               padding: 18,
@@ -471,16 +557,16 @@ export function DeskAgentContextPanel({
                 onPress={() =>
                   setRelayTarget({
                     action: draftText ? "approve_wait" : "approve",
-                    itemId: linkedItem?.id ?? linkedInbox?.id ?? `paseo:${params.agentId}`,
-                    clientName,
-                    title,
-                    draft: draftText,
-                    account: linkedItem?.sourceAccount ?? linkedInbox?.account,
-                    threadId: linkedItem?.sourceThreadId ?? linkedInbox?.threadId,
-                    draftId: linkedItem?.draftId ?? linkedInbox?.draft?.id,
+                    itemId: panelRecord.itemId,
+                    clientName: panelRecord.clientName,
+                    title: panelRecord.title,
+                    draft: panelRecord.draftText,
+                    account: panelRecord.account,
+                    threadId: panelRecord.threadId,
+                    draftId: panelRecord.draftId,
                     agentId: params.agentId,
-                    channel: linkedInbox?.channel ?? linkedItem?.draftChannel,
-                    hasDraft: Boolean(draftText),
+                    channel: panelRecord.channel,
+                    hasDraft: Boolean(panelRecord.draftText),
                   })
                 }
               />
@@ -491,15 +577,15 @@ export function DeskAgentContextPanel({
                 onPress={() =>
                   setRelayTarget({
                     action: "edit",
-                    itemId: linkedItem?.id ?? linkedInbox?.id ?? `paseo:${params.agentId}`,
-                    clientName,
-                    title,
-                    draft: draftText,
-                    account: linkedItem?.sourceAccount ?? linkedInbox?.account,
-                    threadId: linkedItem?.sourceThreadId ?? linkedInbox?.threadId,
-                    draftId: linkedItem?.draftId ?? linkedInbox?.draft?.id,
+                    itemId: panelRecord.itemId,
+                    clientName: panelRecord.clientName,
+                    title: panelRecord.title,
+                    draft: panelRecord.draftText,
+                    account: panelRecord.account,
+                    threadId: panelRecord.threadId,
+                    draftId: panelRecord.draftId,
                     agentId: params.agentId,
-                    hasDraft: Boolean(draftText),
+                    hasDraft: Boolean(panelRecord.draftText),
                   })
                 }
               />
@@ -695,6 +781,13 @@ export function DeskWorkspacePanel({
                 onPress={() => {
                   if (item.agentId && navigation?.openAgent) {
                     navigation.openAgent({ agentId: item.agentId, serverId: host.id });
+                  } else {
+                    openScreen({
+                      screenId: "home",
+                      params: {
+                        section: item.bucket === "waiting" ? "waiting" : "needs-you",
+                      },
+                    });
                   }
                 }}
                 style={{

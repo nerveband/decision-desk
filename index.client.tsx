@@ -3,6 +3,7 @@ import { ClientSpaceScreen } from "./client/client-screen";
 import { DeskHomeScreen } from "./client/home-screen";
 import {
   DeskDisplaySettingsScreen,
+  DeskPwaSettingsScreen,
   DeskShortcutsSettingsScreen,
   DeskSourcesSettingsScreen,
 } from "./client/settings-screen";
@@ -106,7 +107,7 @@ export default function contribute(client: PluginClientContext) {
     );
   }
 
-  if (client.addAgentPanel) {
+  if (typeof (client as { addAgentPanel?: unknown }).addAgentPanel === "function") {
     cleanups.push(
       client.addAgentPanel({
         id: "thread-context",
@@ -234,6 +235,14 @@ export default function contribute(client: PluginClientContext) {
       cleanups.push(
         client.addKeybinding({ action: "task.start", combo: "N", when: { scope: "decision-desk" } }),
       );
+      cleanups.push(
+        client.addKeybinding({
+          id: "item.chat.minimize.overlay",
+          action: "item.chat.minimize",
+          combo: "Mod+Shift+M",
+          when: { scope: "decision-desk-chat" },
+        }),
+      );
       for (const act of scopedActions) {
         cleanups.push(
           client.addKeybinding({
@@ -320,32 +329,44 @@ export default function contribute(client: PluginClientContext) {
     );
   }
 
-  // Workspace & Agent Command Center launchers for panels
-  cleanups.push(
-    client.addCommandCenterItem({
-      id: "cc-ws-desk-panel",
-      title: "Decision Desk: Open Workspace Panel",
-      icon: "Layers",
-      keywords: ["desk", "client", "inbox", "panel"],
-      context: "workspace",
-      onSelect({ workspaceLayout }) {
-        workspaceLayout.open({ panelId: "client-desk" });
-      },
-    }),
-  );
+  // Workspace & Agent Command Center launchers for panels (guarded by runtime host capability)
+  if (typeof (client as { addWorkspacePanel?: unknown }).addWorkspacePanel === "function") {
+    cleanups.push(
+      client.addCommandCenterItem({
+        id: "cc-ws-desk-panel",
+        title: "Decision Desk: Open Workspace Panel",
+        icon: "Layers",
+        keywords: ["desk", "client", "inbox", "panel"],
+        context: "workspace",
+        onSelect({ workspaceLayout, openScreen }) {
+          if (workspaceLayout && typeof workspaceLayout.open === "function") {
+            workspaceLayout.open({ panelId: "client-desk" });
+          } else {
+            openScreen({ screenId: "home" });
+          }
+        },
+      }),
+    );
+  }
 
-  cleanups.push(
-    client.addCommandCenterItem({
-      id: "cc-agent-inbox-panel",
-      title: "Decision Desk: Open Inbox & Draft Panel",
-      icon: "Mail",
-      keywords: ["email", "draft", "inbox", "html", "context"],
-      context: "agent",
-      onSelect({ workspaceLayout, agent }) {
-        workspaceLayout.open({ panelId: "thread-context", params: { agentId: agent.id } });
-      },
-    }),
-  );
+  if (typeof (client as { addAgentPanel?: unknown }).addAgentPanel === "function") {
+    cleanups.push(
+      client.addCommandCenterItem({
+        id: "cc-agent-inbox-panel",
+        title: "Decision Desk: Open Inbox & Draft Panel",
+        icon: "Mail",
+        keywords: ["email", "draft", "inbox", "html", "context"],
+        context: "agent",
+        onSelect({ workspaceLayout, agent, openScreen }) {
+          if (workspaceLayout && typeof workspaceLayout.open === "function") {
+            workspaceLayout.open({ panelId: "thread-context", params: { agentId: agent.id } });
+          } else {
+            openScreen({ screenId: "home" });
+          }
+        },
+      }),
+    );
+  }
 
   // 10. Slash command (/desk [inbox|briefs|calendar|waiting|start <idea>|client])
   cleanups.push(
@@ -396,6 +417,14 @@ export default function contribute(client: PluginClientContext) {
       title: "Data feeds",
       icon: "FolderCog",
       Component: DeskSourcesSettingsScreen,
+    }),
+  );
+  cleanups.push(
+    client.addSettingsScreen({
+      id: "pwa",
+      title: "PWA",
+      icon: "Smartphone",
+      Component: DeskPwaSettingsScreen,
     }),
   );
 

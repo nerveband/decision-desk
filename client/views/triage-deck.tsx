@@ -40,6 +40,7 @@ export function TriageDeckView({
   onOpenChatModal,
   onOpenDetail,
   onOpenContextMenu,
+  onActiveEntryChange,
 }: {
   entries: readonly DeckCardEntry[];
   hostId: string;
@@ -53,6 +54,7 @@ export function TriageDeckView({
   onOpenChatModal: (chat: ChatModalTarget) => void;
   onOpenDetail: (target: ContextMenuTarget) => void;
   onOpenContextMenu: (target: ContextMenuTarget) => void;
+  onActiveEntryChange?: (entry: DeckCardEntry | null) => void;
 }) {
   const [skippedIds, setSkippedIds] = useState<string[]>([]);
   const [leftSwipeAction, setLeftSwipeAction] = useState<"skip" | "archive">("skip");
@@ -84,9 +86,20 @@ export function TriageDeckView({
   const currentRef = useRef(current);
   const isWorkingRef = useRef(isWorking);
   const leftModeRef = useRef(leftSwipeAction);
+  const dragStartCardIdRef = useRef<string | null>(null);
   currentRef.current = current;
   isWorkingRef.current = isWorking;
   leftModeRef.current = leftSwipeAction;
+
+  useEffect(() => {
+    onActiveEntryChange?.(current);
+  }, [current, onActiveEntryChange]);
+
+  useEffect(() => {
+    return () => {
+      onActiveEntryChange?.(null);
+    };
+  }, [onActiveEntryChange]);
 
   useEffect(() => {
     pos.setValue({ x: 0, y: 0 });
@@ -269,6 +282,9 @@ export function TriageDeckView({
       PanResponder.create({
         onMoveShouldSetPanResponder: (_, gs) =>
           Math.abs(gs.dx) > 10 || (gs.dy < -14 && Math.abs(gs.dy) > Math.abs(gs.dx)),
+        onPanResponderGrant: () => {
+          dragStartCardIdRef.current = currentRef.current?.id ?? null;
+        },
         onPanResponderMove: (_, gs) => {
           // Apply gentle upward friction
           const y = gs.dy < 0 ? gs.dy * 0.65 : gs.dy * 0.2;
@@ -276,7 +292,9 @@ export function TriageDeckView({
         },
         onPanResponderRelease: (_, gs) => {
           const entry = currentRef.current;
-          if (!entry) {
+          const startedId = dragStartCardIdRef.current;
+          dragStartCardIdRef.current = null;
+          if (!entry || (startedId && entry.id !== startedId)) {
             snapBack();
             return;
           }

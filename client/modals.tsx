@@ -5,12 +5,14 @@ import { Pressable, Text, View } from "react-native";
 import {
   deskDeviceSettings,
   type ArchiveDisposition,
+  type ChatFooterMode,
   type ChatPlacement,
   type ClientSummary,
   type DefaultChatMode,
   type DeskDeviceSettingsValues,
   type DeskViewMode,
   type SidebarBadgeMode,
+  type WorkspaceBadgeMode,
 } from "../shared/contracts";
 import { ClientMonogram, DeskButton } from "./components";
 import { DEFAULT_DEVICE_PREFS, type RelayPayload } from "./data";
@@ -589,6 +591,18 @@ export function CustomizeViewModal({
     { id: "off", label: "Off" },
   ];
 
+  const workspaceBadgeModes: { id: WorkspaceBadgeMode; label: string }[] = [
+    { id: "actionable-only", label: "Drafts & overdue" },
+    { id: "off", label: "Off (cleanest)" },
+    { id: "all", label: "All counts" },
+  ];
+
+  const chatFooterModes: { id: ChatFooterMode; label: string }[] = [
+    { id: "actionable-only", label: "Drafts only" },
+    { id: "off", label: "Off" },
+    { id: "all", label: "All threads" },
+  ];
+
   const chatModes: { id: DefaultChatMode; label: string }[] = [
     { id: "closed", label: "Closed" },
     { id: "peek", label: "Read-only peek" },
@@ -751,6 +765,88 @@ export function CustomizeViewModal({
                     onPress={() => void patch({ sidebarBadgeMode: m.id })}
                     style={{
                       minHeight: 38,
+                      paddingHorizontal: 11,
+                      borderRadius: 9,
+                      justifyContent: "center",
+                      backgroundColor: active ? theme.colors.accent : theme.colors.surface2,
+                      borderWidth: 1,
+                      borderColor: active ? theme.colors.accent : theme.colors.border,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: active ? "#FFFFFF" : theme.colors.foreground,
+                        fontSize: 13,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {m.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Workspace row badges in Paseo sidebar */}
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
+              Workspace row badges
+            </Text>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 18 }}>
+              Keep Paseo's workspace sidebar calm by showing only ready drafts and overdue alerts, or turn off completely.
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {workspaceBadgeModes.map((m) => {
+                const active = values.workspaceBadgeMode === m.id;
+                return (
+                  <Pressable
+                    key={m.id}
+                    accessibilityRole="button"
+                    onPress={() => void patch({ workspaceBadgeMode: m.id })}
+                    style={{
+                      minHeight: 40,
+                      paddingHorizontal: 11,
+                      borderRadius: 9,
+                      justifyContent: "center",
+                      backgroundColor: active ? theme.colors.accent : theme.colors.surface2,
+                      borderWidth: 1,
+                      borderColor: active ? theme.colors.accent : theme.colors.border,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: active ? "#FFFFFF" : theme.colors.foreground,
+                        fontSize: 13,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {m.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* In-chat Decision Desk footer */}
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
+              In-chat Decision Desk banner
+            </Text>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 18 }}>
+              Show the footer bar inside Paseo chats only when a draft or decision is ready (never while working).
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {chatFooterModes.map((m) => {
+                const active = values.chatFooterMode === m.id;
+                return (
+                  <Pressable
+                    key={m.id}
+                    accessibilityRole="button"
+                    onPress={() => void patch({ chatFooterMode: m.id })}
+                    style={{
+                      minHeight: 40,
                       paddingHorizontal: 11,
                       borderRadius: 9,
                       justifyContent: "center",

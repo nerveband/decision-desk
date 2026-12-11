@@ -68,6 +68,7 @@ const SUPPORTS_ACTION_HOOKS =
 
 function DeskKeyboardShortcuts({
   enabled,
+  chatOverlayOpen,
   onNext,
   onPrev,
   onApprove,
@@ -84,6 +85,7 @@ function DeskKeyboardShortcuts({
   onOpenShortcuts,
 }: {
   enabled: boolean;
+  chatOverlayOpen: boolean;
   onNext: () => void;
   onPrev: () => void;
   onApprove: () => void;
@@ -100,12 +102,14 @@ function DeskKeyboardShortcuts({
   onOpenShortcuts: () => void;
 }) {
   const deskScope = useActionScope("decision-desk", { active: enabled });
+  const chatOverlayScope = useActionScope("decision-desk-chat", { active: chatOverlayOpen });
   useActionHandler("item.next", onNext, { scope: deskScope });
   useActionHandler("item.prev", onPrev, { scope: deskScope });
   useActionHandler("item.approve", onApprove, { scope: deskScope });
   useActionHandler("item.archive", onArchive, { scope: deskScope });
   useActionHandler("item.chat", onToggleChat, { scope: deskScope });
   useActionHandler("item.chat.minimize", onToggleMinimizeChat, { scope: deskScope });
+  useActionHandler("item.chat.minimize", onToggleMinimizeChat, { scope: chatOverlayScope });
   useActionHandler("item.edit", onEdit, { scope: deskScope });
   useActionHandler("item.retag", onRetag, { scope: deskScope });
   useActionHandler("item.menu", onOpenMenu, { scope: deskScope });
@@ -286,7 +290,8 @@ export function DeskHomeScreen({
   navigation,
 }: PluginScreenProps) {
   const toast = useToast();
-  const { data, isLoading, isStaleOffline, error, prefs, refresh } = useDeskSnapshot(host.id);
+  const { data, isLoading, isStaleOffline, staleReason, error, prefs, refresh } =
+    useDeskSnapshot(host.id);
   const { patchPrefs } = useDeskPreferencesControl();
   const {
     relayDecision,
@@ -325,6 +330,8 @@ export function DeskHomeScreen({
   const [contextTarget, setContextTarget] = useState<ContextMenuTarget | null>(null);
   const [detailModalTarget, setDetailModalTarget] = useState<ContextMenuTarget | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [activeDeckEntry, setActiveDeckEntry] = useState<DeckCardEntry | null>(null);
+  const [isTypingInInput, setIsTypingInInput] = useState(false);
 
   const [clientsModalOpen, setClientsModalOpen] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
@@ -697,39 +704,39 @@ export function DeskHomeScreen({
   const isWide = !isMobile && (containerWidth === 0 || containerWidth >= 1020);
   const isMedium = !isMobile && !isWide;
 
+  // Measure actual padded interior width so 820px tablet + sidebar + 3-Col chat never overflows
+  const horizontalPad = isMobile ? 16 : isMedium ? 24 : 22;
+  const usableWidth = containerWidth > 0 ? Math.max(320, containerWidth - horizontalPad * 2) : 1200;
+  const willRenderQueueRail = isWide || (isMedium && showMediumSidebar);
+  const minDockNeeded = willRenderQueueRail ? 230 + 300 + 280 + 28 : 300 + 280 + 14;
+
   // Determine whether the docked 3rd-column Live Chat fits comfortably at the current width
   const canDockThirdCol =
     viewMode === "split" &&
     chatPlacement === "column" &&
     !isMobile &&
-    (containerWidth === 0 || containerWidth >= 760);
+    usableWidth >= minDockNeeded;
 
-  // Clamp draggable pane widths cleanly to available container width
-  const effectiveQueueW = Math.round(
-    Math.max(
-      220,
-      Math.min(
-        queueWidth,
-        isWide
-          ? canDockThirdCol
-            ? Math.max(250, Math.min(380, Math.round((containerWidth || 1200) * 0.27)))
-            : Math.min(520, Math.round((containerWidth || 1200) * 0.45))
-          : Math.min(310, Math.round((containerWidth || 840) * 0.38)),
-      ),
+  // Clamp draggable pane widths jointly so the center thread card always keeps >= 300px
+  const rawQueueMax = isWide
+    ? canDockThirdCol
+      ? Math.max(230, Math.min(380, Math.round(usableWidth * 0.27)))
+      : Math.min(520, Math.round(usableWidth * 0.45))
+    : Math.min(310, Math.round(usableWidth * 0.36));
+
+  const effectiveQueueW = Math.round(Math.max(220, Math.min(queueWidth, rawQueueMax)));
+
+  const remainingAfterQueue = willRenderQueueRail
+    ? usableWidth - effectiveQueueW - 300 - 28
+    : usableWidth - 300 - 14;
+  const maxSafeChatW = Math.max(
+    280,
+    Math.min(
+      isWide ? 520 : 360,
+      remainingAfterQueue,
     ),
   );
-
-  const effectiveChatW = Math.round(
-    Math.max(
-      280,
-      Math.min(
-        chatWidth,
-        isWide
-          ? Math.min(520, Math.round((containerWidth || 1200) * 0.34))
-          : Math.min(360, Math.round((containerWidth || 840) * 0.44)),
-      ),
-    ),
-  );
+  const effectiveChatW = Math.round(Math.max(280, Math.min(chatWidth, maxSafeChatW)));
 
   const effectivePrefs = useMemo(
     () => ({ ...prefs, viewMode, chatPlacement, queuePaneWidth: queueWidth, chatPaneWidth: chatWidth }),
@@ -799,102 +806,161 @@ export function DeskHomeScreen({
           }
         : null;
 
-  function shortcutApproveActive() {
+  const activeDeckAgentId =
+    activeDeckEntry?.kind === "item"
+      ? activeDeckEntry.item.agentId
+      : activeDeckEntry?.kind === "inbox"
+        ? activeDeckEntry.message.linkedAgentId
+        : null;
+  const activeDeckFallbackStatus =
+    activeDeckEntry?.kind === "item" ? activeDeckEntry.item.agentStatus : null;
+  const activeDeckLiveStatus = useLiveAgentStatus(
+    activeDeckAgentId,
+    host.id,
+    activeDeckFallbackStatus,
+  );
+  const activeDeckWorking = Boolean(
+    activeDeckEntry &&
+      (activeDeckLiveStatus === "running" ||
+        activeDeckLiveStatus === "initializing" ||
+        (activeDeckEntry.kind === "item" &&
+          !activeDeckEntry.item.agentId &&
+          activeDeckEntry.item.bucket === "working")),
+  );
+
+  // Resolve active item/inbox target for single-key shortcuts based on the visible workbench view
+  function resolveShortcutTarget():
+    | { kind: "inbox"; message: InboxMessage; isWorking: boolean }
+    | { kind: "item"; item: DeskItem; isWorking: boolean }
+    | null {
+    if (viewMode === "deck") {
+      if (!activeDeckEntry) return null;
+      return activeDeckEntry.kind === "inbox"
+        ? { kind: "inbox", message: activeDeckEntry.message, isWorking: activeDeckWorking }
+        : { kind: "item", item: activeDeckEntry.item, isWorking: activeDeckWorking };
+    }
+    if (viewMode === "kanban" || viewMode === "grid" || viewMode === "canvas") {
+      if (!detailModalTarget) return null;
+      return detailModalTarget.kind === "inbox"
+        ? { kind: "inbox", message: detailModalTarget.message, isWorking: false }
+        : {
+            kind: "item",
+            item: detailModalTarget.item,
+            isWorking: detailModalTarget.item.bucket === "working",
+          };
+    }
     if (section === "inbox" && selectedInbox) {
-      if (selectedInboxWorking) return;
-      if (selectedInbox.draft) {
+      return { kind: "inbox", message: selectedInbox, isWorking: selectedInboxWorking };
+    }
+    if (selectedItem) {
+      return { kind: "item", item: selectedItem, isWorking: selectedItemWorking };
+    }
+    return null;
+  }
+
+  function shortcutApproveActive() {
+    if (isStaleOffline) return;
+    const target = resolveShortcutTarget();
+    if (!target || target.isWorking) return;
+    if (target.kind === "inbox") {
+      const m = target.message;
+      if (m.draft) {
         setRelayTarget({
           action: "approve_wait",
-          itemId: selectedInbox.id,
-          clientName: selectedInbox.clientName,
-          clientSlug: selectedInbox.clientSlug,
-          title: selectedInbox.subject,
-          draft: selectedInbox.draft.bodyText,
-          account: selectedInbox.account,
-          threadId: selectedInbox.threadId,
-          draftId: selectedInbox.draft.id,
-          agentId: selectedInbox.linkedAgentId,
-          channel: selectedInbox.channel,
+          itemId: m.id,
+          clientName: m.clientName,
+          clientSlug: m.clientSlug,
+          title: m.subject,
+          draft: m.draft.bodyText,
+          account: m.account,
+          threadId: m.threadId,
+          draftId: m.draft.id,
+          agentId: m.linkedAgentId,
+          channel: m.channel,
           hasDraft: true,
         });
       } else {
         setStartSeed({
-          itemId: selectedInbox.id,
-          clientName: selectedInbox.clientName,
-          clientSlug: selectedInbox.clientSlug,
-          title: selectedInbox.subject,
-          note: `Handle incoming ${selectedInbox.channel} from ${selectedInbox.fromName}: ${selectedInbox.snippet}`,
-          account: selectedInbox.account,
-          threadId: selectedInbox.threadId,
-          channel: selectedInbox.channel,
+          itemId: m.id,
+          clientName: m.clientName,
+          clientSlug: m.clientSlug,
+          title: m.subject,
+          note: `Handle incoming ${m.channel} from ${m.fromName}: ${m.snippet}`,
+          account: m.account,
+          threadId: m.threadId,
+          channel: m.channel,
         });
       }
       return;
     }
-    if (!selectedItem || selectedItemWorking) return;
+    const it = target.item;
     setRelayTarget({
-      action: selectedItem.draft ? "approve_wait" : "approve",
-      itemId: selectedItem.id,
-      clientName: selectedItem.clientName,
-      clientSlug: selectedItem.clientSlug,
-      title: selectedItem.title,
-      draft: selectedItem.draft,
-      account: selectedItem.sourceAccount,
-      threadId: selectedItem.sourceThreadId,
-      draftId: selectedItem.draftId,
-      agentId: selectedItem.agentId,
-      channel: selectedItem.draftChannel ?? selectedItem.trackedChannel,
-      hasDraft: Boolean(selectedItem.draft),
+      action: it.draft ? "approve_wait" : "approve",
+      itemId: it.id,
+      clientName: it.clientName,
+      clientSlug: it.clientSlug,
+      title: it.title,
+      draft: it.draft,
+      account: it.sourceAccount,
+      threadId: it.sourceThreadId,
+      draftId: it.draftId,
+      agentId: it.agentId,
+      channel: it.draftChannel ?? it.trackedChannel,
+      hasDraft: Boolean(it.draft),
     });
   }
 
   function shortcutArchiveActive() {
-    if (section === "inbox" && selectedInbox) {
-      if (selectedInbox.channel === "gmail" && selectedInbox.account && selectedInbox.threadId) {
+    if (isStaleOffline) return;
+    const target = resolveShortcutTarget();
+    if (!target) return;
+    if (target.kind === "inbox") {
+      const m = target.message;
+      if (m.channel === "gmail" && m.account && m.threadId) {
         setArchiveEmailTarget({
-          itemId: selectedInbox.id,
-          clientName: selectedInbox.clientName,
-          clientSlug: selectedInbox.clientSlug,
-          title: selectedInbox.subject,
-          account: selectedInbox.account,
-          threadId: selectedInbox.threadId,
-          agentId: selectedInbox.linkedAgentId,
+          itemId: m.id,
+          clientName: m.clientName,
+          clientSlug: m.clientSlug,
+          title: m.subject,
+          account: m.account,
+          threadId: m.threadId,
+          agentId: m.linkedAgentId,
         });
       } else {
         setRelayTarget({
           action: "dismiss",
-          itemId: selectedInbox.id,
-          clientName: selectedInbox.clientName,
-          clientSlug: selectedInbox.clientSlug,
-          title: selectedInbox.subject,
+          itemId: m.id,
+          clientName: m.clientName,
+          clientSlug: m.clientSlug,
+          title: m.subject,
           draft: null,
-          account: selectedInbox.account,
-          threadId: selectedInbox.threadId,
-          channel: selectedInbox.channel,
+          account: m.account,
+          threadId: m.threadId,
+          channel: m.channel,
         });
       }
       return;
     }
-    if (!selectedItem) return;
-    if (selectedItem.sourceAccount && selectedItem.sourceThreadId) {
+    const it = target.item;
+    if (it.sourceAccount && it.sourceThreadId) {
       setArchiveEmailTarget({
-        itemId: selectedItem.id,
-        clientName: selectedItem.clientName,
-        clientSlug: selectedItem.clientSlug,
-        title: selectedItem.title,
-        account: selectedItem.sourceAccount,
-        threadId: selectedItem.sourceThreadId,
-        agentId: selectedItem.agentId,
+        itemId: it.id,
+        clientName: it.clientName,
+        clientSlug: it.clientSlug,
+        title: it.title,
+        account: it.sourceAccount,
+        threadId: it.sourceThreadId,
+        agentId: it.agentId,
       });
     } else {
       setRelayTarget({
         action: "dismiss",
-        itemId: selectedItem.id,
-        clientName: selectedItem.clientName,
-        clientSlug: selectedItem.clientSlug,
-        title: selectedItem.title,
+        itemId: it.id,
+        clientName: it.clientName,
+        clientSlug: it.clientSlug,
+        title: it.title,
         draft: null,
-        agentId: selectedItem.agentId,
+        agentId: it.agentId,
       });
     }
   }
@@ -902,6 +968,25 @@ export function DeskHomeScreen({
   function shortcutToggleChat() {
     if (chatModalTarget) {
       setChatMinimized((m) => !m);
+      return;
+    }
+    const target = resolveShortcutTarget();
+    if (target?.kind === "inbox" && target.message.linkedAgentId) {
+      openFloatingChat({
+        agentId: target.message.linkedAgentId,
+        title: target.message.subject,
+        clientName: target.message.clientName,
+        fallbackStatus: null,
+      });
+      return;
+    }
+    if (target?.kind === "item" && target.item.agentId) {
+      openFloatingChat({
+        agentId: target.item.agentId,
+        title: target.item.title,
+        clientName: target.item.clientName,
+        fallbackStatus: target.item.agentStatus,
+      });
       return;
     }
     if (activeDockedChat?.agentId) {
@@ -922,67 +1007,75 @@ export function DeskHomeScreen({
   }
 
   function shortcutEditActive() {
-    if (section === "inbox" && selectedInbox) {
+    const target = resolveShortcutTarget();
+    if (!target) return;
+    if (target.kind === "inbox") {
+      const m = target.message;
       setRelayTarget({
-        action: selectedInbox.draft ? "edit" : "draft_reply",
-        itemId: selectedInbox.id,
-        clientName: selectedInbox.clientName,
-        clientSlug: selectedInbox.clientSlug,
-        title: selectedInbox.subject,
-        draft: selectedInbox.draft?.bodyText ?? null,
-        account: selectedInbox.account,
-        threadId: selectedInbox.threadId,
-        draftId: selectedInbox.draft?.id,
-        agentId: selectedInbox.linkedAgentId,
-        channel: selectedInbox.channel,
-        hasDraft: Boolean(selectedInbox.draft),
+        action: m.draft ? "edit" : "draft_reply",
+        itemId: m.id,
+        clientName: m.clientName,
+        clientSlug: m.clientSlug,
+        title: m.subject,
+        draft: m.draft?.bodyText ?? null,
+        account: m.account,
+        threadId: m.threadId,
+        draftId: m.draft?.id,
+        agentId: m.linkedAgentId,
+        channel: m.channel,
+        hasDraft: Boolean(m.draft),
       });
       return;
     }
-    if (!selectedItem) return;
+    const it = target.item;
     setRelayTarget({
       action: "edit",
-      itemId: selectedItem.id,
-      clientName: selectedItem.clientName,
-      clientSlug: selectedItem.clientSlug,
-      title: selectedItem.title,
-      draft: selectedItem.draft,
-      account: selectedItem.sourceAccount,
-      threadId: selectedItem.sourceThreadId,
-      draftId: selectedItem.draftId,
-      agentId: selectedItem.agentId,
-      hasDraft: Boolean(selectedItem.draft),
+      itemId: it.id,
+      clientName: it.clientName,
+      clientSlug: it.clientSlug,
+      title: it.title,
+      draft: it.draft,
+      account: it.sourceAccount,
+      threadId: it.sourceThreadId,
+      draftId: it.draftId,
+      agentId: it.agentId,
+      hasDraft: Boolean(it.draft),
     });
   }
 
   function shortcutRetagActive() {
-    if (section === "inbox" && selectedInbox) {
+    const target = resolveShortcutTarget();
+    if (!target) return;
+    if (target.kind === "inbox") {
+      const m = target.message;
       setRetagTarget({
-        itemId: selectedInbox.id,
-        title: selectedInbox.subject,
-        currentSlug: selectedInbox.clientSlug,
-        currentName: selectedInbox.clientName,
-        agentId: selectedInbox.linkedAgentId,
-        threadId: selectedInbox.threadId,
+        itemId: m.id,
+        title: m.subject,
+        currentSlug: m.clientSlug,
+        currentName: m.clientName,
+        agentId: m.linkedAgentId,
+        threadId: m.threadId,
       });
       return;
     }
-    if (!selectedItem) return;
+    const it = target.item;
     setRetagTarget({
-      itemId: selectedItem.id,
-      title: selectedItem.title,
-      currentSlug: selectedItem.clientSlug,
-      currentName: selectedItem.clientName,
-      agentId: selectedItem.agentId,
-      threadId: selectedItem.sourceThreadId,
+      itemId: it.id,
+      title: it.title,
+      currentSlug: it.clientSlug,
+      currentName: it.clientName,
+      agentId: it.agentId,
+      threadId: it.sourceThreadId,
     });
   }
 
   function shortcutOpenMenuActive() {
-    if (section === "inbox" && selectedInbox) {
-      setContextTarget({ kind: "inbox", message: selectedInbox });
-    } else if (selectedItem) {
-      setContextTarget({ kind: "item", item: selectedItem });
+    const target = resolveShortcutTarget();
+    if (!target) return;
+    if (target.kind === "inbox") {
+      setContextTarget({ kind: "inbox", message: target.message });
+    } else {
+      setContextTarget({ kind: "item", item: target.item });
     }
   }
 
@@ -992,7 +1085,12 @@ export function DeskHomeScreen({
       retagTarget ||
       startSeed ||
       clientsModalOpen ||
-      archiveTarget,
+      customizeOpen ||
+      shortcutsOpen ||
+      detailModalTarget ||
+      archiveTarget ||
+      isTypingInInput ||
+      (chatModalTarget && !chatMinimized),
   );
 
   return (
@@ -1008,6 +1106,7 @@ export function DeskHomeScreen({
       {SUPPORTS_ACTION_HOOKS ? (
         <DeskKeyboardShortcuts
           enabled={prefs.enableKeyboardShortcuts && !hasBlockingInputModal}
+          chatOverlayOpen={Boolean(prefs.enableKeyboardShortcuts && chatModalTarget)}
           onNext={selectNextItem}
           onPrev={selectPrevItem}
           onApprove={shortcutApproveActive}
@@ -1144,8 +1243,26 @@ export function DeskHomeScreen({
           >
             <Icon name="WifiOff" size={16} color={theme.colors.statusWarning} />
             <Text style={{ color: theme.colors.foreground, fontSize: 14, flex: 1 }}>
-              Showing cached snapshot while reconnecting.
+              Showing cached snapshot ({staleReason ?? "reconnecting to host"}). Actions pause until synced.
             </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Retry snapshot refresh"
+              onPress={() => void refresh()}
+              style={{
+                minHeight: 34,
+                paddingHorizontal: 10,
+                borderRadius: 8,
+                backgroundColor: theme.colors.surface1,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                justifyContent: "center",
+              }}
+            >
+              <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+                Retry
+              </Text>
+            </Pressable>
           </View>
         ) : null}
 
@@ -1231,6 +1348,8 @@ export function DeskHomeScreen({
               ref={searchInputRef}
               value={searchQuery}
               onChangeText={setSearchQuery}
+              onFocus={() => setIsTypingInInput(true)}
+              onBlur={() => setIsTypingInInput(false)}
               accessibilityLabel="Search Decision Desk"
               placeholder="Search threads, clients, drafts, tags..."
               placeholderTextColor={theme.colors.foregroundMuted}
@@ -1728,6 +1847,7 @@ export function DeskHomeScreen({
             onOpenChatModal={openFloatingChat}
             onOpenDetail={setDetailModalTarget}
             onOpenContextMenu={setContextTarget}
+            onActiveEntryChange={setActiveDeckEntry}
           />
         ) : null}
 
@@ -1778,6 +1898,7 @@ export function DeskHomeScreen({
               data.canvas ?? {
                 activeLayoutId: null,
                 activeLayoutName: "Workspace",
+                revision: 0,
                 positions: data.canvasPositions ?? {},
                 notes: [],
                 savedLayouts: [],
@@ -1790,6 +1911,7 @@ export function DeskHomeScreen({
             onOpenDetail={setDetailModalTarget}
             onOpenContextMenu={setContextTarget}
             onOpenChatModal={openFloatingChat}
+            onTextInputFocusChange={setIsTypingInInput}
           />
         ) : null}
 
@@ -1973,9 +2095,19 @@ export function DeskHomeScreen({
                       width={effectiveChatW}
                       theme={theme}
                       navigation={navigation}
+                      suspendedByModal={Boolean(
+                        chatModalTarget &&
+                          !chatMinimized &&
+                          activeDockedChat.agentId &&
+                          chatModalTarget.agentId === activeDockedChat.agentId,
+                      )}
+                      onDockBack={() => {
+                        setChatModalTarget(null);
+                        setChatMinimized(false);
+                      }}
                       onPopOutModal={() => {
                         if (activeDockedChat.agentId) {
-                          setChatModalTarget({
+                          openFloatingChat({
                             agentId: activeDockedChat.agentId,
                             title: activeDockedChat.title,
                             clientName: activeDockedChat.clientName,
@@ -2105,9 +2237,19 @@ export function DeskHomeScreen({
                     width={effectiveChatW}
                     theme={theme}
                     navigation={navigation}
+                    suspendedByModal={Boolean(
+                      chatModalTarget &&
+                        !chatMinimized &&
+                        activeDockedChat.agentId &&
+                        chatModalTarget.agentId === activeDockedChat.agentId,
+                    )}
+                    onDockBack={() => {
+                      setChatModalTarget(null);
+                      setChatMinimized(false);
+                    }}
                     onPopOutModal={() => {
                       if (activeDockedChat.agentId) {
-                        setChatModalTarget({
+                        openFloatingChat({
                           agentId: activeDockedChat.agentId,
                           title: activeDockedChat.title,
                           clientName: activeDockedChat.clientName,
@@ -2295,9 +2437,19 @@ export function DeskHomeScreen({
                       width={effectiveChatW}
                       theme={theme}
                       navigation={navigation}
+                      suspendedByModal={Boolean(
+                        chatModalTarget &&
+                          !chatMinimized &&
+                          activeDockedChat.agentId &&
+                          chatModalTarget.agentId === activeDockedChat.agentId,
+                      )}
+                      onDockBack={() => {
+                        setChatModalTarget(null);
+                        setChatMinimized(false);
+                      }}
                       onPopOutModal={() => {
                         if (activeDockedChat.agentId) {
-                          setChatModalTarget({
+                          openFloatingChat({
                             agentId: activeDockedChat.agentId,
                             title: activeDockedChat.title,
                             clientName: activeDockedChat.clientName,
@@ -2430,9 +2582,19 @@ export function DeskHomeScreen({
                     width={effectiveChatW}
                     theme={theme}
                     navigation={navigation}
+                    suspendedByModal={Boolean(
+                      chatModalTarget &&
+                        !chatMinimized &&
+                        activeDockedChat.agentId &&
+                        chatModalTarget.agentId === activeDockedChat.agentId,
+                    )}
+                    onDockBack={() => {
+                      setChatModalTarget(null);
+                      setChatMinimized(false);
+                    }}
                     onPopOutModal={() => {
                       if (activeDockedChat.agentId) {
-                        setChatModalTarget({
+                        openFloatingChat({
                           agentId: activeDockedChat.agentId,
                           title: activeDockedChat.title,
                           clientName: activeDockedChat.clientName,
@@ -2459,7 +2621,7 @@ export function DeskHomeScreen({
             bottom: 0,
             paddingHorizontal: 14,
             paddingTop: 10,
-            paddingBottom: 14,
+            paddingBottom: 22,
             backgroundColor: theme.colors.surface1,
             borderTopWidth: 1,
             borderColor: theme.colors.border,
@@ -2545,7 +2707,7 @@ export function DeskHomeScreen({
             bottom: 0,
             paddingHorizontal: 14,
             paddingTop: 10,
-            paddingBottom: 14,
+            paddingBottom: 22,
             backgroundColor: theme.colors.surface1,
             borderTopWidth: 1,
             borderColor: theme.colors.border,

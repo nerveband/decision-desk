@@ -2,6 +2,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { createDeskHandlers } from "./server/snapshot";
 import {
   deskHostSettings,
+  deskPwaStatusRpc,
   deskRelayDecisionRpc,
   deskRetagRpc,
   deskSaveCanvasRpc,
@@ -22,6 +23,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(deskSyncRpc, handlers.syncNow);
   server.handle(deskSearchRpc, handlers.searchItems);
   server.handle(deskWatchSub, handlers.watchChanges);
+  server.handle(deskPwaStatusRpc, handlers.getPwaStatus);
 
-  return () => {};
+  return () => {
+    handlers.dispose();
+  };
 }

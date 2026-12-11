@@ -249,10 +249,15 @@ export const DeskSnapshotSchema = z.object({
       working: z.number(),
       waiting: z.number(),
       inbox: z.number(),
+      drafts: z.number().default(0),
+      overdue: z.number().default(0),
+      decisions: z.number().default(0),
       clientSlug: z.string(),
       clientName: z.string(),
     }),
   ),
+  stale: z.boolean().default(false),
+  staleReason: z.string().nullable().default(null),
   canvasPositions: z
     .record(
       z.string(),
@@ -266,6 +271,7 @@ export const DeskSnapshotSchema = z.object({
     .object({
       activeLayoutId: z.string().nullable().default(null),
       activeLayoutName: z.string().default("Workspace"),
+      revision: z.number().default(0),
       positions: z
         .record(
           z.string(),
@@ -340,26 +346,28 @@ export type RelayAction = z.infer<typeof RelayActionSchema>;
 export const ArchiveDispositionSchema = z.enum(["done", "waiting", "dismiss"]);
 export type ArchiveDisposition = z.infer<typeof ArchiveDispositionSchema>;
 
+export const DeskRelayDecisionInputSchema = z.object({
+  action: RelayActionSchema,
+  itemId: z.string().min(1),
+  clientName: z.string().min(1),
+  clientSlug: z.string().optional(),
+  title: z.string().min(1),
+  note: z.string().optional(),
+  editedDraft: z.string().optional(),
+  reason: z.string().optional(),
+  customMessage: z.string().optional(),
+  account: z.string().optional(),
+  threadId: z.string().optional(),
+  draftId: z.string().optional(),
+  agentId: z.string().optional(),
+  channel: z.string().optional(),
+  modelHint: z.string().optional(),
+  disposition: ArchiveDispositionSchema.optional(),
+});
+
 export const deskRelayDecisionRpc = defineRpc({
   name: "desk.relay",
-  input: z.object({
-    action: RelayActionSchema,
-    itemId: z.string(),
-    clientName: z.string(),
-    clientSlug: z.string().optional(),
-    title: z.string(),
-    note: z.string().optional(),
-    editedDraft: z.string().optional(),
-    reason: z.string().optional(),
-    customMessage: z.string().optional(),
-    account: z.string().optional(),
-    threadId: z.string().optional(),
-    draftId: z.string().optional(),
-    agentId: z.string().optional(),
-    channel: z.string().optional(),
-    modelHint: z.string().optional(),
-    disposition: ArchiveDispositionSchema.optional(),
-  }),
+  input: DeskRelayDecisionInputSchema,
   output: z.object({
     ok: z.boolean(),
     orchestratorId: z.string().nullable(),
@@ -419,10 +427,14 @@ export const deskSaveCanvasRpc = defineRpc({
     saveLayoutAs: z.string().optional(),
     loadLayoutId: z.string().optional(),
     deleteLayoutId: z.string().optional(),
+    expectedLayoutId: z.string().nullable().optional(),
+    expectedRevision: z.number().optional(),
   }),
   output: z.object({
     ok: z.boolean(),
     count: z.number(),
+    rejectedStale: z.boolean().optional(),
+    revision: z.number().optional(),
     activeLayoutId: z.string().nullable().optional(),
     activeLayoutName: z.string().optional(),
     positions: z
@@ -459,6 +471,24 @@ export const deskSyncRpc = defineRpc({
     ran: z.boolean(),
     syncedAt: z.string(),
     message: z.string(),
+  }),
+});
+
+export const deskPwaStatusRpc = defineRpc({
+  name: "desk.pwa_status",
+  input: z.object({
+    sync: z.boolean().optional(),
+  }),
+  output: z.object({
+    enabled: z.boolean(),
+    running: z.boolean(),
+    boundHost: z.string().nullable(),
+    port: z.number(),
+    url: z.string().nullable(),
+    authRequired: z.boolean(),
+    warning: z.string().nullable(),
+    error: z.string().nullable(),
+    paseoUrl: z.string(),
   }),
 });
 
@@ -521,10 +551,16 @@ export type ChatPlacement = z.infer<typeof ChatPlacementSchema>;
 export const GridGroupBySchema = z.enum(["client", "bucket", "none"]);
 export type GridGroupBy = z.infer<typeof GridGroupBySchema>;
 
+export const ChatFooterModeSchema = z.enum(["actionable-only", "off", "all"]);
+export type ChatFooterMode = z.infer<typeof ChatFooterModeSchema>;
+
+export const WorkspaceBadgeModeSchema = z.enum(["actionable-only", "off", "all"]);
+export type WorkspaceBadgeMode = z.infer<typeof WorkspaceBadgeModeSchema>;
+
 export const deskDeviceSettings = defineSettings({
   id: "preferences",
   scope: "device",
-  version: 6,
+  version: 7,
   schema: z.object({
     defaultSection: DeskSectionSchema.default("needs-you"),
     viewMode: DeskViewModeSchema.default("split"),
@@ -536,6 +572,8 @@ export const deskDeviceSettings = defineSettings({
     gridGroupBy: GridGroupBySchema.default("client"),
     showMediumSidebar: z.boolean().default(false),
     sidebarBadgeMode: SidebarBadgeModeSchema.default("needs-you"),
+    workspaceBadgeMode: WorkspaceBadgeModeSchema.default("actionable-only"),
+    chatFooterMode: ChatFooterModeSchema.default("actionable-only"),
     showInboxSidebarRow: z.boolean().default(false),
     showThreadTags: z.boolean().default(true),
     showRefresher: z.boolean().default(true),
@@ -554,7 +592,7 @@ export type DeskDeviceSettingsValues = z.output<typeof deskDeviceSettings.schema
 export const deskHostSettings = defineSettings({
   id: "sources",
   scope: "host",
-  version: 2,
+  version: 3,
   schema: z.object({
     configPath: z.string().default(""),
     userName: z.string().default(""),
@@ -571,6 +609,12 @@ export const deskHostSettings = defineSettings({
     briefsPath: z.string().default(""),
     collectorHealthPath: z.string().default(""),
     refreshCommand: z.string().default(""),
+    pwaEnabled: z.boolean().default(false),
+    pwaHost: z.string().default("127.0.0.1"),
+    pwaPort: z.number().int().min(1024).max(65535).default(6777),
+    pwaAuthToken: z.string().default(""),
+    pwaPublicOrigin: z.string().default(""),
+    pwaPaseoUrl: z.string().default(""),
   }),
 });
 

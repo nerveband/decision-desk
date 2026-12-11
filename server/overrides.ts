@@ -25,6 +25,7 @@ export interface StoredCanvasLayout {
 export interface CanvasStateData {
   activeLayoutId: string | null;
   activeLayoutName: string;
+  revision: number;
   positions: Record<string, CanvasPoint>;
   notes: CanvasNote[];
   savedLayouts: Array<{
@@ -34,6 +35,7 @@ export interface CanvasStateData {
     cardCount: number;
     noteCount: number;
   }>;
+  rejectedStale?: boolean;
 }
 
 export interface DeskOverridesFile {
@@ -42,10 +44,21 @@ export interface DeskOverridesFile {
   canvasNotes?: CanvasNote[];
   canvasActiveLayoutId?: string | null;
   canvasActiveLayoutName?: string;
+  canvasRevision?: number;
   canvasLayouts?: StoredCanvasLayout[];
 }
 
 const DEFAULT_OVERRIDES_PATH = path.join(os.homedir(), ".config", "decision-desk", "overrides.json");
+let overridesWriteChain: Promise<void> = Promise.resolve();
+
+function withOverridesLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = overridesWriteChain.then(fn, fn);
+  overridesWriteChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
 
 export function resolveOverridesPath(): string {
   return process.env.DECISION_DESK_OVERRIDES_PATH?.trim() || DEFAULT_OVERRIDES_PATH;
@@ -71,6 +84,10 @@ async function readOverridesFile(): Promise<DeskOverridesFile> {
         typeof parsed?.canvasActiveLayoutName === "string" && parsed.canvasActiveLayoutName.trim()
           ? parsed.canvasActiveLayoutName.trim()
           : "Workspace",
+      canvasRevision:
+        typeof parsed?.canvasRevision === "number" && Number.isFinite(parsed.canvasRevision)
+          ? Math.max(0, Math.floor(parsed.canvasRevision))
+          : 0,
       canvasLayouts: Array.isArray(parsed?.canvasLayouts) ? parsed.canvasLayouts : [],
     };
   } catch {
@@ -80,6 +97,7 @@ async function readOverridesFile(): Promise<DeskOverridesFile> {
       canvasNotes: [],
       canvasActiveLayoutId: null,
       canvasActiveLayoutName: "Workspace",
+      canvasRevision: 0,
       canvasLayouts: [],
     };
   }
@@ -88,12 +106,22 @@ async function readOverridesFile(): Promise<DeskOverridesFile> {
 async function writeOverridesFile(file: DeskOverridesFile): Promise<void> {
   const targetPath = resolveOverridesPath();
   await fsp.mkdir(path.dirname(targetPath), { recursive: true, mode: 0o700 });
-  const tmpPath = `${targetPath}.tmp`;
-  await fsp.writeFile(tmpPath, `${JSON.stringify(file, null, 2)}\n`, {
-    encoding: "utf8",
-    mode: 0o600,
-  });
-  await fsp.rename(tmpPath, targetPath);
+  const uniqueSuffix = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+  const tmpPath = `${targetPath}.${uniqueSuffix}.tmp`;
+  try {
+    await fsp.writeFile(tmpPath, `${JSON.stringify(file, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    await fsp.rename(tmpPath, targetPath);
+  } catch (err) {
+    try {
+      await fsp.unlink(tmpPath);
+    } catch {
+      // Ignore cleanup errors
+    }
+    throw err;
+  }
   try {
     await fsp.chmod(targetPath, 0o600);
   } catch {
@@ -101,11 +129,12 @@ async function writeOverridesFile(file: DeskOverridesFile): Promise<void> {
   }
 }
 
-function toCanvasState(file: DeskOverridesFile): CanvasStateData {
+function toCanvasState(file: DeskOverridesFile, rejectedStale = false): CanvasStateData {
   const layouts = file.canvasLayouts ?? [];
   return {
     activeLayoutId: file.canvasActiveLayoutId ?? null,
     activeLayoutName: file.canvasActiveLayoutName || "Workspace",
+    revision: file.canvasRevision ?? 0,
     positions: file.canvasPositions ?? {},
     notes: file.canvasNotes ?? [],
     savedLayouts: layouts.map((l) => ({
@@ -115,6 +144,7 @@ function toCanvasState(file: DeskOverridesFile): CanvasStateData {
       cardCount: Object.keys(l.positions ?? {}).length,
       noteCount: (l.notes ?? []).length,
     })),
+    ...(rejectedStale ? { rejectedStale: true } : {}),
   };
 }
 
@@ -133,22 +163,24 @@ export async function saveClientOverride(input: {
   slug: string;
   name?: string;
 }): Promise<Record<string, ClientOverrideEntry>> {
-  const file = await readOverridesFile();
-  const now = new Date().toISOString();
-  const cleanSlug = input.slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "general";
-  const entry: ClientOverrideEntry = {
-    slug: cleanSlug,
-    ...(input.name?.trim() ? { name: input.name.trim() } : {}),
-    updatedAt: now,
-  };
+  return withOverridesLock(async () => {
+    const file = await readOverridesFile();
+    const now = new Date().toISOString();
+    const cleanSlug = input.slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "general";
+    const entry: ClientOverrideEntry = {
+      slug: cleanSlug,
+      ...(input.name?.trim() ? { name: input.name.trim() } : {}),
+      updatedAt: now,
+    };
 
-  for (const rawKey of input.keys) {
-    const k = rawKey.trim().toLowerCase();
-    if (k) file.clients[k] = entry;
-  }
+    for (const rawKey of input.keys) {
+      const k = rawKey.trim().toLowerCase();
+      if (k) file.clients[k] = entry;
+    }
 
-  await writeOverridesFile(file);
-  return file.clients;
+    await writeOverridesFile(file);
+    return file.clients;
+  });
 }
 
 function sanitizePositions(
@@ -188,81 +220,107 @@ export async function updateCanvasState(input: {
   saveLayoutAs?: string;
   loadLayoutId?: string;
   deleteLayoutId?: string;
+  expectedLayoutId?: string | null;
+  expectedRevision?: number;
 }): Promise<CanvasStateData> {
-  const file = await readOverridesFile();
-  const now = new Date().toISOString();
-  const layouts = [...(file.canvasLayouts ?? [])];
+  return withOverridesLock(async () => {
+    const file = await readOverridesFile();
+    const now = new Date().toISOString();
+    const layouts = [...(file.canvasLayouts ?? [])];
+    const currentLayoutId = file.canvasActiveLayoutId ?? null;
+    const currentRevision = file.canvasRevision ?? 0;
 
-  if (input.deleteLayoutId) {
-    file.canvasLayouts = layouts.filter((l) => l.id !== input.deleteLayoutId);
-    if (file.canvasActiveLayoutId === input.deleteLayoutId) {
-      file.canvasActiveLayoutId = null;
-      file.canvasActiveLayoutName = "Workspace";
-    }
-    await writeOverridesFile(file);
-    return toCanvasState(file);
-  }
-
-  if (input.loadLayoutId) {
-    const found = layouts.find((l) => l.id === input.loadLayoutId);
-    if (found) {
-      file.canvasPositions = { ...found.positions };
-      file.canvasNotes = [...found.notes];
-      file.canvasActiveLayoutId = found.id;
-      file.canvasActiveLayoutName = found.name;
+    if (input.deleteLayoutId) {
+      file.canvasLayouts = layouts.filter((l) => l.id !== input.deleteLayoutId);
+      if (file.canvasActiveLayoutId === input.deleteLayoutId) {
+        file.canvasActiveLayoutId = null;
+        file.canvasActiveLayoutName = "Workspace";
+      }
+      file.canvasRevision = currentRevision + 1;
       await writeOverridesFile(file);
+      return toCanvasState(file);
     }
-    return toCanvasState(file);
-  }
 
-  if (input.positions !== undefined || input.reset) {
-    file.canvasPositions = sanitizePositions(
-      file.canvasPositions ?? {},
-      input.positions,
-      Boolean(input.reset),
-    );
-  }
-  if (input.notes !== undefined) {
-    file.canvasNotes = sanitizeNotes(input.notes);
-  }
-
-  if (input.saveLayoutAs && input.saveLayoutAs.trim()) {
-    const name = input.saveLayoutAs.trim().slice(0, 64);
-    const slugId =
-      name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "") || `layout-${Date.now()}`;
-    const existingIdx = layouts.findIndex((l) => l.id === slugId);
-    const snapshotLayout: StoredCanvasLayout = {
-      id: slugId,
-      name,
-      positions: { ...(file.canvasPositions ?? {}) },
-      notes: [...(file.canvasNotes ?? [])],
-      updatedAt: now,
-    };
-    if (existingIdx >= 0) {
-      layouts[existingIdx] = snapshotLayout;
-    } else {
-      layouts.unshift(snapshotLayout);
+    if (input.loadLayoutId) {
+      const found = layouts.find((l) => l.id === input.loadLayoutId);
+      if (found) {
+        file.canvasPositions = { ...found.positions };
+        file.canvasNotes = [...found.notes];
+        file.canvasActiveLayoutId = found.id;
+        file.canvasActiveLayoutName = found.name;
+        file.canvasRevision = currentRevision + 1;
+        await writeOverridesFile(file);
+      }
+      return toCanvasState(file);
     }
-    file.canvasLayouts = layouts.slice(0, 20);
-    file.canvasActiveLayoutId = slugId;
-    file.canvasActiveLayoutName = name;
-  } else if (file.canvasActiveLayoutId) {
-    // Auto-sync live edits back into the active named layout too!
-    const idx = layouts.findIndex((l) => l.id === file.canvasActiveLayoutId);
-    if (idx >= 0) {
-      layouts[idx] = {
-        ...layouts[idx],
+
+    // Guard against delayed autosaves clobbering a newly loaded layout
+    if (
+      !input.saveLayoutAs &&
+      input.expectedLayoutId !== undefined &&
+      input.expectedLayoutId !== currentLayoutId
+    ) {
+      return toCanvasState(file, true);
+    }
+    if (
+      !input.saveLayoutAs &&
+      typeof input.expectedRevision === "number" &&
+      input.expectedRevision < currentRevision &&
+      input.notes !== undefined
+    ) {
+      return toCanvasState(file, true);
+    }
+
+    if (input.positions !== undefined || input.reset) {
+      file.canvasPositions = sanitizePositions(
+        file.canvasPositions ?? {},
+        input.positions,
+        Boolean(input.reset),
+      );
+    }
+    if (input.notes !== undefined) {
+      file.canvasNotes = sanitizeNotes(input.notes);
+    }
+
+    if (input.saveLayoutAs && input.saveLayoutAs.trim()) {
+      const name = input.saveLayoutAs.trim().slice(0, 64);
+      const slugId =
+        name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || `layout-${Date.now()}`;
+      const existingIdx = layouts.findIndex((l) => l.id === slugId);
+      const snapshotLayout: StoredCanvasLayout = {
+        id: slugId,
+        name,
         positions: { ...(file.canvasPositions ?? {}) },
         notes: [...(file.canvasNotes ?? [])],
         updatedAt: now,
       };
-      file.canvasLayouts = layouts;
+      if (existingIdx >= 0) {
+        layouts[existingIdx] = snapshotLayout;
+      } else {
+        layouts.unshift(snapshotLayout);
+      }
+      file.canvasLayouts = layouts.slice(0, 20);
+      file.canvasActiveLayoutId = slugId;
+      file.canvasActiveLayoutName = name;
+    } else if (file.canvasActiveLayoutId) {
+      // Auto-sync live edits back into the active named layout too
+      const idx = layouts.findIndex((l) => l.id === file.canvasActiveLayoutId);
+      if (idx >= 0) {
+        layouts[idx] = {
+          ...layouts[idx],
+          positions: { ...(file.canvasPositions ?? {}) },
+          notes: [...(file.canvasNotes ?? [])],
+          updatedAt: now,
+        };
+        file.canvasLayouts = layouts;
+      }
     }
-  }
 
-  await writeOverridesFile(file);
-  return toCanvasState(file);
+    file.canvasRevision = currentRevision + 1;
+    await writeOverridesFile(file);
+    return toCanvasState(file);
+  });
 }

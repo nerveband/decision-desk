@@ -196,8 +196,27 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
 
   // 0. Build unified Inbox messages first so Needs-you / Agent items can cross-link live drafts & HTML emails
   const inboxMessages: InboxMessage[] = [];
+  const inboxByExactSource = new Map<string, InboxMessage>();
   const inboxByThread = new Map<string, InboxMessage>();
-  const inboxByAgent = new Map<string, InboxMessage>();
+  const inboxListByAgent = new Map<string, InboxMessage[]>();
+
+  const exactSourceKey = (
+    channel?: string | null,
+    account?: string | null,
+    threadId?: string | null,
+  ): string | null => {
+    const t = (threadId ?? "").trim().toLowerCase();
+    if (!t) return null;
+    const c = (channel ?? "").trim().toLowerCase();
+    const a = (account ?? "").trim().toLowerCase();
+    return `${c}|${a}|${t}`;
+  };
+
+  const unambiguousInboxForAgent = (agentId?: string | null): InboxMessage | null => {
+    if (!agentId) return null;
+    const list = inboxListByAgent.get(agentId);
+    return list && list.length === 1 ? list[0] : null;
+  };
 
   for (const raw of input.inboxMessages ?? []) {
     const linkedAgent =
@@ -266,8 +285,14 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     };
 
     inboxMessages.push(msg);
+    const exKey = exactSourceKey(msg.channel, msg.account, msg.threadId);
+    if (exKey) inboxByExactSource.set(exKey, msg);
     if (msg.threadId) inboxByThread.set(msg.threadId.toLowerCase(), msg);
-    if (msg.linkedAgentId) inboxByAgent.set(msg.linkedAgentId, msg);
+    if (msg.linkedAgentId) {
+      const list = inboxListByAgent.get(msg.linkedAgentId) ?? [];
+      list.push(msg);
+      inboxListByAgent.set(msg.linkedAgentId, list);
+    }
   }
 
   inboxMessages.sort((a, b) => {
@@ -300,9 +325,11 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
   // 1. Explicit structured decisions (from decisions.json, enriched with inbox draft & HTML)
   for (const dec of input.explicitDecisions) {
     const linkedAgent = dec.agentId ? agentById.get(dec.agentId) ?? null : null;
+    const decExactKey = exactSourceKey(dec.draftChannel, dec.sourceAccount, dec.sourceThreadId);
     const linkedInbox =
-      (dec.agentId ? inboxByAgent.get(dec.agentId) : null) ??
+      (decExactKey ? inboxByExactSource.get(decExactKey) : null) ??
       (dec.sourceThreadId ? inboxByThread.get(dec.sourceThreadId.toLowerCase()) : null) ??
+      unambiguousInboxForAgent(dec.agentId) ??
       null;
 
     const decOv = lookupOverride(`dec:${dec.id}`, dec.agentId, dec.sourceThreadId, linkedInbox?.id);
@@ -327,9 +354,24 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     if (dec.agentId) matchedAgentIds.add(dec.agentId);
     if (linkedInbox) matchedInboxIds.add(linkedInbox.id);
 
-    const effectiveDraft = dec.draft ?? linkedInbox?.draft?.bodyText ?? null;
-    const effectiveDraftHtml = dec.draftHtml ?? linkedInbox?.draft?.bodyHtml ?? null;
-    const effectiveDraftId = dec.draftId ?? linkedInbox?.draft?.id ?? null;
+    // Keep draft text, HTML, draftId, and source identifiers atomic from the same authoritative record
+    const useDecisionDraft = Boolean(dec.draft);
+    const effectiveDraft = useDecisionDraft ? dec.draft : linkedInbox?.draft?.bodyText ?? null;
+    const effectiveDraftHtml = useDecisionDraft
+      ? dec.draftHtml ?? null
+      : linkedInbox?.draft?.bodyHtml ?? null;
+    const effectiveDraftId = useDecisionDraft
+      ? dec.draftId ?? null
+      : linkedInbox?.draft?.id ?? null;
+    const effectiveDraftChannel = useDecisionDraft
+      ? dec.draftChannel ?? (linkedInbox?.threadId === dec.sourceThreadId ? linkedInbox?.channel ?? null : null)
+      : linkedInbox?.channel ?? dec.draftChannel ?? null;
+    const effectiveSourceAccount = useDecisionDraft
+      ? dec.sourceAccount ?? (linkedInbox?.threadId === dec.sourceThreadId ? linkedInbox?.account ?? null : null)
+      : linkedInbox?.account ?? dec.sourceAccount ?? null;
+    const effectiveSourceThreadId = useDecisionDraft
+      ? dec.sourceThreadId ?? null
+      : linkedInbox?.threadId ?? dec.sourceThreadId ?? null;
     const effectiveSourceHtml = dec.sourceBodyHtml ?? linkedInbox?.bodyHtml ?? null;
     const effectiveSourceText = dec.sourceBodyText ?? linkedInbox?.bodyText ?? null;
     const previewUrls = Array.from(
@@ -346,12 +388,12 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       draft: effectiveDraft,
       draftId: effectiveDraftId,
       draftHtml: effectiveDraftHtml,
-      draftChannel: dec.draftChannel ?? (linkedInbox ? linkedInbox.channel : null),
+      draftChannel: effectiveDraftChannel,
       draftRecipient: dec.draftRecipient ?? linkedInbox?.draft?.to ?? linkedInbox?.fromName ?? null,
       sourceBodyText: effectiveSourceText,
       sourceBodyHtml: effectiveSourceHtml,
-      sourceAccount: dec.sourceAccount ?? linkedInbox?.account ?? null,
-      sourceThreadId: dec.sourceThreadId ?? linkedInbox?.threadId ?? null,
+      sourceAccount: effectiveSourceAccount,
+      sourceThreadId: effectiveSourceThreadId,
       previewUrls,
       hygieneIssues: checkDraftHygiene(effectiveDraft, cfg.hygieneChecks),
       tags: collectTags([
@@ -432,15 +474,16 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       }
     }
 
-    let linkedInbox: InboxMessage | null = inboxByAgent.get(agent.id) ?? null;
-    if (!linkedInbox) {
-      for (const tid of threadIds) {
-        const hit = inboxByThread.get(tid);
-        if (hit) {
-          linkedInbox = hit;
-          break;
-        }
+    let linkedInbox: InboxMessage | null = null;
+    for (const tid of threadIds) {
+      const hit = inboxByThread.get(tid);
+      if (hit) {
+        linkedInbox = hit;
+        break;
       }
+    }
+    if (!linkedInbox) {
+      linkedInbox = unambiguousInboxForAgent(agent.id);
     }
     if (linkedInbox) matchedInboxIds.add(linkedInbox.id);
 
@@ -1022,9 +1065,18 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     return a.name.localeCompare(b.name);
   });
 
-  const inboxCountByClient = new Map<string, number>();
+  // Count inbox messages strictly attributable to each workspace via linked agents
+  // so client-wide inbox totals are never duplicated onto unrelated workspace rows.
+  const inboxCountByWorkspace = new Map<string, number>();
+  const inboxDraftsByWorkspace = new Map<string, number>();
   for (const msg of inboxActionable) {
-    inboxCountByClient.set(msg.clientSlug, (inboxCountByClient.get(msg.clientSlug) ?? 0) + 1);
+    if (!msg.linkedAgentId) continue;
+    const wsId = agentById.get(msg.linkedAgentId)?.workspaceId;
+    if (!wsId) continue;
+    inboxCountByWorkspace.set(wsId, (inboxCountByWorkspace.get(wsId) ?? 0) + 1);
+    if (msg.draft) {
+      inboxDraftsByWorkspace.set(wsId, (inboxDraftsByWorkspace.get(wsId) ?? 0) + 1);
+    }
   }
 
   const workspaceBadges: DeskSnapshot["workspaceBadges"] = {};
@@ -1034,20 +1086,40 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       needsYou: 0,
       working: 0,
       waiting: 0,
-      inbox: inboxCountByClient.get(item.clientSlug) ?? 0,
+      inbox: inboxCountByWorkspace.get(item.workspaceId) ?? 0,
+      drafts: 0,
+      overdue: 0,
+      decisions: 0,
       clientSlug: item.clientSlug,
       clientName: item.clientName,
     };
     if (item.bucket === "needs-you") badge.needsYou += 1;
     else if (item.bucket === "working") badge.working += 1;
-    else badge.waiting += 1;
+    else if (item.bucket === "waiting") badge.waiting += 1;
+
+    if (item.draft && item.bucket !== "working") badge.drafts += 1;
+    if (item.overdue) badge.overdue += 1;
+
+    const liveAgent = item.agentId ? agentById.get(item.agentId) : undefined;
+    const hasExplicitDecision =
+      item.bucket === "needs-you" &&
+      (Boolean(item.question) ||
+        item.agentStatus === "error" ||
+        Boolean(liveAgent?.requiresAttention) ||
+        Boolean(liveAgent?.attentionReason));
+    if (hasExplicitDecision && !item.draft) {
+      badge.decisions += 1;
+    }
+
     workspaceBadges[item.workspaceId] = badge;
   }
 
-  // Also map workspaces without active DeskItems to their resolved client if inbox items exist
+  // Include workspaces that have directly linked inbox messages even without a DeskItem
   for (const ws of input.workspaces) {
     if (workspaceBadges[ws.id]) continue;
     if (orchestrator?.workspaceId && ws.id === orchestrator.workspaceId) continue;
+    const wsInbox = inboxCountByWorkspace.get(ws.id) ?? 0;
+    if (wsInbox <= 0) continue;
     const c = resolveClientIdentity({
       cwd: ws.directory,
       title: ws.title ?? ws.name,
@@ -1055,13 +1127,15 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       aliases: cfg.clientAliases,
       hiddenClients: cfg.hiddenClients,
     });
-    const inboxN = inboxCountByClient.get(c.slug) ?? 0;
-    if (!c.hidden && c.slug !== "general" && inboxN > 0) {
+    if (!c.hidden) {
       workspaceBadges[ws.id] = {
         needsYou: 0,
         working: 0,
         waiting: 0,
-        inbox: inboxN,
+        inbox: wsInbox,
+        drafts: inboxDraftsByWorkspace.get(ws.id) ?? 0,
+        overdue: 0,
+        decisions: 0,
         clientSlug: c.slug,
         clientName: c.name,
       };
@@ -1154,10 +1228,13 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       plainText: plainLines.join("\n"),
     },
     workspaceBadges,
+    stale: false,
+    staleReason: null,
     canvasPositions: { ...(input.canvasState?.positions ?? input.canvasPositions ?? {}) },
     canvas: input.canvasState ?? {
       activeLayoutId: null,
       activeLayoutName: "Workspace",
+      revision: 0,
       positions: { ...(input.canvasPositions ?? {}) },
       notes: [],
       savedLayouts: [],

@@ -210,20 +210,18 @@ export function WorkingStatusBanner({
           accessibilityLabel={steerLabel}
           onPress={onSteer}
           style={({ pressed }) => ({
-            minHeight: 36,
-            paddingHorizontal: 11,
-            borderRadius: 9,
-            backgroundColor: theme.colors.surface1,
-            borderWidth: 1,
-            borderColor: theme.colors.border,
+            minHeight: 44,
+            paddingHorizontal: 14,
+            borderRadius: 10,
+            backgroundColor: theme.colors.accent,
             flexDirection: "row",
             alignItems: "center",
-            gap: 5,
-            opacity: pressed ? 0.78 : 1,
+            gap: 6,
+            opacity: pressed ? 0.82 : 1,
           })}
         >
-          <Icon name="MessageSquare" size={14} color={theme.colors.foreground} />
-          <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
+          <Icon name="MessageSquare" size={14} color="#FFFFFF" />
+          <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "600" }}>
             {steerLabel}
           </Text>
         </Pressable>
@@ -274,12 +272,13 @@ export function DeskTooltip({
     setVisible(false);
   }
 
+  const hoverProps = {
+    onMouseEnter: handleHoverIn,
+    onMouseLeave: handleHoverOut,
+  } as Record<string, unknown>;
+
   return (
-    <Pressable
-      onHoverIn={handleHoverIn}
-      onHoverOut={handleHoverOut}
-      style={{ position: "relative" }}
-    >
+    <View {...hoverProps} style={{ position: "relative" }}>
       {children}
       {visible ? (
         <Animated.View
@@ -312,6 +311,6 @@ export function DeskTooltip({
           </Text>
         </Animated.View>
       ) : null}
-    </Pressable>
+    </View>
   );
 }

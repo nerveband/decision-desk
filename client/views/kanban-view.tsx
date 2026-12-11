@@ -35,14 +35,16 @@ function KanbanItemCard({
   onRelay: (target: RelayTarget) => void;
   onArchiveEmail: (target: ArchiveEmailTarget) => void;
   onWake: (item: DeskItem) => void;
-  onDragMove: (dx: number) => void;
-  onDragDrop: (dx: number) => void;
+  onDragMove: (dx: number, isWorkingLive: boolean) => void;
+  onDragDrop: (dx: number, isWorkingLive: boolean) => void;
 }) {
   const liveStatus = useLiveAgentStatus(item.agentId, hostId, item.agentStatus);
   const isWorking =
     liveStatus === "running" ||
     liveStatus === "initializing" ||
     (!item.agentId && item.bucket === "working");
+  const isWorkingRef = useRef(isWorking);
+  isWorkingRef.current = isWorking;
   const drag = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
   const [dragging, setDragging] = useState(false);
 
@@ -53,7 +55,7 @@ function KanbanItemCard({
         onPanResponderGrant: () => setDragging(true),
         onPanResponderMove: (_, gs) => {
           drag.setValue({ x: gs.dx * 0.4, y: gs.dy * 0.15 });
-          onDragMove(gs.dx);
+          onDragMove(gs.dx, isWorkingRef.current);
         },
         onPanResponderRelease: (_, gs) => {
           setDragging(false);
@@ -63,12 +65,12 @@ function KanbanItemCard({
             tension: 90,
             useNativeDriver: false,
           }).start();
-          onDragDrop(gs.dx);
+          onDragDrop(gs.dx, isWorkingRef.current);
         },
         onPanResponderTerminate: () => {
           setDragging(false);
           drag.setValue({ x: 0, y: 0 });
-          onDragMove(0);
+          onDragMove(0, isWorkingRef.current);
         },
       }),
     [drag, onDragMove, onDragDrop],
@@ -329,7 +331,7 @@ export function KanbanBoardView({
     { id: "inbox", title: "Inbox", color: theme.colors.accent, count: inboxMessages.length },
   ];
 
-  function handleItemDragDrop(item: DeskItem, dx: number) {
+  function handleItemDragDrop(item: DeskItem, dx: number, isWorkingLive: boolean) {
     setDragHint(null);
     if (dx > 95) {
       // Dragged right -> Waiting / Archive email or Wake
@@ -343,10 +345,22 @@ export function KanbanBoardView({
           threadId: item.sourceThreadId,
           agentId: item.agentId,
         });
-      } else if (item.canWake) {
+      } else if (item.canWake && !isWorkingLive) {
         onWake(item);
       }
     } else if (dx < -95 && item.bucket === "needs-you") {
+      // Respect live working lock: steer in chat instead of approving a running agent
+      if (isWorkingLive) {
+        if (item.agentId) {
+          onOpenChatModal({
+            agentId: item.agentId,
+            title: item.title,
+            clientName: item.clientName,
+            fallbackStatus: item.agentStatus,
+          });
+        }
+        return;
+      }
       // Dragged left -> Approve
       onRelay({
         action: item.draft ? "approve_wait" : "approve",
@@ -546,12 +560,15 @@ export function KanbanBoardView({
                 onRelay={onRelay}
                 onArchiveEmail={onArchiveEmail}
                 onWake={onWake}
-                onDragMove={(dx) => {
+                onDragMove={(dx, isWorkingLive) => {
                   if (dx > 60) setDragHint("Release to archive / transition ->");
-                  else if (dx < -60) setDragHint("<- Release to approve");
-                  else setDragHint(null);
+                  else if (dx < -60) {
+                    setDragHint(
+                      isWorkingLive ? "<- Release to steer running agent" : "<- Release to approve",
+                    );
+                  } else setDragHint(null);
                 }}
-                onDragDrop={(dx) => handleItemDragDrop(item, dx)}
+                onDragDrop={(dx, isWorkingLive) => handleItemDragDrop(item, dx, isWorkingLive)}
               />
             ))}
           </View>

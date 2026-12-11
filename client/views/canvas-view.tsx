@@ -354,6 +354,7 @@ function DraggableStickyNote({
   onBringToFront,
   onUpdate,
   onDelete,
+  onFocusChange,
 }: {
   note: CanvasNote;
   boardWidth: number;
@@ -364,6 +365,7 @@ function DraggableStickyNote({
   onBringToFront: () => void;
   onUpdate: (patch: Partial<CanvasNote>) => void;
   onDelete: () => void;
+  onFocusChange?: (focused: boolean) => void;
 }) {
   const palette = NOTE_PALETTES[note.color] ?? NOTE_PALETTES.sand;
   const [editing, setEditing] = useState(Boolean(autoEdit || !note.text.trim()));
@@ -377,6 +379,12 @@ function DraggableStickyNote({
   useEffect(() => {
     setDraftText(note.text);
   }, [note.text]);
+
+  useEffect(() => {
+    return () => {
+      onFocusChange?.(false);
+    };
+  }, [onFocusChange]);
 
   useEffect(() => {
     if (draggingRef.current) return;
@@ -497,6 +505,7 @@ function DraggableStickyNote({
               onPress={() => {
                 if (editing) {
                   onUpdate({ text: draftText });
+                  onFocusChange?.(false);
                 }
                 setEditing((v) => !v);
               }}
@@ -514,7 +523,10 @@ function DraggableStickyNote({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Delete note"
-              onPress={onDelete}
+              onPress={() => {
+                onFocusChange?.(false);
+                onDelete();
+              }}
               style={{
                 width: 22,
                 height: 22,
@@ -539,6 +551,8 @@ function DraggableStickyNote({
                 setDraftText(txt);
                 onUpdate({ text: txt });
               }}
+              onFocus={() => onFocusChange?.(true)}
+              onBlur={() => onFocusChange?.(false)}
               placeholder="Write a note, priority, or reminder..."
               placeholderTextColor="rgba(38,33,24,0.45)"
               style={{
@@ -578,6 +592,7 @@ export function SpatialCanvasView({
   onOpenDetail,
   onOpenContextMenu,
   onOpenChatModal,
+  onTextInputFocusChange,
 }: {
   entries: readonly CanvasCardEntry[];
   canvasState: NonNullable<DeskSnapshot["canvas"]>;
@@ -591,8 +606,12 @@ export function SpatialCanvasView({
     saveLayoutAs?: string;
     loadLayoutId?: string;
     deleteLayoutId?: string;
+    expectedLayoutId?: string | null;
+    expectedRevision?: number;
   }) => Promise<{
     ok: boolean;
+    rejectedStale?: boolean;
+    revision?: number;
     activeLayoutId?: string | null;
     activeLayoutName?: string;
     positions?: Record<string, { x: number; y: number }>;
@@ -602,12 +621,17 @@ export function SpatialCanvasView({
   onOpenDetail: (target: ContextMenuTarget) => void;
   onOpenContextMenu: (target: ContextMenuTarget) => void;
   onOpenChatModal: (chat: ChatModalTarget) => void;
+  onTextInputFocusChange?: (focused: boolean) => void;
 }) {
-  const visibleEntries = useMemo(() => entries.slice(0, 24), [entries]);
+  const [visibleLimit, setVisibleLimit] = useState(24);
+  const visibleEntries = useMemo(() => entries.slice(0, visibleLimit), [entries, visibleLimit]);
   const [localPositions, setLocalPositions] = useState<Record<string, { x: number; y: number }>>(
     () => ({ ...computeClusterPositions(visibleEntries, "client"), ...canvasState.positions }),
   );
   const [localNotes, setLocalNotes] = useState<CanvasNote[]>(() => canvasState.notes ?? []);
+  const [activeLayoutId, setActiveLayoutId] = useState<string | null>(
+    canvasState.activeLayoutId ?? null,
+  );
   const [activeLayoutName, setActiveLayoutName] = useState(
     canvasState.activeLayoutName || "Workspace",
   );
@@ -615,12 +639,37 @@ export function SpatialCanvasView({
   const [newNoteId, setNewNoteId] = useState<string | null>(null);
   const [saveInputOpen, setSaveInputOpen] = useState(false);
   const [layoutNameDraft, setLayoutNameDraft] = useState("");
-  const [saveBadge, setSaveBadge] = useState<"idle" | "saving" | "saved">("saved");
+  const [saveBadge, setSaveBadge] = useState<"idle" | "saving" | "saved" | "retry">("saved");
   const [isDraggingAny, setIsDraggingAny] = useState(false);
   const [zStack, setZStack] = useState<Record<string, number>>({});
   const topZRef = useRef(20);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initializedLayoutRef = useRef<string | null>(canvasState.activeLayoutId);
+  const revisionRef = useRef<number>(canvasState.revision ?? 0);
+  const activeLayoutIdRef = useRef<string | null>(canvasState.activeLayoutId ?? null);
+  const onSaveCanvasRef = useRef(onSaveCanvas);
+  onSaveCanvasRef.current = onSaveCanvas;
+
+  // Merged pending patch prevents concurrent card drags and sticky note edits from overwriting each other
+  const pendingRef = useRef<{
+    positions?: Record<string, { x: number; y: number }>;
+    notes?: CanvasNote[];
+    reset?: boolean;
+    expectedLayoutId: string | null;
+    baseRevision: number;
+  } | null>(null);
+  const inFlightSaveRef = useRef<Promise<void> | null>(null);
+  const focusedInputKeyRef = useRef<string | null>(null);
+
+  const reportInputFocus = (ownerKey: string, focused: boolean) => {
+    if (focused) {
+      focusedInputKeyRef.current = ownerKey;
+      onTextInputFocusChange?.(true);
+    } else if (focusedInputKeyRef.current === ownerKey) {
+      focusedInputKeyRef.current = null;
+      onTextInputFocusChange?.(false);
+    }
+  };
 
   // Merge newly appeared cards without clobbering user's local dragged positions
   useEffect(() => {
@@ -631,11 +680,18 @@ export function SpatialCanvasView({
     });
   }, [visibleEntries]);
 
-  // Sync savedLayouts list when backend updates
+  // Sync savedLayouts list and clean server revisions without overwriting active local edits
   useEffect(() => {
     setSavedLayouts(canvasState.savedLayouts ?? []);
-    if (canvasState.activeLayoutId !== initializedLayoutRef.current) {
+    const incomingRev = typeof canvasState.revision === "number" ? canvasState.revision : 0;
+    const layoutChanged = canvasState.activeLayoutId !== initializedLayoutRef.current;
+    const isCleanLocally = !pendingRef.current && !inFlightSaveRef.current;
+
+    if (layoutChanged || (isCleanLocally && incomingRev > revisionRef.current)) {
       initializedLayoutRef.current = canvasState.activeLayoutId;
+      activeLayoutIdRef.current = canvasState.activeLayoutId ?? null;
+      revisionRef.current = incomingRev;
+      setActiveLayoutId(canvasState.activeLayoutId ?? null);
       setActiveLayoutName(canvasState.activeLayoutName || "Workspace");
       setLocalPositions({
         ...computeClusterPositions(visibleEntries, "client"),
@@ -645,11 +701,109 @@ export function SpatialCanvasView({
     }
   }, [canvasState, visibleEntries]);
 
+  async function flushPendingSave(): Promise<void> {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (inFlightSaveRef.current) {
+      try {
+        await inFlightSaveRef.current;
+      } catch {
+        // Ignore prior failure and continue with latest pending state
+      }
+    }
+    const payload = pendingRef.current;
+    if (!payload) return;
+    pendingRef.current = null;
+
+    const req = {
+      ...(payload.positions ? { positions: payload.positions } : {}),
+      ...(payload.notes ? { notes: payload.notes } : {}),
+      ...(payload.reset ? { reset: true } : {}),
+      expectedLayoutId: payload.expectedLayoutId,
+      expectedRevision: payload.baseRevision,
+    };
+
+    const run = onSaveCanvasRef
+      .current(req)
+      .then((res) => {
+        if (res.savedLayouts) setSavedLayouts(res.savedLayouts);
+        if (res.rejectedStale) {
+          // Discard any stale queued full-note replacements rooted in the rejected revision
+          const authRev = typeof res.revision === "number" ? res.revision : revisionRef.current;
+          if (pendingRef.current && pendingRef.current.baseRevision < authRev) {
+            if (pendingRef.current.notes !== undefined) {
+              pendingRef.current = pendingRef.current.positions
+                ? {
+                    positions: pendingRef.current.positions,
+                    expectedLayoutId: res.activeLayoutId ?? null,
+                    baseRevision: authRev,
+                  }
+                : null;
+            } else {
+              pendingRef.current.baseRevision = authRev;
+            }
+          }
+          revisionRef.current = authRev;
+          const authLayoutId = res.activeLayoutId ?? null;
+          activeLayoutIdRef.current = authLayoutId;
+          initializedLayoutRef.current = authLayoutId;
+          setActiveLayoutId(authLayoutId);
+          if (res.activeLayoutName) setActiveLayoutName(res.activeLayoutName);
+          if (res.positions) {
+            setLocalPositions({
+              ...computeClusterPositions(visibleEntries, "client"),
+              ...res.positions,
+            });
+          }
+          if (res.notes) setLocalNotes(res.notes);
+          setSaveBadge("idle");
+        } else {
+          if (typeof res.revision === "number") {
+            revisionRef.current = res.revision;
+            if (pendingRef.current && pendingRef.current.baseRevision < res.revision) {
+              pendingRef.current.baseRevision = res.revision;
+            }
+          }
+          setSaveBadge(pendingRef.current ? "saving" : "saved");
+        }
+      })
+      .catch(() => {
+        // Retain failed mutation merged under any newer pending edits for automatic retry
+        const newer = pendingRef.current;
+        pendingRef.current = {
+          expectedLayoutId: newer?.expectedLayoutId ?? payload.expectedLayoutId,
+          baseRevision: Math.min(payload.baseRevision, newer?.baseRevision ?? payload.baseRevision),
+          positions:
+            payload.positions || newer?.positions
+              ? { ...(payload.positions ?? {}), ...(newer?.positions ?? {}) }
+              : undefined,
+          notes: newer?.notes ?? payload.notes,
+          reset: Boolean(payload.reset || newer?.reset),
+        };
+        setSaveBadge("retry");
+      })
+      .finally(() => {
+        inFlightSaveRef.current = null;
+      });
+
+    inFlightSaveRef.current = run;
+    await run;
+  }
+
   useEffect(() => {
     return () => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      onTextInputFocusChange?.(false);
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (pendingRef.current) {
+        void flushPendingSave();
+      }
     };
-  }, []);
+  }, [onTextInputFocusChange]);
 
   function scheduleAutoSave(next: {
     positions?: Record<string, { x: number; y: number }>;
@@ -657,14 +811,23 @@ export function SpatialCanvasView({
     reset?: boolean;
   }) {
     setSaveBadge("saving");
+    const prev = pendingRef.current;
+    pendingRef.current = {
+      expectedLayoutId: activeLayoutIdRef.current,
+      baseRevision: prev ? prev.baseRevision : revisionRef.current,
+      positions: next.reset
+        ? { ...(next.positions ?? {}) }
+        : prev?.positions || next.positions
+          ? { ...(prev?.positions ?? {}), ...(next.positions ?? {}) }
+          : undefined,
+      notes: next.notes !== undefined ? next.notes : prev?.notes,
+      reset: Boolean(next.reset || prev?.reset),
+    };
+
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      void onSaveCanvas(next)
-        .then((res) => {
-          if (res.savedLayouts) setSavedLayouts(res.savedLayouts);
-          setSaveBadge("saved");
-        })
-        .catch(() => setSaveBadge("idle"));
+      saveTimerRef.current = null;
+      void flushPendingSave();
     }, 320);
   }
 
@@ -695,22 +858,27 @@ export function SpatialCanvasView({
   }
 
   function updateNote(id: string, patch: Partial<CanvasNote>) {
-    const nextNotes = localNotes.map((n) =>
-      n.id === id ? { ...n, ...patch, updatedAt: new Date().toISOString() } : n,
-    );
-    setLocalNotes(nextNotes);
-    scheduleAutoSave({ notes: nextNotes });
+    setLocalNotes((prev) => {
+      const nextNotes = prev.map((n) =>
+        n.id === id ? { ...n, ...patch, updatedAt: new Date().toISOString() } : n,
+      );
+      scheduleAutoSave({ notes: nextNotes });
+      return nextNotes;
+    });
   }
 
   function deleteNote(id: string) {
-    const nextNotes = localNotes.filter((n) => n.id !== id);
-    setLocalNotes(nextNotes);
-    scheduleAutoSave({ notes: nextNotes });
+    setLocalNotes((prev) => {
+      const nextNotes = prev.filter((n) => n.id !== id);
+      scheduleAutoSave({ notes: nextNotes });
+      return nextNotes;
+    });
   }
 
   async function handleSaveNamedLayout() {
     const name = layoutNameDraft.trim();
     if (!name) return;
+    await flushPendingSave();
     setSaveBadge("saving");
     const res = await onSaveCanvas({
       positions: localPositions,
@@ -718,18 +886,30 @@ export function SpatialCanvasView({
       saveLayoutAs: name,
     });
     if (res.ok) {
+      if (typeof res.revision === "number") revisionRef.current = res.revision;
+      const nextId = res.activeLayoutId ?? null;
+      activeLayoutIdRef.current = nextId;
+      initializedLayoutRef.current = nextId;
+      setActiveLayoutId(nextId);
       setActiveLayoutName(res.activeLayoutName ?? name);
       if (res.savedLayouts) setSavedLayouts(res.savedLayouts);
       setLayoutNameDraft("");
       setSaveInputOpen(false);
+      onTextInputFocusChange?.(false);
       setSaveBadge("saved");
     }
   }
 
   async function handleLoadLayout(id: string) {
+    await flushPendingSave();
     setSaveBadge("saving");
     const res = await onSaveCanvas({ loadLayoutId: id });
     if (res.ok) {
+      if (typeof res.revision === "number") revisionRef.current = res.revision;
+      const nextId = res.activeLayoutId ?? id;
+      activeLayoutIdRef.current = nextId;
+      initializedLayoutRef.current = nextId;
+      setActiveLayoutId(nextId);
       if (res.activeLayoutName) setActiveLayoutName(res.activeLayoutName);
       if (res.positions) {
         setLocalPositions({
@@ -744,8 +924,14 @@ export function SpatialCanvasView({
   }
 
   async function handleDeleteLayout(id: string) {
+    await flushPendingSave();
     const res = await onSaveCanvas({ deleteLayoutId: id });
     if (res.ok && res.savedLayouts) {
+      if (typeof res.revision === "number") revisionRef.current = res.revision;
+      const nextId = res.activeLayoutId ?? null;
+      activeLayoutIdRef.current = nextId;
+      initializedLayoutRef.current = nextId;
+      setActiveLayoutId(nextId);
       setSavedLayouts(res.savedLayouts);
       if (res.activeLayoutName) setActiveLayoutName(res.activeLayoutName);
     }
@@ -785,9 +971,9 @@ export function SpatialCanvasView({
             accessibilityLabel="Add sticky note to canvas"
             onPress={addStickyNote}
             style={({ pressed }) => ({
-              minHeight: 36,
-              paddingHorizontal: 12,
-              borderRadius: 9,
+              minHeight: 44,
+              paddingHorizontal: 14,
+              borderRadius: 10,
               backgroundColor: theme.colors.accent,
               flexDirection: "row",
               alignItems: "center",
@@ -803,16 +989,16 @@ export function SpatialCanvasView({
             accessibilityRole="button"
             onPress={() => cluster("client")}
             style={{
-              minHeight: 36,
-              paddingHorizontal: 11,
-              borderRadius: 9,
+              minHeight: 44,
+              paddingHorizontal: 12,
+              borderRadius: 10,
               backgroundColor: theme.colors.surface1,
               borderWidth: 1,
               borderColor: theme.colors.border,
               justifyContent: "center",
             }}
           >
-            <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
               Cluster by Client
             </Text>
           </Pressable>
@@ -821,16 +1007,16 @@ export function SpatialCanvasView({
             accessibilityRole="button"
             onPress={() => cluster("stage")}
             style={{
-              minHeight: 36,
-              paddingHorizontal: 11,
-              borderRadius: 9,
+              minHeight: 44,
+              paddingHorizontal: 12,
+              borderRadius: 10,
               backgroundColor: theme.colors.surface1,
               borderWidth: 1,
               borderColor: theme.colors.border,
               justifyContent: "center",
             }}
           >
-            <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
               Cluster by Stage
             </Text>
           </Pressable>
@@ -840,9 +1026,9 @@ export function SpatialCanvasView({
             accessibilityLabel="Save named canvas layout"
             onPress={() => setSaveInputOpen((v) => !v)}
             style={{
-              minHeight: 36,
-              paddingHorizontal: 11,
-              borderRadius: 9,
+              minHeight: 44,
+              paddingHorizontal: 12,
+              borderRadius: 10,
               backgroundColor: saveInputOpen ? theme.colors.surface2 : theme.colors.surface1,
               borderWidth: 1,
               borderColor: saveInputOpen ? theme.colors.accent : theme.colors.border,
@@ -858,20 +1044,38 @@ export function SpatialCanvasView({
           </Pressable>
         </View>
 
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            if (saveBadge === "retry") void flushPendingSave();
+          }}
+          style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+        >
           <View
             style={{
               width: 7,
               height: 7,
               borderRadius: 4,
               backgroundColor:
-                saveBadge === "saving" ? theme.colors.statusWarning : theme.colors.statusSuccess,
+                saveBadge === "retry"
+                  ? theme.colors.statusDanger
+                  : saveBadge === "saving"
+                    ? theme.colors.statusWarning
+                    : theme.colors.statusSuccess,
             }}
           />
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "500" }}>
-            {activeLayoutName} · {saveBadge === "saving" ? "Saving..." : "Auto-saved"}
+            {activeLayoutName} ·{" "}
+            {saveBadge === "retry"
+              ? "Save failed, tap to retry"
+              : saveBadge === "saving"
+                ? "Saving..."
+                : "Auto-saved"}
+            {visibleEntries.length < entries.length
+              ? ` · ${visibleEntries.length}/${entries.length} cards`
+              : ""}
           </Text>
-        </View>
+        </Pressable>
       </View>
 
       {/* Inline Save Layout form + saved layout chips */}
@@ -882,6 +1086,8 @@ export function SpatialCanvasView({
               <TextInput
                 value={layoutNameDraft}
                 onChangeText={setLayoutNameDraft}
+                onFocus={() => reportInputFocus("layout-name", true)}
+                onBlur={() => reportInputFocus("layout-name", false)}
                 placeholder="Layout name (e.g. Morning Blitz)..."
                 placeholderTextColor={theme.colors.foregroundMuted}
                 style={{
@@ -1066,12 +1272,37 @@ export function SpatialCanvasView({
                   }}
                   onUpdate={(patch) => updateNote(note.id, patch)}
                   onDelete={() => deleteNote(note.id)}
+                  onFocusChange={(focused) => reportInputFocus(`note:${note.id}`, focused)}
                 />
               ))}
             </View>
           </ScrollView>
         </ScrollView>
       </View>
+
+      {visibleEntries.length < entries.length ? (
+        <View style={{ alignItems: "center", paddingTop: 2 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Load more cards onto canvas"
+            onPress={() => setVisibleLimit((n) => n + 24)}
+            style={({ pressed }) => ({
+              minHeight: 44,
+              paddingHorizontal: 18,
+              borderRadius: 10,
+              backgroundColor: theme.colors.surface1,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+              justifyContent: "center",
+              opacity: pressed ? 0.78 : 1,
+            })}
+          >
+            <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
+              Show more cards on canvas ({visibleEntries.length} of {entries.length} shown)
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }

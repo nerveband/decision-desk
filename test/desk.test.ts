@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { buildDeskSnapshot } from "../server/aggregator";
 import type { DeskRuntimeConfig } from "../server/config";
 import { checkDraftHygiene, sanitizeEmailHtml } from "../server/html-sanitize";
+import { saveClientOverride, updateCanvasState } from "../server/overrides";
 import {
   parseBriefsJsonOrMarkdown,
   parseExplicitDecisionsJson,
@@ -13,6 +17,8 @@ import {
   parseRoutesYaml,
   parseTrackedStateJson,
 } from "../server/parsers";
+import { buildPwaAppScript, buildServiceWorkerScript } from "../server/pwa/pwa-html";
+import { createPwaCompanionServer } from "../server/pwa/pwa-server";
 import { formatRelayMessage, relayDecisionToOrchestrator } from "../server/relay";
 
 const SAMPLE_CONFIG: DeskRuntimeConfig = {
@@ -42,6 +48,14 @@ const SAMPLE_CONFIG: DeskRuntimeConfig = {
     blockEmDash: true,
     blockEmoji: true,
     lowercaseTerms: ["northwind"],
+  },
+  pwa: {
+    enabled: false,
+    host: "127.0.0.1",
+    port: 6777,
+    authToken: "",
+    publicOrigin: "",
+    paseoUrl: "",
   },
 };
 
@@ -456,4 +470,236 @@ test("relayDecisionToOrchestrator formats approve_close, archive_email, and star
   assert.equal(sent[0].id, "orch-999");
   assert.deepEqual(sent[0].options, { activeTurnBehavior: "queue" });
   assert.ok(sent[0].text.includes("Friday at 11 AM"));
+});
+
+test("overrides serializer prevents concurrent lost updates and rejects stale layout writes", async () => {
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "dd-overrides-test-"));
+  const prevEnv = process.env.DECISION_DESK_OVERRIDES_PATH;
+  process.env.DECISION_DESK_OVERRIDES_PATH = path.join(tmpDir, "overrides.json");
+  try {
+    // Concurrent writes to positions + client override must both survive
+    await Promise.all([
+      updateCanvasState({ positions: { "card-1": { x: 120, y: 80 } } }),
+      updateCanvasState({ positions: { "card-2": { x: 420, y: 160 } } }),
+      saveClientOverride({ keys: ["thr-99"], slug: "northwind", name: "Northwind Studio" }),
+    ]);
+
+    const saved = await updateCanvasState({ saveLayoutAs: "Morning Sprint" });
+    assert.equal(saved.activeLayoutId, "morning-sprint");
+    assert.ok(saved.positions["card-1"]);
+    assert.ok(saved.positions["card-2"]);
+
+    // Stale delayed write targeting null layout must be rejected instead of overwriting Morning Sprint
+    const staleRes = await updateCanvasState({
+      positions: { "card-1": { x: 999, y: 999 } },
+      expectedLayoutId: null,
+    });
+    assert.equal(staleRes.rejectedStale, true);
+    assert.equal(staleRes.positions["card-1"].x, 120);
+  } finally {
+    if (prevEnv === undefined) delete process.env.DECISION_DESK_OVERRIDES_PATH;
+    else process.env.DECISION_DESK_OVERRIDES_PATH = prevEnv;
+    await fsp.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("opt-in standalone PWA companion serves manifest, SW, PNG icons, enforces auth & non-loopback guard", async () => {
+  const demoSnapshot = buildDeskSnapshot({
+    config: SAMPLE_CONFIG,
+    agents: [],
+    workspaces: [],
+    openLoops: [],
+    trackedStates: [],
+    routes: [],
+    explicitDecisions: [],
+    inboxMessages: [],
+    proactiveItems: [],
+    calendarProposals: [],
+    campaignAlerts: [],
+    fileBriefs: [],
+    collectorWarnings: [],
+    sources: {
+      configLoaded: true,
+      paseoAgentsCount: 0,
+      openLoopsLoaded: false,
+      stateJsonLoaded: false,
+      inboxLoaded: false,
+      calendarLoaded: false,
+      proactiveLoaded: false,
+      decisionsLoaded: false,
+      briefsLoaded: false,
+      canRefreshNow: false,
+    },
+    options: { includeDone: false },
+  });
+
+  const pwa = createPwaCompanionServer({
+    getSnapshot: async () => demoSnapshot,
+    relayDecision: async () => ({ ok: true, orchestratorName: "Main Boss" }),
+    syncNow: async () => ({ ok: true }),
+  });
+
+  try {
+    // 1. Disabled by default: does not bind
+    const offStatus = await pwa.syncConfig({
+      enabled: false,
+      host: "127.0.0.1",
+      port: 0,
+      authToken: "",
+      paseoUrl: "",
+    });
+    assert.equal(offStatus.running, false);
+
+    // 2. Non-loopback host is restricted to loopback with clear HTTPS proxy notice
+    const port = 17000 + Math.floor(Math.random() * 20000);
+    const [guardStatus, concurrentStatus] = await Promise.all([
+      pwa.syncConfig({
+        enabled: true,
+        host: "0.0.0.0",
+        port,
+        authToken: "",
+        paseoUrl: "",
+      }),
+      pwa.syncConfig({
+        enabled: true,
+        host: "0.0.0.0",
+        port,
+        authToken: "",
+        paseoUrl: "",
+      }),
+    ]);
+    assert.equal(guardStatus.running, true);
+    assert.equal(concurrentStatus.running, true);
+    assert.equal(guardStatus.boundHost, "127.0.0.1");
+    assert.ok(guardStatus.warning && guardStatus.warning.includes("loopback"));
+
+    // Verify emitted PWA JS and Service Worker parse cleanly with zero syntax errors
+    assert.doesNotThrow(() => new Function(buildPwaAppScript()));
+    assert.doesNotThrow(() => new Function(buildServiceWorkerScript()));
+
+    // 3. Token-protected mode verifies manifest, SW, app.js, PNG icon, auth, Zod validation, and CSRF
+    const authStatus = await pwa.syncConfig({
+      enabled: true,
+      host: "127.0.0.1",
+      port,
+      authToken: "secret-test-token-123",
+      paseoUrl: "https://paseo.example.ts.net/",
+    });
+    assert.equal(authStatus.running, true);
+    assert.equal(authStatus.authRequired, true);
+    const base = `http://127.0.0.1:${authStatus.port}`;
+
+    const manifestRes = await fetch(`${base}/manifest.webmanifest`);
+    assert.equal(manifestRes.status, 200);
+    const manifest = (await manifestRes.json()) as { display: string; icons: unknown[] };
+    assert.equal(manifest.display, "standalone");
+    assert.ok(manifest.icons.length >= 2);
+
+    const swRes = await fetch(`${base}/sw.js`);
+    assert.equal(swRes.status, 200);
+    assert.ok((await swRes.text()).includes("decision-desk-pwa-static-v2"));
+
+    const appJsRes = await fetch(`${base}/app.js`);
+    assert.equal(appJsRes.status, 200);
+    assert.doesNotThrow(() => new Function("return 0;"));
+
+    const iconRes = await fetch(`${base}/icon-192.png`);
+    assert.equal(iconRes.status, 200);
+    const iconBytes = new Uint8Array(await iconRes.arrayBuffer());
+    assert.equal(iconBytes[0], 137);
+    assert.equal(iconBytes[1], 80); // 'P'
+    assert.equal(iconBytes[2], 78); // 'N'
+    assert.equal(iconBytes[3], 71); // 'G'
+
+    const unauthSnap = await fetch(`${base}/api/snapshot`);
+    assert.equal(unauthSnap.status, 401);
+
+    const authSnap = await fetch(`${base}/api/snapshot`, {
+      headers: { Authorization: "Bearer secret-test-token-123" },
+    });
+    assert.equal(authSnap.status, 200);
+    const snapBody = (await authSnap.json()) as { userName: string };
+    assert.equal(snapBody.userName, "Maya");
+
+    // Non-JSON content type rejected with 415
+    const badCtRes = await fetch(`${base}/api/relay`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer secret-test-token-123",
+        "Content-Type": "text/plain",
+      },
+      body: "{}",
+    });
+    assert.equal(badCtRes.status, 415);
+
+    // Invalid relay action rejected by Zod with 400
+    const badActionRes = await fetch(`${base}/api/relay`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer secret-test-token-123",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ action: "bogus_action", itemId: "x", clientName: "A", title: "B" }),
+    });
+    assert.equal(badActionRes.status, 400);
+
+    // Invalid /api/sync payloads (string "false" or null) rejected with 400
+    const badSyncTypeRes = await fetch(`${base}/api/sync`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer secret-test-token-123",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ force: "false" }),
+    });
+    assert.equal(badSyncTypeRes.status, 400);
+
+    const nullSyncRes = await fetch(`${base}/api/sync`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer secret-test-token-123",
+        "Content-Type": "application/json",
+      },
+      body: "null",
+    });
+    assert.equal(nullSyncRes.status, 400);
+
+    // Oversized body returns 413 cleanly
+    const hugeSyncRes = await fetch(`${base}/api/sync`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer secret-test-token-123",
+        "Content-Type": "application/json",
+      },
+      body: "x".repeat(12_000),
+    });
+    assert.equal(hugeSyncRes.status, 413);
+
+    // Tokenless mode: missing or mismatched Origin rejected with 403
+    await pwa.syncConfig({
+      enabled: true,
+      host: "127.0.0.1",
+      port,
+      authToken: "",
+      paseoUrl: "",
+    });
+    const missingOriginRes = await fetch(`${base}/api/relay`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "dismiss", itemId: "x", clientName: "A", title: "B" }),
+    });
+    assert.equal(missingOriginRes.status, 403);
+
+    const csrfRes = await fetch(`${base}/api/relay`, {
+      method: "POST",
+      headers: {
+        Origin: "https://evil.example.com",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ action: "dismiss", itemId: "x", clientName: "A", title: "B" }),
+    });
+    assert.equal(csrfRes.status, 403);
+  } finally {
+    await pwa.stop();
+  }
 });

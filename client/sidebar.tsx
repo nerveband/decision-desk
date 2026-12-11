@@ -109,9 +109,42 @@ export function DeskWorkspaceRowBadge({
   host,
   workspaceId,
 }: PluginWorkspaceRowBadgeItemProps) {
-  const { data } = useDeskSnapshot(host.id);
+  const { data, prefs } = useDeskSnapshot(host.id);
+  if (prefs.workspaceBadgeMode === "off" || prefs.sidebarBadgeMode === "off") return null;
+
   const badge = data?.workspaceBadges[workspaceId];
   if (!badge) return null;
+
+  if (prefs.workspaceBadgeMode === "actionable-only") {
+    if ((badge.overdue ?? 0) > 0) {
+      return (
+        <WorkspaceRowBadge
+          icon="Clock"
+          label={`${badge.overdue} overdue`}
+          tone="danger"
+        />
+      );
+    }
+    if ((badge.drafts ?? 0) > 0) {
+      return (
+        <WorkspaceRowBadge
+          icon="MailCheck"
+          label={badge.drafts === 1 ? "Draft ready" : `${badge.drafts} drafts`}
+          tone="info"
+        />
+      );
+    }
+    if ((badge.decisions ?? 0) > 0) {
+      return (
+        <WorkspaceRowBadge
+          icon="CircleAlert"
+          label={badge.decisions === 1 ? "Decision" : `${badge.decisions} decisions`}
+          tone="warning"
+        />
+      );
+    }
+    return null;
+  }
 
   if (badge.needsYou > 0) {
     return (
@@ -180,9 +213,9 @@ function SidebarAgentRow({
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        minHeight: 34,
+        minHeight: 40,
         paddingHorizontal: 12,
-        paddingVertical: 5,
+        paddingVertical: 6,
         borderRadius: 7,
         backgroundColor: active || pressed ? theme.colors.surface2 : "transparent",
       })}
@@ -246,9 +279,9 @@ function SidebarWorkspaceRow({
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        minHeight: 32,
+        minHeight: 40,
         paddingHorizontal: 12,
-        paddingVertical: 4,
+        paddingVertical: 6,
         borderRadius: 7,
         backgroundColor: active || pressed ? theme.colors.surface2 : "transparent",
       })}

@@ -1,6 +1,6 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type {
   DeskDeviceSettingsValues,
@@ -341,6 +341,7 @@ export function BentoGridView({
   onRetag: (target: RetagTarget) => void;
   onStartTask: (seed: StartTaskSeed) => void;
 }) {
+  const [visibleLimit, setVisibleLimit] = useState(36);
   const cols =
     containerWidth > 0 && containerWidth < 640
       ? 1
@@ -351,8 +352,9 @@ export function BentoGridView({
           : 4;
   const cardWidth = cols === 1 ? "100%" : cols === 2 ? "48.6%" : cols === 3 ? "32%" : "23.8%";
 
+  const displayedCount = Math.min(entries.length, visibleLimit);
   const groups = useMemo(() => {
-    const slice = entries.slice(0, 36);
+    const slice = entries.slice(0, visibleLimit);
     if (groupBy === "none") {
       return [{ key: "all", label: `All (${slice.length})`, slug: null as string | null, items: slice }];
     }
@@ -378,14 +380,17 @@ export function BentoGridView({
       }
     }
     return Array.from(map.values());
-  }, [entries, groupBy]);
+  }, [entries, groupBy, visibleLimit]);
 
   return (
     <View style={{ gap: 16 }}>
       {/* Grid grouping bar */}
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>
-          {entries.length} cards · Tap to inspect, right-click or long-press for actions
+          {displayedCount < entries.length
+            ? `Showing ${displayedCount} of ${entries.length} cards`
+            : `${entries.length} cards`}{" "}
+          · Tap to inspect, right-click or long-press for actions
         </Text>
         <View style={{ flexDirection: "row", gap: 6 }}>
           {(
@@ -498,6 +503,30 @@ export function BentoGridView({
           </View>
         ))
       )}
+
+      {displayedCount < entries.length ? (
+        <View style={{ alignItems: "center", paddingTop: 4 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Show more cards in grid"
+            onPress={() => setVisibleLimit((n) => n + 36)}
+            style={({ pressed }) => ({
+              minHeight: 44,
+              paddingHorizontal: 18,
+              borderRadius: 10,
+              backgroundColor: theme.colors.surface1,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+              justifyContent: "center",
+              opacity: pressed ? 0.78 : 1,
+            })}
+          >
+            <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>
+              Show more ({entries.length - displayedCount} remaining)
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }

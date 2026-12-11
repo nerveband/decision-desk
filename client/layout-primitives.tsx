@@ -178,10 +178,19 @@ export function ThreadChatModal({
 
   if (!target) return null;
 
+  const hiddenChatA11y = isMinimized
+    ? ({
+        "aria-hidden": true,
+        inert: true,
+        importantForAccessibility: "no-hide-descendants",
+      } as Record<string, unknown>)
+    : {};
+
   return (
     <>
-      {/* Soft light scrim + wide floating panel (hidden via zero-size mount when minimized to preserve draft/scroll) */}
+      {/* Soft light scrim + wide floating panel (hidden & inert when minimized to preserve draft/scroll) */}
       <View
+        {...hiddenChatA11y}
         pointerEvents={isMinimized ? "none" : "box-none"}
         style={
           isMinimized
@@ -307,14 +316,16 @@ export function ThreadChatModal({
                 accessibilityLabel="Minimize chat to corner pill"
                 onPress={() => setMinimized(true)}
                 style={{
-                  minHeight: 34,
-                  paddingHorizontal: 10,
+                  minHeight: layout.compact ? 44 : 36,
+                  minWidth: layout.compact ? 44 : undefined,
+                  paddingHorizontal: layout.compact ? 12 : 10,
                   borderRadius: 9,
                   backgroundColor: theme.colors.surface2,
                   borderWidth: 1,
                   borderColor: theme.colors.border,
                   flexDirection: "row",
                   alignItems: "center",
+                  justifyContent: "center",
                   gap: 5,
                 }}
               >
@@ -339,14 +350,16 @@ export function ThreadChatModal({
                     });
                   }}
                   style={{
-                    minHeight: 34,
-                    paddingHorizontal: 10,
+                    minHeight: layout.compact ? 44 : 36,
+                    minWidth: layout.compact ? 44 : undefined,
+                    paddingHorizontal: layout.compact ? 12 : 10,
                     borderRadius: 9,
                     backgroundColor: theme.colors.surface2,
                     borderWidth: 1,
                     borderColor: theme.colors.border,
                     flexDirection: "row",
                     alignItems: "center",
+                    justifyContent: "center",
                     gap: 5,
                   }}
                 >
@@ -364,8 +377,8 @@ export function ThreadChatModal({
                 accessibilityLabel="Close floating chat"
                 onPress={onClose}
                 style={{
-                  width: 34,
-                  height: 34,
+                  width: layout.compact ? 44 : 36,
+                  height: layout.compact ? 44 : 36,
                   borderRadius: 9,
                   backgroundColor: theme.colors.surface2,
                   borderWidth: 1,
@@ -408,15 +421,15 @@ export function ThreadChatModal({
           style={{
             position: "absolute",
             right: layout.compact ? 12 : 22,
-            bottom: layout.compact ? 82 : 20,
+            bottom: layout.compact ? 94 : 20,
             zIndex: 85,
             maxWidth: layout.compact ? 320 : 400,
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
-            paddingLeft: 12,
-            paddingRight: 8,
-            paddingVertical: 8,
+            paddingLeft: 14,
+            paddingRight: 6,
+            paddingVertical: 6,
             borderRadius: 999,
             backgroundColor: theme.colors.surface0,
             borderWidth: 1,
@@ -431,7 +444,13 @@ export function ThreadChatModal({
             accessibilityRole="button"
             accessibilityLabel="Restore minimized chat"
             onPress={() => setMinimized(false)}
-            style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, minHeight: 32 }}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              flexShrink: 1,
+              minHeight: layout.compact ? 44 : 36,
+            }}
           >
             {isWorking ? (
               <WorkingPulseIndicator color={theme.colors.statusSuccess} size={15} />
@@ -451,15 +470,15 @@ export function ThreadChatModal({
             accessibilityLabel="Close minimized chat"
             onPress={onClose}
             style={{
-              width: 28,
-              height: 28,
+              width: layout.compact ? 44 : 36,
+              height: layout.compact ? 44 : 36,
               borderRadius: 999,
               backgroundColor: theme.colors.surface2,
               alignItems: "center",
               justifyContent: "center",
             }}
           >
-            <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
+            <Icon name="X" size={14} color={theme.colors.foregroundMuted} />
           </Pressable>
         </View>
       ) : null}
@@ -632,6 +651,8 @@ export function DockedChatColumn({
   width,
   theme,
   navigation,
+  suspendedByModal,
+  onDockBack,
   onPopOutModal,
   onSwitchInline,
 }: {
@@ -643,6 +664,8 @@ export function DockedChatColumn({
   width: number;
   theme: PluginHostProps["theme"];
   navigation: PluginScreenProps["navigation"];
+  suspendedByModal?: boolean;
+  onDockBack?: () => void;
   onPopOutModal: () => void;
   onSwitchInline: () => void;
 }) {
@@ -691,22 +714,22 @@ export function DockedChatColumn({
             </Text>
           </View>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {agentId ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Pop out chat into modal"
               onPress={onPopOutModal}
               style={{
-                width: 30,
-                height: 30,
-                borderRadius: 8,
+                width: 44,
+                height: 44,
+                borderRadius: 10,
                 alignItems: "center",
                 justifyContent: "center",
                 backgroundColor: theme.colors.surface1,
               }}
             >
-              <Icon name="Maximize2" size={13} color={theme.colors.foregroundMuted} />
+              <Icon name="Maximize2" size={14} color={theme.colors.foregroundMuted} />
             </Pressable>
           ) : null}
           <Pressable
@@ -714,20 +737,38 @@ export function DockedChatColumn({
             accessibilityLabel="Close docked chat column"
             onPress={onSwitchInline}
             style={{
-              width: 30,
-              height: 30,
-              borderRadius: 8,
+              width: 44,
+              height: 44,
+              borderRadius: 10,
               alignItems: "center",
               justifyContent: "center",
               backgroundColor: theme.colors.surface1,
             }}
           >
-            <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
+            <Icon name="X" size={14} color={theme.colors.foregroundMuted} />
           </Pressable>
         </View>
       </View>
 
-      {agentId && canEmbed ? (
+      {suspendedByModal ? (
+        <View style={{ flex: 1, padding: 20, justifyContent: "center", alignItems: "center", gap: 12 }}>
+          <Icon name="Maximize2" size={20} color={theme.colors.accent} />
+          <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600", textAlign: "center" }}>
+            Open in wide floating sheet
+          </Text>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 19, textAlign: "center" }}>
+            Docked chat pauses while this conversation is popped out so only one composer is active.
+          </Text>
+          {onDockBack ? (
+            <DeskButton
+              label="Dock back here"
+              icon="Minimize2"
+              theme={theme}
+              onPress={onDockBack}
+            />
+          ) : null}
+        </View>
+      ) : agentId && canEmbed ? (
         <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
           <AgentChat
             agentId={agentId}

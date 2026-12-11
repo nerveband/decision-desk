@@ -440,6 +440,31 @@ export function DecisionCard({
     }
   }
 
+  const useModalChat = Boolean(
+    onOpenChatModal &&
+      item.agentId &&
+      (prefs.chatPlacement === "modal" || chatDocked || prefs.chatPlacement === "column"),
+  );
+  const canShowInlineChat = !chatDocked && !useModalChat && canEmbedChat && Boolean(item.agentId);
+
+  function triggerSteer() {
+    if (!item.agentId) return;
+    if (useModalChat && onOpenChatModal && canEmbedChat) {
+      onOpenChatModal({
+        agentId: item.agentId,
+        title: item.title,
+        clientName: item.clientName,
+        fallbackStatus: item.agentStatus,
+      });
+      return;
+    }
+    if (canShowInlineChat) {
+      setChatMode("live");
+      return;
+    }
+    openThread();
+  }
+
   async function copyDraftOrSummary() {
     const text = item.draft || `${item.clientName}: ${item.refresher}`;
     try {
@@ -532,22 +557,29 @@ export function DecisionCard({
           <WorkingStatusBanner
             theme={theme}
             onSteer={
-              canEmbedChat && item.agentId
-                ? () => {
-                    if ((prefs.chatPlacement === "modal" || chatDocked) && onOpenChatModal) {
-                      onOpenChatModal({
-                        agentId: item.agentId!,
-                        title: item.title,
-                        clientName: item.clientName,
-                        fallbackStatus: item.agentStatus,
-                      });
-                    } else {
-                      setChatMode("live");
-                    }
-                  }
-                : undefined
+              item.agentId && (canEmbedChat || item.canOpenThread) ? triggerSteer : undefined
             }
           />
+        ) : null}
+
+        {/* When steering inline (no modal opener), show live chat immediately under the banner */}
+        {isWorkingLive && canShowInlineChat && chatMode === "live" && item.agentId ? (
+          <View
+            style={{
+              height: layout.compact ? 340 : 400,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: theme.colors.statusSuccess,
+              backgroundColor: theme.colors.surface0,
+              overflow: "hidden",
+            }}
+          >
+            <AgentChat
+              agentId={item.agentId}
+              hostId={hostId}
+              composer={{ controls: "none", placeholder: "Steer this running thread..." }}
+            />
+          </View>
         ) : null}
 
         {/* 1-line refresher */}
@@ -805,10 +837,10 @@ export function DecisionCard({
           {canEmbedChat ? (
             <DeskButton
               label={
-                prefs.chatPlacement === "modal" || chatDocked
+                useModalChat
                   ? isWorkingLive
-                    ? "Steer in chat modal"
-                    : "Chat modal"
+                    ? "Steer in chat"
+                    : "Open chat"
                   : chatMode === "live"
                     ? "Hide chat"
                     : isWorkingLive
@@ -819,7 +851,7 @@ export function DecisionCard({
               primary={isWorkingLive && chatMode !== "live" && !chatDocked}
               theme={theme}
               onPress={() => {
-                if ((prefs.chatPlacement === "modal" || chatDocked) && onOpenChatModal && item.agentId) {
+                if (useModalChat && onOpenChatModal && item.agentId) {
                   onOpenChatModal({
                     agentId: item.agentId,
                     title: item.title,
@@ -913,8 +945,11 @@ export function DecisionCard({
           </View>
         ) : null}
 
-        {/* Embedded Paseo AgentChat (inline mode only; skipped when docked in 3rd column or using modal) */}
-        {!chatDocked && prefs.chatPlacement === "inline" && chatMode !== "closed" && canEmbedChat && item.agentId ? (
+        {/* Embedded Paseo AgentChat (inline mode; skipped when already mounted under working banner) */}
+        {canShowInlineChat &&
+        chatMode !== "closed" &&
+        !(isWorkingLive && chatMode === "live") &&
+        item.agentId ? (
           <View style={{ gap: 6 }}>
             <View
               style={{

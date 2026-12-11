@@ -1,4 +1,4 @@
-import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { useRpc, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import {
   SettingsAction,
   SettingsCard,
@@ -10,11 +10,12 @@ import {
   Shortcut,
   useToast,
 } from "@getpaseo/plugin/client/ui";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import {
   deskDeviceSettings,
   deskHostSettings,
+  deskPwaStatusRpc,
   type DeskDeviceSettingsValues,
   type DeskHostSettingsValues,
 } from "../shared/contracts";
@@ -96,6 +97,28 @@ export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
               { label: "Off (hide counters)", value: "off" },
             ]}
             onValueChange={(sidebarBadgeMode) => void patch({ sidebarBadgeMode })}
+          />
+          <SettingsSelect
+            label="Workspace row badges in sidebar"
+            hint="Avoid sidebar noise by showing badges only for ready drafts and overdue deadlines, or turn them off."
+            value={settings.values.workspaceBadgeMode}
+            options={[
+              { label: "Drafts, decisions & overdue only", value: "actionable-only" },
+              { label: "Off (cleanest sidebar)", value: "off" },
+              { label: "All counts (needs you / inbox / waiting)", value: "all" },
+            ]}
+            onValueChange={(workspaceBadgeMode) => void patch({ workspaceBadgeMode })}
+          />
+          <SettingsSelect
+            label="In-chat Decision Desk banner"
+            hint="Keep regular chats clean: show the footer only when a draft or decision is waiting for approval."
+            value={settings.values.chatFooterMode}
+            options={[
+              { label: "Actionable drafts & decisions only", value: "actionable-only" },
+              { label: "Off", value: "off" },
+              { label: "All linked threads", value: "all" },
+            ]}
+            onValueChange={(chatFooterMode) => void patch({ chatFooterMode })}
           />
           <SettingsSwitch
             label="Wide floating chat sheet"
@@ -362,6 +385,160 @@ export function DeskSourcesSettingsScreen({ theme }: PluginSurfaceProps) {
             actionLabel={settings.saving ? "Saving..." : "Save"}
             disabled={settings.saving}
             onPress={() => void handleSave()}
+          />
+        </SettingsCard>
+      </SettingsSection>
+    </View>
+  );
+}
+
+export function DeskPwaSettingsScreen({ theme }: PluginSurfaceProps) {
+  const settings = useSettings(deskHostSettings);
+  const fetchPwaStatus = useRpc(deskPwaStatusRpc);
+  const toast = useToast();
+  const [draft, setDraft] = useState<Partial<DeskHostSettingsValues>>({});
+  const [revealToken, setRevealToken] = useState(false);
+  const [liveStatus, setLiveStatus] = useState<{
+    running: boolean;
+    url: string | null;
+    authRequired: boolean;
+    warning: string | null;
+    error: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetchPwaStatus({})
+      .then((res) => {
+        if (active) setLiveStatus(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [fetchPwaStatus]);
+
+  if (settings.status === "loading") {
+    return <Text style={{ color: theme.colors.foregroundMuted }}>Loading PWA settings...</Text>;
+  }
+  if (settings.status !== "ready") {
+    return (
+      <SettingsSection title="PWA Companion">
+        <SettingsCard>
+          <SettingsRow label="Status" error={settings.error} />
+        </SettingsCard>
+      </SettingsSection>
+    );
+  }
+
+  const values: DeskHostSettingsValues = { ...settings.values, ...draft };
+
+  async function savePwa(next: DeskHostSettingsValues) {
+    if (settings.status !== "ready") return;
+    const ok = await settings.save(next, settings.revision);
+    if (!ok) {
+      toast.error(settings.saveError ?? "Could not save PWA settings.");
+      return;
+    }
+    setDraft({});
+    try {
+      const updated = await fetchPwaStatus({ sync: true });
+      setLiveStatus(updated);
+      toast.show(
+        updated.running && updated.url
+          ? `PWA companion running at ${updated.url}`
+          : "Saved PWA settings",
+        { variant: "success" },
+      );
+    } catch {
+      toast.show("Saved PWA settings", { variant: "success" });
+    }
+  }
+
+  return (
+    <View style={{ gap: 16 }}>
+      <SettingsSection title="Option 1: Paseo built-in PWA (always ready)">
+        <SettingsCard>
+          <SettingsRow
+            label="Install Paseo on iOS, Android, or Desktop"
+            hint="Paseo Web already ships a full PWA manifest. Open your Paseo URL in Safari or Chrome and tap Add to Home Screen / Install App to use Decision Desk with safe-area padding and offline snapshot caching."
+          />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title="Option 2: Standalone Decision Desk PWA (opt-in)">
+        <SettingsCard>
+          <SettingsSwitch
+            label="Enable standalone Decision Desk PWA server"
+            hint="Serves a lightweight, installable Decision Desk web app with its own icon, manifest, and Service Worker offline cache. Off by default."
+            value={values.pwaEnabled}
+            onValueChange={(pwaEnabled) => void savePwa({ ...values, pwaEnabled })}
+          />
+          <SettingsRow
+            label="Companion status"
+            hint={
+              liveStatus?.error
+                ? `Error: ${liveStatus.error}`
+                : liveStatus?.warning
+                  ? liveStatus.warning
+                  : liveStatus?.running && liveStatus.url
+                    ? `Running at ${liveStatus.url}${liveStatus.authRequired ? " (token protected)" : " (localhost only)"}. For HTTPS on iOS/Android, proxy via tailscale serve.`
+                    : values.pwaEnabled
+                      ? "Starting companion server..."
+                      : "Stopped (opt-in disabled)"
+            }
+          />
+          <SettingsInput
+            label="Bind host"
+            hint="Direct HTTP is restricted to loopback (127.0.0.1) so credentials never travel in cleartext. Expose remotely over HTTPS via tailscale serve."
+            initialValue={values.pwaHost}
+            placeholder="127.0.0.1"
+            onChangeText={(pwaHost) => setDraft((d) => ({ ...d, pwaHost }))}
+          />
+          <SettingsInput
+            label="Port"
+            hint="Default 6777 (valid range 1024 to 65535)."
+            initialValue={String(values.pwaPort)}
+            placeholder="6777"
+            onChangeText={(raw) => {
+              const n = Number(raw);
+              if (Number.isInteger(n) && n >= 1024 && n <= 65535) {
+                setDraft((d) => ({ ...d, pwaPort: n }));
+              }
+            }}
+          />
+          <SettingsInput
+            label="Access token (optional on localhost, recommended behind HTTPS proxy)"
+            hint="Protects the standalone PWA with an HttpOnly session cookie login gate when set."
+            initialValue={values.pwaAuthToken}
+            placeholder="Leave empty for localhost-only"
+            secureTextEntry={!revealToken}
+            onChangeText={(pwaAuthToken) => setDraft((d) => ({ ...d, pwaAuthToken }))}
+          />
+          <SettingsSwitch
+            label="Reveal access token while editing"
+            value={revealToken}
+            onValueChange={setRevealToken}
+          />
+          <SettingsInput
+            label="Public HTTPS origin (optional, for reverse proxy / Tailscale Serve)"
+            hint="If exposing the PWA through HTTPS (e.g. https://desk.your-host.ts.net), enter its origin here for Host validation and Secure cookies."
+            initialValue={values.pwaPublicOrigin}
+            placeholder="https://desk.your-host.ts.net"
+            onChangeText={(pwaPublicOrigin) => setDraft((d) => ({ ...d, pwaPublicOrigin }))}
+          />
+          <SettingsInput
+            label="Paseo Web URL (optional)"
+            hint="Adds an Open Paseo link button in the standalone PWA header."
+            initialValue={values.pwaPaseoUrl}
+            placeholder="https://your-host.ts.net/"
+            onChangeText={(pwaPaseoUrl) => setDraft((d) => ({ ...d, pwaPaseoUrl }))}
+          />
+          <SettingsAction
+            label="Apply PWA companion settings"
+            actionLabel={settings.saving ? "Saving..." : "Apply"}
+            disabled={settings.saving}
+            onPress={() => void savePwa(values)}
           />
         </SettingsCard>
       </SettingsSection>

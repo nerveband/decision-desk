@@ -23,6 +23,7 @@ import {
   type RelayPayload,
 } from "./data";
 import { InboxMessageCard, InboxQueueRow } from "./inbox-components";
+import { ThreadChatModal, type ChatModalTarget } from "./layout-primitives";
 import {
   ArchiveEmailModal,
   RetagClientModal,
@@ -61,6 +62,13 @@ export function ClientSpaceScreen({
   const [archiveTarget, setArchiveTarget] = useState<DeskItem | null>(null);
   const [archiving, setArchiving] = useState(false);
   const [wakingId, setWakingId] = useState<string | null>(null);
+  const [chatModalTarget, setChatModalTarget] = useState<ChatModalTarget | null>(null);
+  const [chatMinimized, setChatMinimized] = useState(false);
+
+  const openFloatingChat = (target: ChatModalTarget) => {
+    setChatModalTarget(target);
+    setChatMinimized(false);
+  };
 
   const client = useMemo(
     () => data?.clients.find((c) => c.slug === slug) ?? null,
@@ -448,6 +456,7 @@ export function ClientSpaceScreen({
                     onRelay={setRelayTarget}
                     onArchiveEmail={setArchiveEmailTarget}
                     onRetag={setRetagTarget}
+                    onOpenChatModal={openFloatingChat}
                   />
                 </View>
               ) : null}
@@ -495,6 +504,7 @@ export function ClientSpaceScreen({
                   onRetag={setRetagTarget}
                   onWake={handleWake}
                   onRequestArchive={setArchiveTarget}
+                  onOpenChatModal={openFloatingChat}
                   waking={wakingId === selectedItem.id}
                 />
               </View>
@@ -537,6 +547,7 @@ export function ClientSpaceScreen({
                   onRetag={setRetagTarget}
                   onWake={handleWake}
                   onRequestArchive={setArchiveTarget}
+                  onOpenChatModal={openFloatingChat}
                   waking={wakingId === selectedItem.id}
                 />
               </View>
@@ -554,7 +565,7 @@ export function ClientSpaceScreen({
             bottom: 0,
             paddingHorizontal: 14,
             paddingTop: 10,
-            paddingBottom: 14,
+            paddingBottom: 22,
             backgroundColor: theme.colors.surface1,
             borderTopWidth: 1,
             borderColor: theme.colors.border,
@@ -662,6 +673,21 @@ export function ClientSpaceScreen({
         sending={relaying}
         onClose={() => setStartSeed(null)}
         onSubmit={handleRelaySend}
+      />
+
+      <ThreadChatModal
+        target={chatModalTarget}
+        hostId={host.id}
+        theme={theme}
+        layout={layout}
+        navigation={navigation}
+        wide={prefs.chatModalWide}
+        minimized={chatMinimized}
+        onMinimizedChange={setChatMinimized}
+        onClose={() => {
+          setChatModalTarget(null);
+          setChatMinimized(false);
+        }}
       />
 
       <ArchiveConfirmModal

@@ -323,22 +323,57 @@ export function InboxMessageCard({
           <WorkingStatusBanner
             theme={theme}
             onSteer={
-              canEmbedChat && message.linkedAgentId
+              message.linkedAgentId && (canEmbedChat || navigation?.openAgent)
                 ? () => {
-                    if ((prefs.chatPlacement === "modal" || chatDocked) && onOpenChatModal) {
+                    const useModal = Boolean(
+                      onOpenChatModal &&
+                        (prefs.chatPlacement === "modal" ||
+                          chatDocked ||
+                          prefs.chatPlacement === "column"),
+                    );
+                    if (useModal && onOpenChatModal && canEmbedChat) {
                       onOpenChatModal({
                         agentId: message.linkedAgentId!,
                         title: message.subject,
                         clientName: message.clientName,
                         fallbackStatus: null,
                       });
-                    } else {
+                    } else if (canEmbedChat && !chatDocked) {
                       setChatOpen(true);
+                    } else {
+                      openLinkedAgent();
                     }
                   }
                 : undefined
             }
           />
+        ) : null}
+
+        {isWorkingLive &&
+        !chatDocked &&
+        !(
+          onOpenChatModal &&
+          (prefs.chatPlacement === "modal" || prefs.chatPlacement === "column")
+        ) &&
+        chatOpen &&
+        canEmbedChat &&
+        message.linkedAgentId ? (
+          <View
+            style={{
+              height: layout.compact ? 320 : 380,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: theme.colors.statusSuccess,
+              backgroundColor: theme.colors.surface0,
+              overflow: "hidden",
+            }}
+          >
+            <AgentChat
+              agentId={message.linkedAgentId}
+              hostId={hostId}
+              composer={{ controls: "none", placeholder: "Steer linked thread..." }}
+            />
+          </View>
         ) : null}
 
         {message.attachments.length > 0 ? (
@@ -571,10 +606,10 @@ export function InboxMessageCard({
           {canEmbedChat ? (
             <DeskButton
               label={
-                prefs.chatPlacement === "modal" || chatDocked
+                onOpenChatModal && (prefs.chatPlacement === "modal" || chatDocked || prefs.chatPlacement === "column")
                   ? isWorkingLive
-                    ? "Steer in chat modal"
-                    : "Chat modal"
+                    ? "Steer in chat"
+                    : "Open chat"
                   : chatOpen
                     ? "Hide live chat"
                     : isWorkingLive
@@ -585,7 +620,11 @@ export function InboxMessageCard({
               primary={isWorkingLive && !chatOpen && !chatDocked}
               theme={theme}
               onPress={() => {
-                if ((prefs.chatPlacement === "modal" || chatDocked) && onOpenChatModal && message.linkedAgentId) {
+                if (
+                  onOpenChatModal &&
+                  message.linkedAgentId &&
+                  (prefs.chatPlacement === "modal" || chatDocked || prefs.chatPlacement === "column")
+                ) {
                   onOpenChatModal({
                     agentId: message.linkedAgentId,
                     title: message.subject,
@@ -620,7 +659,12 @@ export function InboxMessageCard({
           />
         </View>
 
-        {!chatDocked && prefs.chatPlacement === "inline" && chatOpen && canEmbedChat && message.linkedAgentId ? (
+        {!chatDocked &&
+        !(onOpenChatModal && (prefs.chatPlacement === "modal" || prefs.chatPlacement === "column")) &&
+        !isWorkingLive &&
+        chatOpen &&
+        canEmbedChat &&
+        message.linkedAgentId ? (
           <View
             style={{
               height: layout.compact ? 340 : 400,

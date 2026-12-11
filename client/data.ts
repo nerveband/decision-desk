@@ -34,6 +34,8 @@ export const DEFAULT_DEVICE_PREFS: DeskDeviceSettingsValues = {
   gridGroupBy: "client",
   showMediumSidebar: false,
   sidebarBadgeMode: "needs-you",
+  workspaceBadgeMode: "actionable-only",
+  chatFooterMode: "actionable-only",
   showInboxSidebarRow: false,
   showThreadTags: true,
   showRefresher: true,
@@ -128,13 +130,15 @@ export function useDeskSnapshot(hostId: string) {
     gcTime: 1000 * 60 * 60 * 24,
     refetchInterval: 20_000,
     retry: 1,
-    placeholderData: (prev) => prev,
+    placeholderData: (prev, prevQuery) =>
+      prevQuery?.queryKey?.[1] === hostId ? prev : undefined,
   });
 
   return {
     ...query,
     prefs,
-    isStaleOffline: Boolean(query.data && query.isError),
+    isStaleOffline: Boolean(query.data && (query.isError || query.data.stale)),
+    staleReason: query.data?.staleReason ?? (query.isError ? "Reconnecting to Paseo host..." : null),
     refresh: () => queryClient.invalidateQueries({ queryKey: ["decision-desk-snapshot", hostId] }),
   };
 }
@@ -210,6 +214,8 @@ export function useDeskActions() {
     saveLayoutAs?: string;
     loadLayoutId?: string;
     deleteLayoutId?: string;
+    expectedLayoutId?: string | null;
+    expectedRevision?: number;
   }) {
     return canvasRpc(input);
   }
