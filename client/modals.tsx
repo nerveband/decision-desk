@@ -43,27 +43,27 @@ export function ArchiveEmailModal({
   onClose: () => void;
   onSubmit: (payload: RelayPayload) => Promise<void>;
 }) {
-  const [disposition, setDisposition] = useState<ArchiveDisposition>("done");
+  const [disposition, setDisposition] = useState<ArchiveDisposition>("waiting");
   const [note, setNote] = useState("");
 
   useEffect(() => {
     if (!target) return;
-    setDisposition("done");
+    setDisposition("waiting");
     setNote("");
   }, [target]);
 
   const choices: { id: ArchiveDisposition; title: string; hint: string; icon: string }[] = [
     {
-      id: "done",
-      title: "Done & archive email",
-      hint: "Unstars Gmail, removes INBOX & agent labels, and archives the linked worker.",
-      icon: "CheckCircle2",
+      id: "waiting",
+      title: "Archive & track reply (Waiting)",
+      hint: "Archives Gmail out of inbox + archives Paseo agent, and keeps 3-day follow-up tracking active.",
+      icon: "Clock",
     },
     {
-      id: "waiting",
-      title: "Archive & mark waiting on reply",
-      hint: "Archives out of Gmail inbox and sets state to waiting on client.",
-      icon: "Clock",
+      id: "done",
+      title: "Archive & close (Done)",
+      hint: "Archives Gmail + Paseo agent and stops follow-up reminders (new replies still return to Inbox).",
+      icon: "CheckCircle2",
     },
     {
       id: "dismiss",

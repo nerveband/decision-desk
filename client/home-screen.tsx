@@ -4,7 +4,7 @@ import {
   type PluginScreenProps,
 } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { DeskItem, DeskSection, InboxChannel, InboxMessage } from "../shared/contracts";
 import {
@@ -230,6 +230,15 @@ export function DeskHomeScreen({
   const [relaying, setRelaying] = useState(false);
   const [retagging, setRetagging] = useState(false);
   const [handedOff, setHandedOff] = useState<Record<string, string>>({});
+  const [clearedKeys, setClearedKeys] = useState<Record<string, true>>({});
+  const [showHandled, setShowHandled] = useState(false);
+  const refreshTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const t of refreshTimersRef.current) clearTimeout(t);
+    };
+  }, []);
 
   const [startSeed, setStartSeed] = useState<StartTaskSeed | null>(null);
   const [bossChatOpen, setBossChatOpen] = useState(false);
@@ -257,8 +266,26 @@ export function DeskHomeScreen({
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
+  const isItemCleared = (i: DeskItem): boolean => {
+    if (showHandled) return false;
+    return Boolean(
+      clearedKeys[i.id.toLowerCase()] ||
+        (i.sourceThreadId && clearedKeys[i.sourceThreadId.toLowerCase()]) ||
+        (i.draftId && clearedKeys[i.draftId.toLowerCase()]),
+    );
+  };
+
+  const isInboxCleared = (m: InboxMessage): boolean => {
+    if (showHandled) return false;
+    return Boolean(
+      clearedKeys[m.id.toLowerCase()] ||
+        (m.threadId && clearedKeys[m.threadId.toLowerCase()]) ||
+        (m.draft?.id && clearedKeys[m.draft.id.toLowerCase()]),
+    );
+  };
+
   const filteredItems = useMemo(() => {
-    const items = data?.items ?? [];
+    const items = (data?.items ?? []).filter((i) => !isItemCleared(i));
     const byClient =
       clientFilter === "all" ? items : items.filter((i) => i.clientSlug === clientFilter);
     const bySection = (() => {
@@ -278,10 +305,10 @@ export function DeskHomeScreen({
     return normalizedQuery
       ? bySection.filter((i) => itemMatchesQuery(i, normalizedQuery))
       : bySection;
-  }, [data, section, clientFilter, normalizedQuery]);
+  }, [data, section, clientFilter, normalizedQuery, clearedKeys, showHandled]);
 
   const filteredInbox = useMemo(() => {
-    const all = data?.inboxMessages ?? [];
+    const all = (data?.inboxMessages ?? []).filter((m) => !isInboxCleared(m));
     return all.filter((m) => {
       if (clientFilter !== "all" && m.clientSlug !== clientFilter) return false;
       if (!showFyi && m.bucket === "fyi" && !m.draft) return false;
@@ -292,17 +319,19 @@ export function DeskHomeScreen({
       if (normalizedQuery && !inboxMatchesQuery(m, normalizedQuery)) return false;
       return true;
     });
-  }, [data, clientFilter, showFyi, inboxChannelFilter, normalizedQuery]);
+  }, [data, clientFilter, showFyi, inboxChannelFilter, normalizedQuery, clearedKeys, showHandled]);
 
   const filteredCalendar = useMemo(() => {
-    const all = data?.calendarProposals ?? [];
+    const all = (data?.calendarProposals ?? []).filter(
+      (c) => showHandled || !clearedKeys[c.id.toLowerCase()],
+    );
     return all.filter((c) => {
       if (clientFilter !== "all" && c.clientSlug !== clientFilter) return false;
       if (!normalizedQuery) return true;
       const hay = [c.summary, c.clientName, c.who, c.proposedTime].filter(Boolean).join(" ").toLowerCase();
       return hay.includes(normalizedQuery);
     });
-  }, [data, clientFilter, normalizedQuery]);
+  }, [data, clientFilter, normalizedQuery, clearedKeys, showHandled]);
 
   const filteredBriefs = useMemo(() => {
     const all = data?.briefs ?? [];
@@ -387,9 +416,9 @@ export function DeskHomeScreen({
         payload.action === "archive_email"
           ? "Email archive · relayed"
           : payload.action === "approve_close"
-            ? "Sent & archived · relayed"
+            ? "Sent & closed · relayed"
             : payload.action === "approve_wait"
-              ? "Sent & waiting · relayed"
+              ? "Sent, archived & tracking reply"
               : payload.action === "approve"
                 ? "Approved · relayed"
                 : payload.action === "edit"
@@ -400,11 +429,39 @@ export function DeskHomeScreen({
                       ? "Draft requested"
                       : "Dismissed · relayed";
       setHandedOff((prev) => ({ ...prev, [payload.itemId]: badgeText }));
+
+      // Optimistically clear handled items from active queues right away
+      const clearsQueue =
+        payload.action === "approve_close" ||
+        payload.action === "approve_wait" ||
+        payload.action === "approve" ||
+        payload.action === "archive_email" ||
+        payload.action === "dismiss";
+      if (clearsQueue) {
+        const nextCleared: Record<string, true> = {};
+        for (const k of [payload.itemId, payload.threadId, payload.draftId]) {
+          if (k && k.trim()) nextCleared[k.trim().toLowerCase()] = true;
+        }
+        setClearedKeys((prev) => ({ ...prev, ...nextCleared }));
+      }
+
       setRelayTarget(null);
       setArchiveEmailTarget(null);
       setStartSeed(null);
-      toast.show(`Sent to ${res.orchestratorName ?? "orchestrator"}`, { variant: "success" });
+      toast.show(
+        clearsQueue
+          ? `Sent to ${res.orchestratorName ?? "orchestrator"} · cleared from queue`
+          : `Sent to ${res.orchestratorName ?? "orchestrator"}`,
+        { variant: "success" },
+      );
       await refresh();
+      // Catch up after orchestrator finishes send-and-archive + feed prune
+      for (const delay of [4000, 12000]) {
+        const t = setTimeout(() => {
+          void refresh();
+        }, delay);
+        refreshTimersRef.current.push(t);
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to relay decision.");
     } finally {
@@ -501,9 +558,17 @@ export function DeskHomeScreen({
   const isWide = !isMobile && (containerWidth === 0 || containerWidth >= 1020);
   const isMedium = !isMobile && !isWide;
 
+  const handledCount = Object.keys(handedOff).length;
+  const liveNeedsCount = (data?.items ?? []).filter(
+    (i) => i.bucket === "needs-you" && !isItemCleared(i),
+  ).length;
+  const liveInboxCount = (data?.inboxMessages ?? []).filter(
+    (m) => (m.bucket !== "fyi" || Boolean(m.draft)) && !isInboxCleared(m),
+  ).length;
+
   const sectionPills: { id: DeskSection; label: string; count: number }[] = [
-    { id: "needs-you", label: "Needs you", count: data?.counts.needsYou ?? 0 },
-    { id: "inbox", label: "Inbox", count: data?.counts.inboxActionable ?? 0 },
+    { id: "needs-you", label: "Needs you", count: data ? liveNeedsCount : 0 },
+    { id: "inbox", label: "Inbox", count: data ? liveInboxCount : 0 },
     { id: "working", label: "Working", count: data?.counts.working ?? 0 },
     {
       id: "waiting",
@@ -879,6 +944,31 @@ export function DeskHomeScreen({
                 </Text>
               ) : null}
             </Pressable>
+
+            {handledCount > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={showHandled ? "Hide handled items" : "Show handled items"}
+                onPress={() => setShowHandled((v) => !v)}
+                style={({ pressed }) => ({
+                  minHeight: 44,
+                  paddingHorizontal: 11,
+                  borderRadius: 11,
+                  borderWidth: 1,
+                  borderColor: showHandled ? theme.colors.accent : theme.colors.border,
+                  backgroundColor: showHandled ? theme.colors.surface2 : theme.colors.surface1,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                  opacity: pressed ? 0.8 : 1,
+                })}
+              >
+                <Icon name="CheckCircle2" size={14} color={theme.colors.statusSuccess} />
+                <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "500" }}>
+                  {showHandled ? "Hide handled" : `${handledCount} handled`}
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         </View>
 
@@ -1549,7 +1639,7 @@ export function DeskHomeScreen({
             theme={theme}
             onPress={() =>
               setRelayTarget({
-                action: selectedItem.draft ? "approve_close" : "approve",
+                action: selectedItem.draft ? "approve_wait" : "approve",
                 itemId: selectedItem.id,
                 clientName: selectedItem.clientName,
                 clientSlug: selectedItem.clientSlug,
@@ -1636,7 +1726,7 @@ export function DeskHomeScreen({
               theme={theme}
               onPress={() =>
                 setRelayTarget({
-                  action: "approve_close",
+                  action: "approve_wait",
                   itemId: selectedInbox.id,
                   clientName: selectedInbox.clientName,
                   clientSlug: selectedInbox.clientSlug,

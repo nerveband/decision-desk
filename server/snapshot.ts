@@ -277,9 +277,14 @@ export function createDeskHandlers(
         fetchLivePaseo(ctx.paseo),
       ]);
 
-      const primaryInbox = inboxFile.ok ? parseInboxFeedJson(inboxFile.text) : [];
-      const triageInbox = triageFile.ok ? parseGmailTriageLogJson(triageFile.text) : [];
-      const mergedInbox = mergeInboxFeeds(primaryInbox, triageInbox);
+      // Use live inbox-feed.json as authoritative when present; fall back to append-only
+      // gmail-triage-log.json only when inbox-feed.json is not configured/available so
+      // archived Gmail threads are never resurrected from historical triage logs.
+      const mergedInbox = inboxFile.ok
+        ? parseInboxFeedJson(inboxFile.text)
+        : triageFile.ok
+          ? parseGmailTriageLogJson(triageFile.text)
+          : [];
 
       const snapshot = buildDeskSnapshot({
         config,

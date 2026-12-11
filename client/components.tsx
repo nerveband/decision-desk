@@ -716,7 +716,7 @@ export function DecisionCard({
                 icon="Check"
                 primary
                 theme={theme}
-                onPress={() => onRelay(makeTarget(item.draft ? "approve_close" : "approve"))}
+                onPress={() => onRelay(makeTarget(item.draft ? "approve_wait" : "approve"))}
               />
             )}
 
@@ -1251,10 +1251,10 @@ export function RelaySheetModal({
 
     const head = `${headerParts.join(" | ")}\nItem: ${t.title}`;
     if (action === "approve_close") {
-      return `${head}\nInstruction: Approved. Send the staged draft via the standard approval flow, close thread, and archive worker.`;
+      return `${head}\nInstruction: Approved. Send the staged draft, archive Gmail thread and worker agent, and close without follow-up tracking.`;
     }
     if (action === "approve_wait") {
-      return `${head}\nInstruction: Approved. Send the staged draft via the standard approval flow and mark waiting on reply.`;
+      return `${head}\nInstruction: Approved. Send the staged draft, archive Gmail thread and worker agent, and mark waiting on reply so 3-day follow-up stays tracked.`;
     }
     if (action === "approve") {
       return `${head}\nInstruction: Approved. Proceed through the standard approval flow.`;
@@ -1307,65 +1307,61 @@ export function RelaySheetModal({
             </Text>
 
             {isApproveMode && target.hasDraft ? (
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Send and archive"
-                  onPress={() => {
-                    setSelectedAction("approve_close");
-                    setMessageText(buildMessage(target, "approve_close"));
-                  }}
-                  style={{
-                    minHeight: 44,
-                    paddingHorizontal: 14,
-                    borderRadius: 10,
-                    justifyContent: "center",
-                    backgroundColor:
-                      selectedAction === "approve_close" ? theme.colors.accent : theme.colors.surface2,
-                    borderWidth: 1,
-                    borderColor:
-                      selectedAction === "approve_close" ? theme.colors.accent : theme.colors.border,
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: selectedAction === "approve_close" ? "#FFFFFF" : theme.colors.foreground,
-                      fontSize: 14,
-                      fontWeight: "600",
-                    }}
-                  >
-                    Send &amp; archive
-                  </Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Send and wait on reply"
-                  onPress={() => {
-                    setSelectedAction("approve_wait");
-                    setMessageText(buildMessage(target, "approve_wait"));
-                  }}
-                  style={{
-                    minHeight: 44,
-                    paddingHorizontal: 14,
-                    borderRadius: 10,
-                    justifyContent: "center",
-                    backgroundColor:
-                      selectedAction === "approve_wait" ? theme.colors.accent : theme.colors.surface2,
-                    borderWidth: 1,
-                    borderColor:
-                      selectedAction === "approve_wait" ? theme.colors.accent : theme.colors.border,
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: selectedAction === "approve_wait" ? "#FFFFFF" : theme.colors.foreground,
-                      fontSize: 14,
-                      fontWeight: "600",
-                    }}
-                  >
-                    Send &amp; wait on reply
-                  </Text>
-                </Pressable>
+              <View style={{ gap: 8 }}>
+                {(
+                  [
+                    {
+                      id: "approve_wait" as const,
+                      title: "Send, archive & track reply",
+                      hint: "Sends draft, archives Gmail thread + Paseo agent, and keeps it in Waiting for 3-day follow-up.",
+                      icon: "Clock",
+                    },
+                    {
+                      id: "approve_close" as const,
+                      title: "Send & close (no follow-up)",
+                      hint: "Sends draft, archives Gmail thread + Paseo agent, no follow-up reminder (new replies still return to Inbox).",
+                      icon: "CheckCircle2",
+                    },
+                  ] as const
+                ).map((choice) => {
+                  const active = selectedAction === choice.id;
+                  return (
+                    <Pressable
+                      key={choice.id}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={choice.title}
+                      onPress={() => {
+                        setSelectedAction(choice.id);
+                        setMessageText(buildMessage(target, choice.id));
+                      }}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "flex-start",
+                        gap: 10,
+                        padding: 12,
+                        borderRadius: 12,
+                        backgroundColor: active ? theme.colors.surface2 : theme.colors.surface0,
+                        borderWidth: 1,
+                        borderColor: active ? theme.colors.accent : theme.colors.border,
+                      }}
+                    >
+                      <Icon
+                        name={choice.icon}
+                        size={18}
+                        color={active ? theme.colors.accent : theme.colors.foregroundMuted}
+                      />
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
+                          {choice.title}
+                        </Text>
+                        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 18 }}>
+                          {choice.hint}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
               </View>
             ) : null}
 

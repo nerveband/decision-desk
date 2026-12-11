@@ -177,7 +177,7 @@ export function DeskChatFooterItem({
             accessibilityLabel={isWorkingLive ? "Approve disabled while working" : "Approve from chat footer"}
             onPress={() =>
               setRelayTarget({
-                action: draftText ? "approve_close" : "approve",
+                action: draftText ? "approve_wait" : "approve",
                 itemId: linkedItem?.id ?? linkedInbox?.id ?? `paseo:${agentId}`,
                 clientName,
                 title,
@@ -470,7 +470,7 @@ export function DeskAgentContextPanel({
                 theme={theme}
                 onPress={() =>
                   setRelayTarget({
-                    action: draftText ? "approve_close" : "approve",
+                    action: draftText ? "approve_wait" : "approve",
                     itemId: linkedItem?.id ?? linkedInbox?.id ?? `paseo:${params.agentId}`,
                     clientName,
                     title,

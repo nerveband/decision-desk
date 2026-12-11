@@ -57,6 +57,7 @@ export function ClientSpaceScreen({
   const [relaying, setRelaying] = useState(false);
   const [retagging, setRetagging] = useState(false);
   const [handedOff, setHandedOff] = useState<Record<string, string>>({});
+  const [clearedKeys, setClearedKeys] = useState<Record<string, true>>({});
   const [archiveTarget, setArchiveTarget] = useState<DeskItem | null>(null);
   const [archiving, setArchiving] = useState(false);
   const [wakingId, setWakingId] = useState<string | null>(null);
@@ -66,12 +67,26 @@ export function ClientSpaceScreen({
     [data, slug],
   );
   const clientItems = useMemo(
-    () => (data?.items ?? []).filter((i) => i.clientSlug === slug),
-    [data, slug],
+    () =>
+      (data?.items ?? []).filter(
+        (i) =>
+          i.clientSlug === slug &&
+          !clearedKeys[i.id.toLowerCase()] &&
+          !(i.sourceThreadId && clearedKeys[i.sourceThreadId.toLowerCase()]) &&
+          !(i.draftId && clearedKeys[i.draftId.toLowerCase()]),
+      ),
+    [data, slug, clearedKeys],
   );
   const clientInbox = useMemo(
-    () => (data?.inboxMessages ?? []).filter((m) => m.clientSlug === slug),
-    [data, slug],
+    () =>
+      (data?.inboxMessages ?? []).filter(
+        (m) =>
+          m.clientSlug === slug &&
+          !clearedKeys[m.id.toLowerCase()] &&
+          !(m.threadId && clearedKeys[m.threadId.toLowerCase()]) &&
+          !(m.draft?.id && clearedKeys[m.draft.id.toLowerCase()]),
+      ),
+    [data, slug, clearedKeys],
   );
   const clientCalendar = useMemo(
     () => (data?.calendarProposals ?? []).filter((c) => c.clientSlug === slug),
@@ -128,6 +143,19 @@ export function ClientSpaceScreen({
                   ? "Dismissed · relayed"
                   : "Approved · relayed",
       }));
+      if (
+        payload.action === "approve_close" ||
+        payload.action === "approve_wait" ||
+        payload.action === "approve" ||
+        payload.action === "archive_email" ||
+        payload.action === "dismiss"
+      ) {
+        const nextCleared: Record<string, true> = {};
+        for (const k of [payload.itemId, payload.threadId, payload.draftId]) {
+          if (k && k.trim()) nextCleared[k.trim().toLowerCase()] = true;
+        }
+        setClearedKeys((prev) => ({ ...prev, ...nextCleared }));
+      }
       setRelayTarget(null);
       setArchiveEmailTarget(null);
       setStartSeed(null);
@@ -543,7 +571,7 @@ export function ClientSpaceScreen({
             theme={theme}
             onPress={() =>
               setRelayTarget({
-                action: selectedItem.draft ? "approve_close" : "approve",
+                action: selectedItem.draft ? "approve_wait" : "approve",
                 itemId: selectedItem.id,
                 clientName: selectedItem.clientName,
                 clientSlug: selectedItem.clientSlug,

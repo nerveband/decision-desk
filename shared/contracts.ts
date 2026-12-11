@@ -406,11 +406,11 @@ export type DefaultChatMode = z.infer<typeof DefaultChatModeSchema>;
 export const deskDeviceSettings = defineSettings({
   id: "preferences",
   scope: "device",
-  version: 3,
+  version: 4,
   schema: z.object({
     defaultSection: DeskSectionSchema.default("needs-you"),
     sidebarBadgeMode: SidebarBadgeModeSchema.default("needs-you"),
-    showInboxSidebarRow: z.boolean().default(true),
+    showInboxSidebarRow: z.boolean().default(false),
     showThreadTags: z.boolean().default(true),
     showRefresher: z.boolean().default(true),
     showDraftInline: z.boolean().default(true),

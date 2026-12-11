@@ -24,7 +24,7 @@ import {
 export const DEFAULT_DEVICE_PREFS: DeskDeviceSettingsValues = {
   defaultSection: "needs-you",
   sidebarBadgeMode: "needs-you",
-  showInboxSidebarRow: true,
+  showInboxSidebarRow: false,
   showThreadTags: true,
   showRefresher: true,
   showDraftInline: true,

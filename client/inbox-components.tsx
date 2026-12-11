@@ -432,7 +432,7 @@ export function InboxMessageCard({
                 theme={theme}
                 onPress={() =>
                   onRelay({
-                    action: "approve_close",
+                    action: "approve_wait",
                     itemId: message.id,
                     clientName: message.clientName,
                     clientSlug: message.clientSlug,
