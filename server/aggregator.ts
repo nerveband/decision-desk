@@ -88,6 +88,37 @@ function diffDaysFromToday(dueDate: string | null, todayYmd: string): number {
   return Math.floor((todayMs - dueMs) / 86_400_000);
 }
 
+/** True only when a due date exists and is today or already overdue. */
+function isDueTodayOrOverdue(dueDate: string | null, todayYmd: string): boolean {
+  if (!dueDate || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return false;
+  const dueMs = Date.parse(`${dueDate}T00:00:00Z`);
+  const todayMs = Date.parse(`${todayYmd}T00:00:00Z`);
+  if (!Number.isFinite(dueMs) || !Number.isFinite(todayMs)) return false;
+  return dueMs <= todayMs;
+}
+
+function normalizeOriginChannel(raw: string | null | undefined): DeskOrigin | null {
+  const v = (raw ?? "").trim().toLowerCase();
+  if (!v) return null;
+  if (v === "gmail" || v === "email" || v === "mail" || v.startsWith("gmail:")) return "gmail";
+  if (v === "whatsapp" || v === "wa" || v.startsWith("wa:") || v.includes("whatsapp")) {
+    return "whatsapp";
+  }
+  if (v === "slack" || v.startsWith("slack:")) return "slack";
+  if (v === "imessage" || v === "imsg" || v === "sms" || v === "messages") return "imessage";
+  if (v === "calendar" || v === "cal") return "calendar";
+  if (v === "paseo" || v === "agent") return "paseo";
+  return null;
+}
+
+function collectOrigins(candidates: Array<DeskOrigin | null | undefined>): DeskOrigin[] {
+  const out: DeskOrigin[] = [];
+  for (const c of candidates) {
+    if (c && !out.includes(c)) out.push(c);
+  }
+  return out;
+}
+
 function deriveHeadline(text: string): string {
   const clean = text.trim();
   const colonIdx = clean.indexOf(":");
@@ -110,8 +141,10 @@ function bucketRank(bucket: DeskBucket): number {
       return 2;
     case "parked":
       return 3;
-    case "done":
+    case "backlog":
       return 4;
+    case "done":
+      return 5;
   }
 }
 
@@ -407,13 +440,14 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       clientSlug: client.slug,
       clientName: client.name,
       clientMonogram: client.monogram,
-      origins: Array.from(
-        new Set<DeskOrigin>([
-          "decisions",
-          ...(dec.agentId ? (["paseo"] as const) : []),
-          ...(linkedInbox ? ([linkedInbox.channel] as const) : []),
-        ]),
-      ),
+      origins: collectOrigins([
+        normalizeOriginChannel(effectiveDraftChannel),
+        linkedInbox ? linkedInbox.channel : null,
+        normalizeOriginChannel(linkedAgent?.labels.source),
+        effectiveSourceAccount && effectiveSourceAccount.includes("@") ? "gmail" : null,
+        dec.agentId ? "paseo" : null,
+        "decisions",
+      ]),
       urgency: dec.urgency,
       timestamp: dec.createdAt ?? linkedInbox?.receivedAt ?? (dec.dueDate ? `${dec.dueDate}T12:00:00.000Z` : null),
       dueDate: dec.dueDate,
@@ -516,7 +550,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     } else if (linkedInbox?.draft) {
       bucket = "needs-you";
     } else if (loop?.state === "needs-me") {
-      bucket = "needs-you";
+      bucket = isDueTodayOrOverdue(loop.due, todayYmd) ? "needs-you" : "backlog";
     } else if (loop?.state === "waiting-other" || tracked?.state === "client") {
       bucket = "waiting";
     } else if (loop?.state === "parked-until") {
@@ -528,17 +562,21 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     } else if (tracked?.state === "working") {
       bucket = "working";
     } else if (agent.status === "idle") {
-      bucket = "needs-you";
+      bucket = "backlog";
     } else {
       bucket = "waiting";
     }
 
     if (bucket === "done" && !includeDone) continue;
 
-    const origins: DeskOrigin[] = ["paseo"];
-    if (loop) origins.push("open-loop");
-    if (tracked) origins.push(tracked.channel === "gmail" ? "gmail" : "whatsapp");
-    if (linkedInbox && !origins.includes(linkedInbox.channel)) origins.push(linkedInbox.channel);
+    const origins = collectOrigins([
+      linkedInbox ? linkedInbox.channel : null,
+      tracked ? (tracked.channel === "gmail" ? "gmail" : "whatsapp") : null,
+      normalizeOriginChannel(agent.labels.source),
+      normalizeOriginChannel(loop?.source),
+      "paseo",
+      loop ? "open-loop" : null,
+    ]);
 
     const title = agent.title?.trim() || linkedInbox?.subject || loop?.summary || `Agent ${shortId}`;
     const refresher = loop?.summary || linkedInbox?.snippet || title;
@@ -552,7 +590,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     ).slice(0, 6);
 
     let question: string | null = null;
-    if (bucket === "needs-you") {
+    if (bucket === "needs-you" || loop?.state === "needs-me") {
       if (effectiveDraft) {
         question = "Approve and send this draft, edit it, or dismiss?";
       } else if (agent.attentionReason === "permission") {
@@ -649,7 +687,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       clientSlug: msg.clientSlug,
       clientName: msg.clientName,
       clientMonogram: msg.clientMonogram,
-      origins: [msg.channel],
+      origins: collectOrigins([msg.channel, msg.linkedAgentId ? "paseo" : null]),
       urgency: "high",
       timestamp: msg.draft.updatedAt ?? msg.receivedAt,
       dueDate: null,
@@ -695,23 +733,32 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     if (client.hidden || isPrivateText(loop.summary)) continue;
 
     let bucket: DeskBucket;
-    if (loop.state === "needs-me") bucket = "needs-you";
-    else if (loop.state === "waiting-other") bucket = "waiting";
-    else if (loop.state === "parked-until") bucket = "parked";
-    else bucket = "done";
+    if (loop.state === "needs-me") {
+      bucket = isDueTodayOrOverdue(loop.due, todayYmd) ? "needs-you" : "backlog";
+    } else if (loop.state === "waiting-other") {
+      bucket = "waiting";
+    } else if (loop.state === "parked-until") {
+      bucket = "parked";
+    } else {
+      bucket = "done";
+    }
 
     const overdueDays = Math.max(0, diffDaysFromToday(loop.due, todayYmd));
+    const loopChannelOrigin = normalizeOriginChannel(loop.source);
     seenSummaries.add(loop.summary.toLowerCase());
 
     items.push({
       id: `loop:${loop.id}`,
       title: deriveHeadline(loop.summary),
       refresher: loop.summary,
-      question: bucket === "needs-you" ? "Approve next step, send edits, or dismiss?" : null,
+      question:
+        bucket === "needs-you" || loop.state === "needs-me"
+          ? "Approve next step, send edits, or dismiss?"
+          : null,
       draft: null,
       draftId: null,
       draftHtml: null,
-      draftChannel: null,
+      draftChannel: loopChannelOrigin,
       draftRecipient: null,
       sourceBodyText: null,
       sourceBodyHtml: null,
@@ -724,7 +771,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       clientSlug: client.slug,
       clientName: client.name,
       clientMonogram: client.monogram,
-      origins: ["open-loop"],
+      origins: collectOrigins([loopChannelOrigin, "open-loop", loop.paseoId ? "paseo" : null]),
       urgency: overdueDays > 0 ? "high" : "normal",
       timestamp: loop.due ? `${loop.due}T12:00:00.000Z` : null,
       dueDate: loop.due,
@@ -742,7 +789,8 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       loopId: loop.id,
       loopState: loop.state,
       loopSource: loop.source,
-      trackedChannel: loop.source === "gmail" ? "gmail" : loop.source === "wa" ? "wa" : null,
+      trackedChannel:
+        loopChannelOrigin === "gmail" ? "gmail" : loopChannelOrigin === "whatsapp" ? "wa" : null,
       trackedKey: null,
       trackedState: null,
       canWake: false,
@@ -790,7 +838,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       clientSlug: client.slug,
       clientName: client.name,
       clientMonogram: client.monogram,
-      origins: ["proactive"],
+      origins: collectOrigins([normalizeOriginChannel(pq.source), "proactive"]),
       urgency: pq.urgency,
       timestamp: pq.createdAt ?? (pq.dueIso ? `${pq.dueIso}T12:00:00.000Z` : null),
       dueDate: pq.dueIso,
@@ -1035,7 +1083,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     else if (item.bucket === "working") c.workingCount += 1;
     else if (item.bucket === "waiting") c.waitingCount += 1;
     else if (item.bucket === "parked") c.parkedCount += 1;
-    if (item.bucket !== "done") c.totalActiveCount += 1;
+    if (item.bucket !== "done" && item.bucket !== "backlog") c.totalActiveCount += 1;
 
     const itemMs = parseIsoMs(item.timestamp) ?? 0;
     const prevMs = parseIsoMs(c.latestActivityAt) ?? 0;
@@ -1081,7 +1129,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
 
   const workspaceBadges: DeskSnapshot["workspaceBadges"] = {};
   for (const item of items) {
-    if (!item.workspaceId || item.bucket === "done") continue;
+    if (!item.workspaceId || item.bucket === "done" || item.bucket === "backlog") continue;
     const badge = workspaceBadges[item.workspaceId] ?? {
       needsYou: 0,
       working: 0,

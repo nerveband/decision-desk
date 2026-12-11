@@ -767,7 +767,11 @@ export function DeskHomeScreen({
 
   const isMultiViewSection = section !== "briefs" && section !== "calendar";
   const showMobileDecisionThumbBar =
-    isMobile && viewMode === "split" && section === "needs-you" && Boolean(selectedItem);
+    isMobile &&
+    viewMode === "split" &&
+    Boolean(selectedItem) &&
+    (section === "needs-you" ||
+      (section === "open-loops" && selectedItem?.loopState === "needs-me"));
   const showMobileInboxThumbBar =
     isMobile && viewMode === "split" && section === "inbox" && Boolean(selectedInbox);
   const hasMobileThumbBar = showMobileDecisionThumbBar || showMobileInboxThumbBar;

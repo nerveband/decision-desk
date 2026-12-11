@@ -13,6 +13,7 @@ import { bucketColor, bucketLabel, formatRelativeAge, useLiveAgentStatus } from 
 import type { ContextMenuTarget } from "../layout-primitives";
 import type { ArchiveEmailTarget, RetagTarget } from "../modals";
 import { ContextTriggerBox, WorkingPulseIndicator, type ChatModalTarget } from "../motion";
+import { OriginBadgeStrip, originInputForInbox, originInputForItem } from "../origin-icons";
 
 export type GridCardEntry =
   | { kind: "item"; id: string; item: DeskItem }
@@ -165,6 +166,12 @@ function BentoCard({
               </Text>
             </View>
           ) : null}
+
+          <OriginBadgeStrip
+            input={isItem ? originInputForItem(entry.item) : originInputForInbox(entry.message)}
+            theme={theme}
+            mode="compact"
+          />
 
           {prefs.showThreadTags && tags.length > 0 ? (
             <TagPillRow tags={tags.slice(0, 3)} theme={theme} />

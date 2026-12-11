@@ -14,6 +14,7 @@ import { ClientMonogram, StatePill } from "../components";
 import { bucketColor, bucketLabel, formatRelativeAge, useLiveAgentStatus } from "../data";
 import type { ContextMenuTarget } from "../layout-primitives";
 import { ContextTriggerBox, WorkingPulseIndicator, type ChatModalTarget } from "../motion";
+import { OriginBadgeStrip, originInputForInbox, originInputForItem } from "../origin-icons";
 
 export type CanvasCardEntry =
   | { kind: "item"; id: string; item: DeskItem }
@@ -291,7 +292,14 @@ function DraggableCanvasNode({
           ) : null}
 
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 2 }}>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{age}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
+              <OriginBadgeStrip
+                input={isItem ? originInputForItem(entry.item) : originInputForInbox(entry.message)}
+                theme={theme}
+                mode="compact"
+              />
+              {age ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{age}</Text> : null}
+            </View>
             <View style={{ flexDirection: "row", gap: 6 }}>
               {agentId ? (
                 <Pressable

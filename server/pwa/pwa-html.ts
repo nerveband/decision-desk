@@ -1,3 +1,5 @@
+import { ORIGIN_VISUALS } from "../../shared/origin-svg";
+
 function escapeHtmlAttr(raw: string): string {
   return raw
     .replace(/&/g, "&amp;")
@@ -572,6 +574,51 @@ export function buildPwaAppHtml(opts: { paseoUrl: string; authEnabled: boolean }
       text-align: center;
       color: var(--muted);
     }
+    .origin-strip {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      vertical-align: middle;
+    }
+    .origin-cluster {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 5px;
+      border-radius: 7px;
+      background: var(--surface2);
+      border: 1px solid var(--line);
+    }
+    .origin-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid var(--line);
+      background: var(--surface2);
+      color: var(--ink);
+    }
+    .origin-chip svg, .origin-cluster svg, .origin-draft svg {
+      width: 13px;
+      height: 13px;
+      display: block;
+      flex: 0 0 auto;
+    }
+    .origin-draft {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 6px;
+      border-radius: 7px;
+      font-size: 10px;
+      font-weight: 700;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -640,8 +687,107 @@ export function buildPwaAppHtml(opts: { paseoUrl: string; authEnabled: boolean }
 }
 
 export function buildPwaAppScript(): string {
-  return String.raw`(function () {
+  const originMetaJson = JSON.stringify(
+    Object.fromEntries(
+      Object.entries(ORIGIN_VISUALS).map(([k, v]) => [k, { label: v.label, svg: v.svg }]),
+    ),
+  );
+  return (
+    `const ORIGIN_META = ${originMetaJson};\n` +
+    String.raw`(function () {
   const AUTH_ENABLED = document.body.getAttribute("data-auth-enabled") === "1";
+  const ORIGIN_ORDER = ["gmail", "whatsapp", "slack", "imessage", "calendar", "paseo", "open-loop"];
+  function normOrigin(raw) {
+    const v = String(raw || "").trim().toLowerCase();
+    if (!v) return null;
+    if (v === "gmail" || v === "email" || v === "mail") return "gmail";
+    if (v === "whatsapp" || v === "wa") return "whatsapp";
+    if (v === "slack") return "slack";
+    if (v === "imessage" || v === "imsg" || v === "sms") return "imessage";
+    if (v === "calendar" || v === "cal") return "calendar";
+    if (v === "paseo" || v === "agent") return "paseo";
+    if (v === "open-loop" || v === "loop") return "open-loop";
+    return null;
+  }
+  function makeSvgNode(kind) {
+    const meta = ORIGIN_META[kind];
+    if (!meta) return null;
+    const holder = document.createElement("span");
+    holder.innerHTML = meta.svg;
+    return holder.firstElementChild;
+  }
+  function makeOriginStrip(entry, labeled) {
+    const found = new Set();
+    let hasDraft = false;
+    if (entry.kind === "item") {
+      const it = entry.data;
+      for (const o of it.origins || []) {
+        const m = normOrigin(o);
+        if (m) found.add(m);
+      }
+      for (const raw of [it.draftChannel, it.trackedChannel, it.loopSource]) {
+        const m = normOrigin(raw);
+        if (m) found.add(m);
+      }
+      if (it.agentId) found.add("paseo");
+      if (it.loopId) found.add("open-loop");
+      hasDraft = Boolean(it.draft);
+    } else if (entry.kind === "inbox") {
+      const msg = entry.data;
+      const m = normOrigin(msg.channel);
+      if (m) found.add(m);
+      if (msg.linkedAgentId) found.add("paseo");
+      hasDraft = Boolean(msg.draft);
+    }
+    const places = ORIGIN_ORDER.filter((k) => found.has(k));
+    if (places.length === 0 && !hasDraft) return null;
+    const wrap = document.createElement("span");
+    wrap.className = "origin-strip";
+    wrap.title = places.map((k) => ORIGIN_META[k].label).concat(hasDraft ? ["Draft ready"] : []).join(" + ");
+    if (labeled) {
+      for (const k of places) {
+        const chip = document.createElement("span");
+        chip.className = "origin-chip";
+        const svg = makeSvgNode(k);
+        if (svg) chip.appendChild(svg);
+        const txt = document.createElement("span");
+        txt.textContent = ORIGIN_META[k].label;
+        chip.appendChild(txt);
+        wrap.appendChild(chip);
+      }
+      if (hasDraft) {
+        const chip = document.createElement("span");
+        chip.className = "origin-draft";
+        const svg = makeSvgNode("draft");
+        if (svg) chip.appendChild(svg);
+        const txt = document.createElement("span");
+        txt.textContent = "Draft ready";
+        chip.appendChild(txt);
+        wrap.appendChild(chip);
+      }
+      return wrap;
+    }
+    if (places.length > 0) {
+      const cluster = document.createElement("span");
+      cluster.className = "origin-cluster";
+      for (const k of places.slice(0, 3)) {
+        const svg = makeSvgNode(k);
+        if (svg) cluster.appendChild(svg);
+      }
+      wrap.appendChild(cluster);
+    }
+    if (hasDraft) {
+      const badge = document.createElement("span");
+      badge.className = "origin-draft";
+      const svg = makeSvgNode("draft");
+      if (svg) badge.appendChild(svg);
+      const txt = document.createElement("span");
+      txt.textContent = "Draft";
+      badge.appendChild(txt);
+      wrap.appendChild(badge);
+    }
+    return wrap;
+  }
   const params = new URLSearchParams(location.search);
   const state = {
     snapshot: null,
@@ -1077,6 +1223,9 @@ export function buildPwaAppScript(): string {
       headingEl.textContent = it.title;
       card.appendChild(headingEl);
 
+      const originsEl = makeOriginStrip(entry, true);
+      if (originsEl) card.appendChild(originsEl);
+
       if (it.refresher && it.refresher !== it.title) {
         const p = document.createElement("p");
         p.className = "muted";
@@ -1405,12 +1554,20 @@ export function buildPwaAppScript(): string {
         title.className = "row-title";
 
         if (entry.kind === "item") {
-          left.textContent = entry.data.clientName + (entry.data.draft ? " · Draft ready" : "");
+          const strip = makeOriginStrip(entry, false);
+          if (strip) left.appendChild(strip);
+          const lbl = document.createElement("span");
+          lbl.textContent = (strip ? " " : "") + entry.data.clientName;
+          left.appendChild(lbl);
           right.textContent = entry.data.bucket === "working" ? "Working" : entry.data.dueDate || "";
           title.textContent = entry.data.title;
         } else if (entry.kind === "inbox") {
-          left.textContent = entry.data.clientName + " · " + entry.data.fromName;
-          right.textContent = entry.data.draft ? "Draft ready" : entry.data.channel;
+          const strip = makeOriginStrip(entry, false);
+          if (strip) left.appendChild(strip);
+          const lbl = document.createElement("span");
+          lbl.textContent = (strip ? " " : "") + entry.data.clientName + " · " + entry.data.fromName;
+          left.appendChild(lbl);
+          right.textContent = entry.data.draft ? "Draft ready" : "";
           title.textContent = entry.data.subject;
         } else if (entry.kind === "calendar") {
           left.textContent = entry.data.clientName;
@@ -1505,5 +1662,5 @@ export function buildPwaAppScript(): string {
     if (!document.hidden && navigator.onLine) fetchSnapshot();
   }, 25000);
 })();
-`;
+`);
 }

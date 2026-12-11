@@ -289,6 +289,8 @@ export function bucketLabel(bucket: DeskItem["bucket"]): string {
       return "Waiting";
     case "parked":
       return "Parked";
+    case "backlog":
+      return "Backlog";
     case "done":
       return "Done";
   }
@@ -307,6 +309,7 @@ export function bucketColor(
       return theme.colors.statusSuccess;
     case "waiting":
     case "parked":
+    case "backlog":
     case "done":
       return theme.colors.foregroundMuted;
   }

@@ -1,7 +1,14 @@
 import { defineAttachmentSource, defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
-export const DeskBucketSchema = z.enum(["needs-you", "working", "waiting", "parked", "done"]);
+export const DeskBucketSchema = z.enum([
+  "needs-you",
+  "working",
+  "waiting",
+  "parked",
+  "backlog",
+  "done",
+]);
 export type DeskBucket = z.infer<typeof DeskBucketSchema>;
 
 export const DeskSectionSchema = z.enum([

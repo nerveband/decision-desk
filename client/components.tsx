@@ -29,6 +29,7 @@ import {
 } from "./data";
 import { DeskHtmlView } from "./html-view";
 import type { ArchiveEmailTarget, RetagTarget } from "./modals";
+import { OriginBadgeStrip, filterNonOriginTags, originInputForItem } from "./origin-icons";
 import {
   ContextTriggerBox,
   DeskTooltip,
@@ -291,21 +292,26 @@ export function QueueRow({
         >
           {item.title}
         </Text>
-        <Text
-          numberOfLines={1}
-          style={{
-            color: theme.colors.foregroundMuted,
-            fontSize: 13,
-            lineHeight: 18,
-            marginTop: 1,
-          }}
-        >
-          {handedOff ? "Sent to orchestrator · " : ""}
-          {item.clientName}
-          {showTags && item.tags.length > 0 ? ` · ${item.tags.slice(0, 2).join(" · ")}` : ""}
-          {!showTags && item.draft ? " · draft ready" : ""}
-          {item.dueDate ? ` · due ${item.dueDate}` : ""}
-        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+          <OriginBadgeStrip input={originInputForItem(item)} theme={theme} mode="compact" />
+          <Text
+            numberOfLines={1}
+            style={{
+              color: theme.colors.foregroundMuted,
+              fontSize: 13,
+              lineHeight: 18,
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            {handedOff ? "Sent to orchestrator · " : ""}
+            {item.clientName}
+            {showTags && filterNonOriginTags(item.tags).length > 0
+              ? ` · ${filterNonOriginTags(item.tags).slice(0, 2).join(" · ")}`
+              : ""}
+            {item.dueDate ? ` · due ${item.dueDate}` : ""}
+          </Text>
+        </View>
       </View>
       {rightMeta ? (
         <Text
@@ -549,7 +555,8 @@ export function DecisionCard({
           >
             {item.title}
           </Text>
-          {prefs.showThreadTags ? <TagPillRow tags={item.tags} theme={theme} /> : null}
+          <OriginBadgeStrip input={originInputForItem(item)} theme={theme} mode="labeled" />
+          {prefs.showThreadTags ? <TagPillRow tags={filterNonOriginTags(item.tags)} theme={theme} /> : null}
         </View>
 
         {/* Live animated working indicator when agent is actively running */}
@@ -756,7 +763,8 @@ export function DecisionCard({
         ) : null}
 
         {/* Decision controls (Approve is locked while the agent is actively working!) */}
-        {showInlineDecisionButtons && (item.bucket === "needs-you" || isWorkingLive) ? (
+        {showInlineDecisionButtons &&
+        (item.bucket === "needs-you" || item.loopState === "needs-me" || isWorkingLive) ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 2 }}>
             {isWorkingLive ? (
               <DeskTooltip

@@ -242,7 +242,10 @@ export function ClientSpaceScreen({
     isMobile &&
     tab !== "calendar" &&
     tab !== "inbox" &&
-    Boolean(selectedItem && selectedItem.bucket === "needs-you");
+    Boolean(
+      selectedItem &&
+        (selectedItem.bucket === "needs-you" || selectedItem.loopState === "needs-me"),
+    );
 
   return (
     <View

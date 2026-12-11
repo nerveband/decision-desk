@@ -21,6 +21,7 @@ import {
 import { DEFAULT_DEVICE_PREFS, formatRelativeAge, useLiveAgentStatus } from "./data";
 import { DeskHtmlView } from "./html-view";
 import type { ArchiveEmailTarget, RetagTarget } from "./modals";
+import { OriginBadgeStrip, filterNonOriginTags, originInputForInbox } from "./origin-icons";
 import {
   ContextTriggerBox,
   DeskTooltip,
@@ -125,22 +126,24 @@ export function InboxQueueRow({
         >
           {message.subject}
         </Text>
-        <Text
-          numberOfLines={1}
-          style={{
-            color: theme.colors.foregroundMuted,
-            fontSize: 13,
-            lineHeight: 18,
-            marginTop: 1,
-          }}
-        >
-          {message.fromName} · {message.clientName} · {channelLabel(message.channel)}
-          {showTags && message.tags.length > 0
-            ? ` · ${message.tags.slice(0, 2).join(" · ")}`
-            : message.draft
-              ? " · draft ready"
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+          <OriginBadgeStrip input={originInputForInbox(message)} theme={theme} mode="compact" />
+          <Text
+            numberOfLines={1}
+            style={{
+              color: theme.colors.foregroundMuted,
+              fontSize: 13,
+              lineHeight: 18,
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            {message.fromName} · {message.clientName}
+            {showTags && filterNonOriginTags(message.tags).length > 0
+              ? ` · ${filterNonOriginTags(message.tags).slice(0, 2).join(" · ")}`
               : ""}
-        </Text>
+          </Text>
+        </View>
       </View>
       {age ? (
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{age}</Text>
@@ -316,7 +319,8 @@ export function InboxMessageCard({
               {message.fromAddress ? ` · ${message.fromAddress}` : ""}
             </Text>
           ) : null}
-          {prefs.showThreadTags ? <TagPillRow tags={message.tags} theme={theme} /> : null}
+          <OriginBadgeStrip input={originInputForInbox(message)} theme={theme} mode="labeled" />
+          {prefs.showThreadTags ? <TagPillRow tags={filterNonOriginTags(message.tags)} theme={theme} /> : null}
         </View>
 
         {isWorkingLive ? (

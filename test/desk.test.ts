@@ -1,3 +1,4 @@
+import { findSvgIconProblem } from "@getpaseo/plugin";
 import assert from "node:assert/strict";
 import fsp from "node:fs/promises";
 import os from "node:os";
@@ -20,6 +21,7 @@ import {
 import { buildPwaAppScript, buildServiceWorkerScript } from "../server/pwa/pwa-html";
 import { createPwaCompanionServer } from "../server/pwa/pwa-server";
 import { formatRelayMessage, relayDecisionToOrchestrator } from "../server/relay";
+import { ORIGIN_VISUALS, resolveOriginBadges } from "../shared/origin-svg";
 
 const SAMPLE_CONFIG: DeskRuntimeConfig = {
   configLoaded: true,
@@ -702,4 +704,140 @@ test("opt-in standalone PWA companion serves manifest, SW, PNG icons, enforces a
   } finally {
     await pwa.stop();
   }
+});
+
+test("origin SVGs pass Paseo validator, multi-place badges deduplicate cleanly, and Needs-you excludes undated loops and plain idle agents", () => {
+  for (const [kind, meta] of Object.entries(ORIGIN_VISUALS)) {
+    assert.equal(
+      findSvgIconProblem(meta.svg),
+      null,
+      `SVG for ${kind} failed Paseo validation`,
+    );
+  }
+
+  const multi = resolveOriginBadges({
+    origins: ["decisions", "paseo", "gmail"],
+    loopSource: "wa",
+    hasAgent: true,
+    hasLoop: true,
+    hasDraft: true,
+  });
+  assert.deepEqual(multi.places, ["gmail", "whatsapp", "paseo", "open-loop"]);
+  assert.equal(multi.isMultiPlace, true);
+  assert.equal(multi.hasDraft, true);
+  assert.equal(multi.summary, "Gmail + WhatsApp + Paseo agent + Open loop + Draft ready");
+
+  const snap = buildDeskSnapshot({
+    config: SAMPLE_CONFIG,
+    agents: [
+      {
+        id: "idle-plain",
+        workspaceId: "wks-nw",
+        title: "Old finished chat",
+        status: "idle",
+        cwd: "/workspace/northwind",
+        provider: "pi/demo",
+        createdAt: "2026-12-09T09:00:00Z",
+        updatedAt: "2026-12-09T09:30:00Z",
+        lastActivityAt: "2026-12-09T09:30:00Z",
+        archivedAt: null,
+        background: false,
+        requiresAttention: false,
+        attentionReason: null,
+        labels: { client: "nw", source: "slack" },
+      },
+      {
+        id: "needs-perm",
+        workspaceId: "wks-nw",
+        title: "Needs approval to deploy",
+        status: "idle",
+        cwd: "/workspace/northwind",
+        provider: "pi/demo",
+        createdAt: "2026-12-11T09:00:00Z",
+        updatedAt: "2026-12-11T09:30:00Z",
+        lastActivityAt: "2026-12-11T09:30:00Z",
+        archivedAt: null,
+        background: false,
+        requiresAttention: true,
+        attentionReason: "permission",
+        labels: { client: "nw" },
+      },
+    ],
+    workspaces: [],
+    openLoops: [
+      {
+        id: "OL-0100",
+        state: "needs-me",
+        owner: "nw",
+        due: null,
+        paseoId: null,
+        source: "wa",
+        summary: "Undated WhatsApp check-in",
+      },
+      {
+        id: "OL-0101",
+        state: "needs-me",
+        owner: "nw",
+        due: "2026-12-11",
+        paseoId: null,
+        source: "slack",
+        summary: "Due-today Slack confirmation",
+      },
+      {
+        id: "OL-0102",
+        state: "needs-me",
+        owner: "harbor",
+        due: "2026-12-18",
+        paseoId: null,
+        source: "imsg",
+        summary: "Next-week iMessage reminder",
+      },
+    ],
+    trackedStates: [],
+    explicitDecisions: [],
+    inboxMessages: [],
+    proactiveItems: [],
+    calendarProposals: [],
+    campaignAlerts: [],
+    fileBriefs: [],
+    collectorWarnings: [],
+    routes: [],
+    sources: {
+      configLoaded: true,
+      paseoAgentsCount: 2,
+      openLoopsLoaded: true,
+      stateJsonLoaded: false,
+      inboxLoaded: false,
+      calendarLoaded: false,
+      proactiveLoaded: false,
+      decisionsLoaded: false,
+      briefsLoaded: false,
+      canRefreshNow: false,
+    },
+    options: { now: new Date("2026-12-11T10:00:00Z") },
+  });
+
+  // Only the permission-flagged agent + due-today Slack open loop enter Needs you
+  assert.equal(snap.counts.needsYou, 2);
+  // All 3 open loops still remain accessible in Open loops tab
+  assert.equal(snap.counts.openLoops, 3);
+  // Waiting is not polluted by undated loops or idle agents
+  assert.equal(snap.counts.waiting, 0);
+
+  const plainIdle = snap.items.find((i) => i.id === "paseo:idle-plain");
+  assert.equal(plainIdle?.bucket, "backlog");
+  assert.deepEqual(plainIdle?.origins, ["slack", "paseo"]);
+
+  const undatedWa = snap.items.find((i) => i.id === "loop:OL-0100");
+  assert.equal(undatedWa?.bucket, "backlog");
+  assert.ok(undatedWa?.question);
+  assert.deepEqual(undatedWa?.origins, ["whatsapp", "open-loop"]);
+
+  const dueTodaySlack = snap.items.find((i) => i.id === "loop:OL-0101");
+  assert.equal(dueTodaySlack?.bucket, "needs-you");
+  assert.deepEqual(dueTodaySlack?.origins, ["slack", "open-loop"]);
+
+  const futureImsg = snap.items.find((i) => i.id === "loop:OL-0102");
+  assert.equal(futureImsg?.bucket, "backlog");
+  assert.deepEqual(futureImsg?.origins, ["imessage", "open-loop"]);
 });

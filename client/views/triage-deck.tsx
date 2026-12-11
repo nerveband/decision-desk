@@ -19,6 +19,7 @@ import {
   WorkingStatusBanner,
   type ChatModalTarget,
 } from "../motion";
+import { OriginBadgeStrip, originInputForInbox, originInputForItem } from "../origin-icons";
 
 export type DeckCardEntry =
   | { kind: "item"; id: string; item: DeskItem }
@@ -666,6 +667,13 @@ export function TriageDeckView({
                   >
                     {title}
                   </Text>
+                  <OriginBadgeStrip
+                    input={
+                      isItem ? originInputForItem(current.item) : originInputForInbox(current.message)
+                    }
+                    theme={theme}
+                    mode="labeled"
+                  />
                   {prefs.showThreadTags ? <TagPillRow tags={tags} theme={theme} /> : null}
                 </View>
 

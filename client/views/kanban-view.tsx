@@ -8,6 +8,7 @@ import { formatRelativeAge, useLiveAgentStatus } from "../data";
 import type { ContextMenuTarget } from "../layout-primitives";
 import type { ArchiveEmailTarget } from "../modals";
 import { ContextTriggerBox, WorkingPulseIndicator, type ChatModalTarget } from "../motion";
+import { OriginBadgeStrip, originInputForInbox, originInputForItem } from "../origin-icons";
 
 type KanbanColumnId = "needs-you" | "working" | "waiting" | "inbox";
 
@@ -145,6 +146,8 @@ function KanbanItemCard({
               {item.refresher}
             </Text>
           ) : null}
+
+          <OriginBadgeStrip input={originInputForItem(item)} theme={theme} mode="compact" />
 
           {prefs.showThreadTags && item.tags.length > 0 ? (
             <TagPillRow tags={item.tags.slice(0, 3)} theme={theme} />
@@ -465,6 +468,7 @@ export function KanbanBoardView({
                     <Text numberOfLines={2} style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600", lineHeight: 19 }}>
                       {msg.subject}
                     </Text>
+                    <OriginBadgeStrip input={originInputForInbox(msg)} theme={theme} mode="compact" />
                     {prefs.showThreadTags ? <TagPillRow tags={msg.tags.slice(0, 3)} theme={theme} /> : null}
                     <View style={{ flexDirection: "row", gap: 6, paddingTop: 2 }}>
                       <Pressable
