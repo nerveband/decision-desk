@@ -1,10 +1,12 @@
 {
   "id": "decision-desk",
   "name": "Decision Desk for Paseo",
-  "description": "Mobile-first personal decision desk and unified inbox for Paseo: inline HTML emails, staged drafts, embedded live AgentChat, daily briefs, and calendar holds.",
+  "description": "Calm, cross-platform decision desk and unified inbox for Paseo: 5 workbench views, resizable 3-column AgentChat, spatial canvas with sticky notes, customizable shortcuts, and optional standalone PWA.",
   "media": [
+    "assets/decision-desk-desktop.png",
     "assets/decision-desk-mobile.png",
-    "assets/decision-desk-desktop.png"
+    "assets/decision-desk-canvas.png",
+    "assets/decision-desk-kanban.png"
   ],
   "requirements": {
     "paseo": ">=0.19.0"
