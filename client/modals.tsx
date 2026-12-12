@@ -556,18 +556,43 @@ export function CustomizeViewModal({
 }) {
   const settings = useSettings(deskDeviceSettings);
   const toast = useToast();
+  const [optimistic, setOptimistic] = useState<Partial<DeskDeviceSettingsValues>>({});
 
-  const values: DeskDeviceSettingsValues =
+  useEffect(() => {
+    if (settings.status === "ready") {
+      setOptimistic({});
+    }
+  }, [settings.status, settings.status === "ready" ? settings.revision : ""]);
+
+  const baseValues: DeskDeviceSettingsValues =
     settings.status === "ready"
       ? { ...DEFAULT_DEVICE_PREFS, ...settings.values }
       : DEFAULT_DEVICE_PREFS;
+  const values: DeskDeviceSettingsValues = { ...baseValues, ...optimistic };
 
   async function patch(next: Partial<DeskDeviceSettingsValues>) {
-    if (settings.status !== "ready") return;
-    const ok = await settings.save({ ...values, ...next }, settings.revision);
-    if (!ok) {
-      toast.error(settings.saveError ?? "Could not save view preference.");
+    setOptimistic((prev) => ({ ...prev, ...next }));
+    if (settings.status === "ready" || settings.status === "invalid") {
+      const ok = await settings.save({ ...values, ...next }, settings.revision);
+      if (!ok) {
+        setOptimistic({});
+        toast.error(settings.saveError ?? "Could not save view preference.");
+      }
+      return;
     }
+    if (settings.status === "error") {
+      const resetOk = await settings.reset();
+      if (resetOk) {
+        await settings.reload();
+        toast.show("Settings reset to defaults. Tap again to apply.", { variant: "info" });
+      } else {
+        setOptimistic({});
+        toast.error(settings.error || "Could not load device settings.");
+      }
+      return;
+    }
+    setOptimistic({});
+    toast.show("Settings are still loading. Try again in a moment.", { variant: "info" });
   }
 
   const viewModes: { id: DeskViewMode; label: string }[] = [
@@ -598,7 +623,7 @@ export function CustomizeViewModal({
   ];
 
   const chatFooterModes: { id: ChatFooterMode; label: string }[] = [
-    { id: "actionable-only", label: "Drafts only" },
+    { id: "actionable-only", label: "Contextual (auto)" },
     { id: "off", label: "Off" },
     { id: "all", label: "All threads" },
   ];

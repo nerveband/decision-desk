@@ -72,11 +72,21 @@ export function useDeskPreferencesControl() {
   }, [settings]);
 
   async function patchPrefs(next: Partial<DeskDeviceSettingsValues>): Promise<boolean> {
-    if (settings.status !== "ready") return false;
-    return settings.save({ ...values, ...next }, settings.revision);
+    if (settings.status === "ready" || settings.status === "invalid") {
+      return settings.save({ ...values, ...next }, settings.revision);
+    }
+    if (settings.status === "error") {
+      const resetOk = await settings.reset();
+      if (resetOk) await settings.reload();
+    }
+    return false;
   }
 
-  return { prefs: values, patchPrefs, ready: settings.status === "ready" };
+  return {
+    prefs: values,
+    patchPrefs,
+    ready: settings.status === "ready" || settings.status === "invalid",
+  };
 }
 
 /**

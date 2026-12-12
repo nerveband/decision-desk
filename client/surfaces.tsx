@@ -5,10 +5,14 @@ import type {
   PluginComposerPillPopoverProps,
   PluginWorkspacePanelProps,
 } from "@getpaseo/plugin/client";
-import { ComposerPill, Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { ComposerPill, Icon, Modal, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import type { DeskItem } from "../shared/contracts";
+import { itemNeedsApproval, resolveThreadFooterIntent } from "../shared/thread-actions";
 import {
+  ArchiveConfirmModal,
+  ClientMonogram,
   DeskButton,
   RelaySheetModal,
   StartTaskModal,
@@ -19,6 +23,7 @@ import {
 import {
   bucketColor,
   bucketLabel,
+  formatRelativeAge,
   useDeskActions,
   useDeskSnapshot,
   useLiveAgentStatus,
@@ -26,11 +31,15 @@ import {
 } from "./data";
 import { DeskHtmlView } from "./html-view";
 import { InboxMessageCard } from "./inbox-components";
+import { ArchiveEmailModal, type ArchiveEmailTarget } from "./modals";
 import { WorkingPulseIndicator, WorkingStatusBanner } from "./motion";
+import { OriginBadgeStrip, originInputForItem } from "./origin-icons";
 
 /**
- * Scrolling footer card rendered inside interactive Paseo chats (before approvals & composer).
- * Shows live desk status on the orchestrator chat, or linked decision/draft controls on worker chats.
+ * Context-adapted footer card rendered inside Paseo chats (before approvals & composer).
+ * - Orchestrator chat: compact count summary with a popup Decisions sheet + Desk button.
+ * - Worker threads: adapts strictly to real context (Review draft / Decide / Archive email / Resolve)
+ *   and stays completely hidden on plain finished coding or Q&A threads so bogus Approve buttons never appear.
  */
 export function DeskChatFooterItem({
   agentId,
@@ -40,9 +49,14 @@ export function DeskChatFooterItem({
 }: PluginChatFooterItemProps) {
   const toast = useToast();
   const { data: snapshot, prefs, refresh } = useDeskSnapshot(host.id);
-  const { relayDecision } = useDeskActions();
+  const { relayDecision, archiveAgentConfirmed } = useDeskActions();
   const [relayTarget, setRelayTarget] = useState<RelayTarget | null>(null);
+  const [archiveEmailTarget, setArchiveEmailTarget] = useState<ArchiveEmailTarget | null>(null);
+  const [archiveAgentTarget, setArchiveAgentTarget] = useState<DeskItem | null>(null);
+  const [decisionsPopupOpen, setDecisionsPopupOpen] = useState(false);
+  const [contextChoiceOpen, setContextChoiceOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  const [archiving, setArchiving] = useState(false);
   const liveStatus = useLiveAgentStatus(agentId, host.id, null);
 
   if (!snapshot) return null;
@@ -58,55 +72,19 @@ export function DeskChatFooterItem({
 
   if (!isOrchestrator && !linkedItem && !linkedInbox) return null;
 
-  // Pick ONE authoritative actionable record so identifiers and draft text never mix across unrelated items
-  const actionableItem =
-    linkedItem &&
-    linkedItem.bucket === "needs-you" &&
-    (Boolean(linkedItem.draft) || Boolean(linkedItem.question))
-      ? linkedItem
-      : null;
-  const actionableInbox =
-    !actionableItem &&
-    (!linkedItem || linkedItem.bucket === "needs-you") &&
-    linkedInbox &&
-    Boolean(linkedInbox.draft?.bodyText)
-      ? linkedInbox
-      : null;
+  const intent = isOrchestrator
+    ? null
+    : resolveThreadFooterIntent({
+        linkedItem,
+        linkedInbox,
+        isWorkingLive,
+        liveStatus,
+        footerMode: prefs.chatFooterMode,
+      });
 
-  const actionableRecord = actionableItem
-    ? {
-        itemId: actionableItem.id,
-        clientName: actionableItem.clientName,
-        title: actionableItem.title,
-        draftText: actionableItem.draft,
-        draftId: actionableItem.draftId,
-        threadId: actionableItem.sourceThreadId,
-        account: actionableItem.sourceAccount,
-        channel: actionableItem.draftChannel ?? actionableItem.trackedChannel,
-      }
-    : actionableInbox
-      ? {
-          itemId: actionableInbox.id,
-          clientName: actionableInbox.clientName,
-          title: actionableInbox.subject,
-          draftText: actionableInbox.draft?.bodyText ?? null,
-          draftId: actionableInbox.draft?.id ?? null,
-          threadId: actionableInbox.threadId,
-          account: actionableInbox.account,
-          channel: actionableInbox.channel,
-        }
-      : null;
-
-  const clientName =
-    actionableRecord?.clientName ?? linkedItem?.clientName ?? linkedInbox?.clientName ?? "Workspace";
-  const draftText = actionableRecord?.draftText ?? null;
-  const hasActionableFooter = Boolean(actionableRecord);
-
-  // Earned presence: in default "actionable-only" mode, never duplicate Paseo's
-  // built-in working spinner/timer or show a banner when nothing needs approval.
-  if (prefs.chatFooterMode === "actionable-only") {
-    if (isWorkingLive) return null;
-    if (isOrchestrator) {
+  if (isOrchestrator) {
+    if (prefs.chatFooterMode === "actionable-only") {
+      if (isWorkingLive) return null;
       if (
         snapshot.counts.stagedDrafts === 0 &&
         snapshot.counts.needsYou === 0 &&
@@ -114,9 +92,9 @@ export function DeskChatFooterItem({
       ) {
         return null;
       }
-    } else if (!hasActionableFooter) {
-      return null;
     }
+  } else if (!intent || intent.kind === "none") {
+    return null;
   }
 
   async function handleRelay(payload: RelayPayload) {
@@ -128,6 +106,8 @@ export function DeskChatFooterItem({
         return;
       }
       setRelayTarget(null);
+      setArchiveEmailTarget(null);
+      setContextChoiceOpen(false);
       toast.show(`Relayed to ${res.orchestratorName ?? "orchestrator"}`, { variant: "success" });
       await refresh();
     } catch (err) {
@@ -137,8 +117,324 @@ export function DeskChatFooterItem({
     }
   }
 
+  async function handleConfirmArchiveAgent(item: DeskItem) {
+    if (!item.agentId) return;
+    setArchiving(true);
+    try {
+      await archiveAgentConfirmed(item);
+      setArchiveAgentTarget(null);
+      setContextChoiceOpen(false);
+      toast.show("Thread archived", { variant: "success" });
+      await refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Archive failed.");
+    } finally {
+      setArchiving(false);
+    }
+  }
+
+  const pendingDecisions = snapshot.items.filter((i) => i.bucket === "needs-you");
+
   if (isOrchestrator) {
     return (
+      <>
+        <View
+          style={{
+            marginHorizontal: 10,
+            marginTop: 14,
+            marginBottom: 4,
+            paddingHorizontal: 12,
+            paddingVertical: 8,
+            borderRadius: 12,
+            backgroundColor: theme.colors.surface1,
+            borderWidth: 1,
+            borderColor: theme.colors.border,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+          }}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Reveal pending decisions"
+            onPress={() => setDecisionsPopupOpen(true)}
+            style={({ pressed }) => ({
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              flex: 1,
+              minWidth: 0,
+              opacity: pressed ? 0.75 : 1,
+            })}
+          >
+            <Icon name="Layers" size={14} color={theme.colors.accent} />
+            <Text
+              numberOfLines={2}
+              style={{
+                flex: 1,
+                flexShrink: 1,
+                color: theme.colors.foreground,
+                fontSize: 13,
+                fontWeight: "600",
+                lineHeight: 18,
+              }}
+            >
+              {snapshot.counts.needsYou} need you · {snapshot.counts.inboxActionable} inbox
+              {snapshot.counts.calendar > 0 ? ` · ${snapshot.counts.calendar} cal` : ""}
+            </Text>
+          </Pressable>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
+            {pendingDecisions.length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Pop up pending decisions"
+                onPress={() => setDecisionsPopupOpen(true)}
+                style={({ pressed }) => ({
+                  minHeight: 36,
+                  paddingHorizontal: 10,
+                  borderRadius: 9,
+                  backgroundColor: theme.colors.accent,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                  opacity: pressed ? 0.82 : 1,
+                })}
+              >
+                <Icon name="ListChecks" size={13} color="#FFFFFF" />
+                <Text style={{ color: "#FFFFFF", fontSize: 12.5, fontWeight: "600" }}>
+                  Decisions
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open Decision Desk"
+              onPress={() => openScreen({ screenId: "home" })}
+              style={({ pressed }) => ({
+                minHeight: 36,
+                paddingHorizontal: 11,
+                borderRadius: 9,
+                backgroundColor: theme.colors.surface2,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                justifyContent: "center",
+                opacity: pressed ? 0.8 : 1,
+              })}
+            >
+              <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
+                Desk
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Popup Decisions Drawer right inside chat */}
+        <Modal
+          open={decisionsPopupOpen}
+          title={`Needs you (${pendingDecisions.length})`}
+          icon={<Icon name="ListChecks" size={16} color={theme.colors.accent} />}
+          onOpenChange={(open) => {
+            if (!open) setDecisionsPopupOpen(false);
+          }}
+        >
+          <Modal.Content scrollable style={{ gap: 8 }}>
+            {pendingDecisions.length === 0 ? (
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>
+                All caught up. No pending decisions right now.
+              </Text>
+            ) : (
+              pendingDecisions.slice(0, 12).map((item) => {
+                const hasDraft = Boolean(item.draft?.trim());
+                const needsApproval = itemNeedsApproval(item);
+                const hasGmail = Boolean(item.sourceAccount && item.sourceThreadId);
+                const age = formatRelativeAge(item.timestamp);
+
+                const actionLabel = hasDraft
+                  ? "Review draft"
+                  : needsApproval
+                    ? "Decide"
+                    : hasGmail
+                      ? "Archive email"
+                      : item.agentId
+                        ? "Open"
+                        : "Review";
+
+                const handleRowAction = () => {
+                  setDecisionsPopupOpen(false);
+                  if (hasDraft || needsApproval) {
+                    setRelayTarget({
+                      action: hasDraft ? "approve_wait" : "approve",
+                      itemId: item.id,
+                      clientName: item.clientName,
+                      clientSlug: item.clientSlug,
+                      title: item.title,
+                      draft: item.draft,
+                      account: item.sourceAccount,
+                      threadId: item.sourceThreadId,
+                      draftId: item.draftId,
+                      agentId: item.agentId,
+                      channel: item.draftChannel ?? item.trackedChannel,
+                      hasDraft,
+                    });
+                  } else if (hasGmail) {
+                    setArchiveEmailTarget({
+                      itemId: item.id,
+                      clientName: item.clientName,
+                      clientSlug: item.clientSlug,
+                      title: item.title,
+                      account: item.sourceAccount!,
+                      threadId: item.sourceThreadId!,
+                      agentId: item.agentId,
+                    });
+                  } else {
+                    openScreen({ screenId: "home", params: { section: "needs-you" } });
+                  }
+                };
+
+                return (
+                  <View
+                    key={item.id}
+                    style={{
+                      padding: 10,
+                      borderRadius: 11,
+                      backgroundColor: theme.colors.surface1,
+                      borderWidth: 1,
+                      borderColor: theme.colors.border,
+                      gap: 6,
+                    }}
+                  >
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
+                        <ClientMonogram monogram={item.clientMonogram} theme={theme} size={20} />
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            color: theme.colors.foregroundMuted,
+                            fontSize: 12,
+                            fontWeight: "600",
+                            flexShrink: 1,
+                          }}
+                        >
+                          {item.clientName}
+                          {age ? ` · ${age}` : ""}
+                        </Text>
+                        <OriginBadgeStrip input={originInputForItem(item)} theme={theme} mode="compact" />
+                      </View>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`${actionLabel} for ${item.title}`}
+                        onPress={handleRowAction}
+                        style={({ pressed }) => ({
+                          minHeight: 32,
+                          paddingHorizontal: 10,
+                          borderRadius: 8,
+                          backgroundColor: hasDraft ? theme.colors.accent : theme.colors.surface2,
+                          borderWidth: hasDraft ? 0 : 1,
+                          borderColor: theme.colors.border,
+                          justifyContent: "center",
+                          flexShrink: 0,
+                          opacity: pressed ? 0.8 : 1,
+                        })}
+                      >
+                        <Text
+                          style={{
+                            color: hasDraft ? "#FFFFFF" : theme.colors.foreground,
+                            fontSize: 12,
+                            fontWeight: "600",
+                          }}
+                        >
+                          {actionLabel}
+                        </Text>
+                      </Pressable>
+                    </View>
+                    <Text
+                      numberOfLines={2}
+                      style={{ color: theme.colors.foreground, fontSize: 13.5, fontWeight: "600", lineHeight: 18 }}
+                    >
+                      {item.title}
+                    </Text>
+                    {item.question || item.refresher.trim() !== item.title.trim() ? (
+                      <Text
+                        numberOfLines={2}
+                        style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 16 }}
+                      >
+                        {item.question ?? item.refresher}
+                      </Text>
+                    ) : null}
+                  </View>
+                );
+              })
+            )}
+
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", paddingTop: 4 }}>
+              <DeskButton
+                label="Open full Decision Desk"
+                icon="ArrowUpRight"
+                mini
+                theme={theme}
+                onPress={() => {
+                  setDecisionsPopupOpen(false);
+                  openScreen({ screenId: "home", params: { section: "needs-you" } });
+                }}
+              />
+            </View>
+          </Modal.Content>
+        </Modal>
+
+        <RelaySheetModal
+          target={relayTarget}
+          orchestratorName={snapshot.orchestratorName}
+          theme={theme}
+          sending={sending}
+          onClose={() => setRelayTarget(null)}
+          onSubmit={handleRelay}
+        />
+
+        <ArchiveEmailModal
+          target={archiveEmailTarget}
+          orchestratorName={snapshot.orchestratorName}
+          theme={theme}
+          sending={sending}
+          onClose={() => setArchiveEmailTarget(null)}
+          onSubmit={handleRelay}
+        />
+      </>
+    );
+  }
+
+  // Linked worker thread footer (narrow intent cleanly for TypeScript)
+  if (!intent || intent.kind === "none") return null;
+  const resolvedIntent = intent;
+  const footerIconName =
+    resolvedIntent.kind === "review_draft"
+      ? "MailCheck"
+      : resolvedIntent.kind === "decide"
+        ? "HelpCircle"
+        : resolvedIntent.kind === "archive_email"
+          ? "Mail"
+          : resolvedIntent.kind === "resolve_loop"
+            ? "CheckCircle2"
+            : "Layers";
+
+  const subHint =
+    resolvedIntent.kind === "decide"
+      ? resolvedIntent.question
+      : resolvedIntent.kind === "review_draft"
+        ? resolvedIntent.title
+        : resolvedIntent.kind === "resolve_loop"
+          ? resolvedIntent.refresher
+          : null;
+
+  return (
+    <>
       <View
         style={{
           marginHorizontal: 10,
@@ -150,162 +446,306 @@ export function DeskChatFooterItem({
           backgroundColor: theme.colors.surface1,
           borderWidth: 1,
           borderColor: theme.colors.border,
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 10,
+          gap: 6,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
-          <Icon name="Layers" size={14} color={theme.colors.accent} />
-          <Text
-            numberOfLines={2}
-            style={{
-              flex: 1,
-              flexShrink: 1,
-              color: theme.colors.foreground,
-              fontSize: 13,
-              fontWeight: "600",
-              lineHeight: 18,
-            }}
-          >
-            {snapshot.counts.needsYou} need you · {snapshot.counts.inboxActionable} inbox
-            {snapshot.counts.calendar > 0 ? ` · ${snapshot.counts.calendar} cal` : ""}
-          </Text>
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open Decision Desk"
-          onPress={() => openScreen({ screenId: "home" })}
-          style={({ pressed }) => ({
-            minHeight: 38,
-            paddingHorizontal: 12,
-            borderRadius: 9,
-            backgroundColor: theme.colors.surface2,
-            borderWidth: 1,
-            borderColor: theme.colors.border,
-            justifyContent: "center",
-            flexShrink: 0,
-            opacity: pressed ? 0.8 : 1,
-          })}
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+          }}
         >
-          <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
-            Desk
-          </Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  return (
-    <View
-      style={{
-        marginHorizontal: 10,
-        marginTop: 14,
-        marginBottom: 4,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderRadius: 12,
-        backgroundColor: theme.colors.surface1,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        gap: 8,
-      }}
-    >
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 8,
-          flexWrap: "wrap",
-        }}
-      >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
-          {isWorkingLive ? (
-            <WorkingPulseIndicator color={theme.colors.statusSuccess} size={7} />
-          ) : (
-            <Icon name={draftText ? "MailCheck" : "Layers"} size={15} color={theme.colors.accent} />
-          )}
-          <Text
-            numberOfLines={1}
-            style={{
-              flex: 1,
-              flexShrink: 1,
-              color: theme.colors.foreground,
-              fontSize: 13,
-              fontWeight: "600",
-            }}
-          >
-            {clientName}
-            {isWorkingLive
-              ? " · Working"
-              : draftText
-                ? " · Draft ready"
-                : linkedItem
-                  ? ` · ${bucketLabel(linkedItem.bucket)}`
-                  : ""}
-          </Text>
-        </View>
-        <View style={{ flexDirection: "row", gap: 6, flexShrink: 0 }}>
-          {actionableRecord && !isWorkingLive ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Approve from chat footer"
-              onPress={() =>
-                setRelayTarget({
-                  action: actionableRecord.draftText ? "approve_wait" : "approve",
-                  itemId: actionableRecord.itemId,
-                  clientName: actionableRecord.clientName,
-                  title: actionableRecord.title,
-                  draft: actionableRecord.draftText,
-                  account: actionableRecord.account,
-                  threadId: actionableRecord.threadId,
-                  draftId: actionableRecord.draftId,
-                  agentId,
-                  channel: actionableRecord.channel,
-                  hasDraft: Boolean(actionableRecord.draftText),
-                })
-              }
-              style={{
-                minHeight: 44,
-                paddingHorizontal: 14,
-                borderRadius: 10,
-                backgroundColor: theme.colors.accent,
-                justifyContent: "center",
-              }}
-            >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
+            {isWorkingLive ? (
+              <WorkingPulseIndicator color={theme.colors.statusSuccess} size={7} />
+            ) : (
+              <Icon name={footerIconName} size={14} color={theme.colors.accent} />
+            )}
+            <View style={{ flex: 1, minWidth: 0 }}>
               <Text
+                numberOfLines={1}
                 style={{
-                  color: "#FFFFFF",
+                  color: theme.colors.foreground,
                   fontSize: 13,
                   fontWeight: "600",
                 }}
               >
-                {actionableRecord.draftText ? "Approve draft" : "Approve"}
+                {resolvedIntent.clientName} · {resolvedIntent.badgeLabel}
+              </Text>
+              {subHint ? (
+                <Text
+                  numberOfLines={1}
+                  style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}
+                >
+                  {subHint}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+
+          <View style={{ flexDirection: "row", gap: 6, flexShrink: 0 }}>
+            {resolvedIntent.kind === "review_draft" ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Review outgoing draft"
+                onPress={() =>
+                  setRelayTarget({
+                    action: "approve_wait",
+                    itemId: resolvedIntent.itemId,
+                    clientName: resolvedIntent.clientName,
+                    clientSlug: resolvedIntent.clientSlug,
+                    title: resolvedIntent.title,
+                    draft: resolvedIntent.draftText,
+                    account: resolvedIntent.account,
+                    threadId: resolvedIntent.threadId,
+                    draftId: resolvedIntent.draftId,
+                    agentId,
+                    channel: resolvedIntent.channel,
+                    hasDraft: true,
+                  })
+                }
+                style={({ pressed }) => ({
+                  minHeight: 36,
+                  paddingHorizontal: 11,
+                  borderRadius: 9,
+                  backgroundColor: theme.colors.accent,
+                  justifyContent: "center",
+                  opacity: pressed ? 0.82 : 1,
+                })}
+              >
+                <Text style={{ color: "#FFFFFF", fontSize: 12.5, fontWeight: "600" }}>
+                  {resolvedIntent.primaryLabel}
+                </Text>
+              </Pressable>
+            ) : null}
+
+            {resolvedIntent.kind === "decide" || resolvedIntent.kind === "resolve_loop" ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={resolvedIntent.primaryLabel}
+                onPress={() => setContextChoiceOpen(true)}
+                style={({ pressed }) => ({
+                  minHeight: 36,
+                  paddingHorizontal: 11,
+                  borderRadius: 9,
+                  backgroundColor: theme.colors.accent,
+                  justifyContent: "center",
+                  opacity: pressed ? 0.82 : 1,
+                })}
+              >
+                <Text style={{ color: "#FFFFFF", fontSize: 12.5, fontWeight: "600" }}>
+                  {resolvedIntent.primaryLabel}
+                </Text>
+              </Pressable>
+            ) : null}
+
+            {resolvedIntent.kind === "archive_email" ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Archive linked Gmail thread"
+                onPress={() =>
+                  setArchiveEmailTarget({
+                    itemId: resolvedIntent.itemId,
+                    clientName: resolvedIntent.clientName,
+                    clientSlug: resolvedIntent.clientSlug,
+                    title: resolvedIntent.title,
+                    account: resolvedIntent.account,
+                    threadId: resolvedIntent.threadId,
+                    agentId,
+                  })
+                }
+                style={({ pressed }) => ({
+                  minHeight: 36,
+                  paddingHorizontal: 11,
+                  borderRadius: 9,
+                  backgroundColor: theme.colors.surface2,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                  justifyContent: "center",
+                  opacity: pressed ? 0.82 : 1,
+                })}
+              >
+                <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
+                  {resolvedIntent.primaryLabel}
+                </Text>
+              </Pressable>
+            ) : null}
+
+            {resolvedIntent.kind === "quiet_status" &&
+            resolvedIntent.canArchiveAgent &&
+            resolvedIntent.item ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Archive thread"
+                onPress={() => setArchiveAgentTarget(resolvedIntent.item)}
+                style={({ pressed }) => ({
+                  minHeight: 36,
+                  paddingHorizontal: 10,
+                  borderRadius: 9,
+                  backgroundColor: theme.colors.surface2,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                  justifyContent: "center",
+                  opacity: pressed ? 0.82 : 1,
+                })}
+              >
+                <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
+                  Archive
+                </Text>
+              </Pressable>
+            ) : null}
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open Decision Desk"
+              onPress={() => openScreen({ screenId: "home" })}
+              style={({ pressed }) => ({
+                minHeight: 36,
+                paddingHorizontal: 11,
+                borderRadius: 9,
+                backgroundColor: theme.colors.surface2,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                justifyContent: "center",
+                opacity: pressed ? 0.8 : 1,
+              })}
+            >
+              <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
+                Desk
               </Text>
             </Pressable>
-          ) : null}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Open Decision Desk"
-            onPress={() => openScreen({ screenId: "home" })}
-            style={{
-              minHeight: 44,
-              paddingHorizontal: 14,
-              borderRadius: 10,
-              backgroundColor: theme.colors.surface2,
-              borderWidth: 1,
-              borderColor: theme.colors.border,
-              justifyContent: "center",
-            }}
-          >
-            <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
-              Desk
-            </Text>
-          </Pressable>
+          </View>
         </View>
       </View>
+
+      {/* Contextual Decision / Loop Resolution Popup */}
+      {resolvedIntent.kind === "decide" || resolvedIntent.kind === "resolve_loop" ? (
+        <Modal
+          open={contextChoiceOpen}
+          title={`${resolvedIntent.clientName} · ${resolvedIntent.badgeLabel}`}
+          icon={
+            <Icon
+              name={resolvedIntent.kind === "decide" ? "HelpCircle" : "CheckCircle2"}
+              size={16}
+              color={theme.colors.accent}
+            />
+          }
+          onOpenChange={(open) => {
+            if (!open) setContextChoiceOpen(false);
+          }}
+        >
+          <Modal.Content scrollable style={{ gap: 10 }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
+              {resolvedIntent.title}
+            </Text>
+            {resolvedIntent.refresher.trim() !== resolvedIntent.title.trim() ? (
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13.5, lineHeight: 19 }}>
+                {resolvedIntent.refresher}
+              </Text>
+            ) : null}
+            {resolvedIntent.kind === "decide" ? (
+              <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>
+                {resolvedIntent.question}
+              </Text>
+            ) : null}
+
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 4 }}>
+              {resolvedIntent.kind === "decide" ? (
+                <DeskButton
+                  label="Approve"
+                  icon="Check"
+                  primary
+                  compact
+                  theme={theme}
+                  onPress={() => {
+                    setContextChoiceOpen(false);
+                    setRelayTarget({
+                      action: "approve",
+                      itemId: resolvedIntent.itemId,
+                      clientName: resolvedIntent.clientName,
+                      clientSlug: resolvedIntent.clientSlug,
+                      title: resolvedIntent.title,
+                      draft: null,
+                      account: resolvedIntent.account,
+                      threadId: resolvedIntent.threadId,
+                      agentId,
+                      channel: resolvedIntent.channel,
+                      hasDraft: false,
+                    });
+                  }}
+                />
+              ) : null}
+
+              <DeskButton
+                label={resolvedIntent.kind === "resolve_loop" ? "Update / note" : "Edit reply"}
+                icon="Pencil"
+                compact
+                theme={theme}
+                onPress={() => {
+                  setContextChoiceOpen(false);
+                  setRelayTarget({
+                    action: "edit",
+                    itemId: resolvedIntent.itemId,
+                    clientName: resolvedIntent.clientName,
+                    clientSlug: resolvedIntent.clientSlug,
+                    title: resolvedIntent.title,
+                    draft: null,
+                    account: resolvedIntent.account,
+                    threadId: resolvedIntent.threadId,
+                    agentId,
+                    hasDraft: false,
+                  });
+                }}
+              />
+
+              {resolvedIntent.hasGmailThread && resolvedIntent.account && resolvedIntent.threadId ? (
+                <DeskButton
+                  label="Archive email"
+                  icon="Archive"
+                  compact
+                  theme={theme}
+                  onPress={() => {
+                    setContextChoiceOpen(false);
+                    setArchiveEmailTarget({
+                      itemId: resolvedIntent.itemId,
+                      clientName: resolvedIntent.clientName,
+                      clientSlug: resolvedIntent.clientSlug,
+                      title: resolvedIntent.title,
+                      account: resolvedIntent.account!,
+                      threadId: resolvedIntent.threadId!,
+                      agentId,
+                    });
+                  }}
+                />
+              ) : null}
+
+              <DeskButton
+                label={resolvedIntent.kind === "resolve_loop" ? "Mark done" : "Dismiss"}
+                icon="CheckCircle2"
+                primary={resolvedIntent.kind === "resolve_loop"}
+                compact
+                theme={theme}
+                onPress={() => {
+                  setContextChoiceOpen(false);
+                  setRelayTarget({
+                    action: "dismiss",
+                    itemId: resolvedIntent.itemId,
+                    clientName: resolvedIntent.clientName,
+                    clientSlug: resolvedIntent.clientSlug,
+                    title: resolvedIntent.title,
+                    draft: null,
+                    account: resolvedIntent.account,
+                    threadId: resolvedIntent.threadId,
+                    agentId,
+                  });
+                }}
+              />
+            </View>
+          </Modal.Content>
+        </Modal>
+      ) : null}
 
       <RelaySheetModal
         target={relayTarget}
@@ -315,7 +755,24 @@ export function DeskChatFooterItem({
         onClose={() => setRelayTarget(null)}
         onSubmit={handleRelay}
       />
-    </View>
+
+      <ArchiveEmailModal
+        target={archiveEmailTarget}
+        orchestratorName={snapshot.orchestratorName}
+        theme={theme}
+        sending={sending}
+        onClose={() => setArchiveEmailTarget(null)}
+        onSubmit={handleRelay}
+      />
+
+      <ArchiveConfirmModal
+        item={archiveAgentTarget}
+        theme={theme}
+        archiving={archiving}
+        onClose={() => setArchiveAgentTarget(null)}
+        onConfirm={handleConfirmArchiveAgent}
+      />
+    </>
   );
 }
 

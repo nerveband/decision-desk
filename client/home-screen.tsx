@@ -21,6 +21,7 @@ import type {
   InboxChannel,
   InboxMessage,
 } from "../shared/contracts";
+import { itemNeedsApproval } from "../shared/thread-actions";
 import {
   ArchiveConfirmModal,
   BriefSummaryCard,
@@ -2856,31 +2857,101 @@ export function DeskHomeScreen({
             gap: 6,
           }}
         >
-          <DeskButton
-            label={selectedItemWorking ? "Working..." : "Approve"}
-            icon={selectedItemWorking ? "Loader" : "Check"}
-            primary
-            compact
-            disabled={selectedItemWorking}
-            fullWidth
-            theme={theme}
-            onPress={() =>
-              setRelayTarget({
-                action: selectedItem.draft ? "approve_wait" : "approve",
-                itemId: selectedItem.id,
-                clientName: selectedItem.clientName,
-                clientSlug: selectedItem.clientSlug,
-                title: selectedItem.title,
-                draft: selectedItem.draft,
-                account: selectedItem.sourceAccount,
-                threadId: selectedItem.sourceThreadId,
-                draftId: selectedItem.draftId,
-                agentId: selectedItem.agentId,
-                channel: selectedItem.draftChannel ?? selectedItem.trackedChannel,
-                hasDraft: Boolean(selectedItem.draft),
-              })
-            }
-          />
+          {selectedItemWorking ? (
+            <DeskButton
+              label="Working..."
+              icon="Loader"
+              primary
+              compact
+              disabled
+              fullWidth
+              theme={theme}
+              onPress={() => {}}
+            />
+          ) : itemNeedsApproval(selectedItem) ? (
+            <DeskButton
+              label="Approve"
+              icon="Check"
+              primary
+              compact
+              fullWidth
+              theme={theme}
+              onPress={() =>
+                setRelayTarget({
+                  action: selectedItem.draft ? "approve_wait" : "approve",
+                  itemId: selectedItem.id,
+                  clientName: selectedItem.clientName,
+                  clientSlug: selectedItem.clientSlug,
+                  title: selectedItem.title,
+                  draft: selectedItem.draft,
+                  account: selectedItem.sourceAccount,
+                  threadId: selectedItem.sourceThreadId,
+                  draftId: selectedItem.draftId,
+                  agentId: selectedItem.agentId,
+                  channel: selectedItem.draftChannel ?? selectedItem.trackedChannel,
+                  hasDraft: Boolean(selectedItem.draft),
+                })
+              }
+            />
+          ) : selectedItem.sourceAccount && selectedItem.sourceThreadId ? (
+            <DeskButton
+              label="Archive"
+              icon="Archive"
+              primary
+              compact
+              fullWidth
+              theme={theme}
+              onPress={() =>
+                setArchiveEmailTarget({
+                  itemId: selectedItem.id,
+                  clientName: selectedItem.clientName,
+                  clientSlug: selectedItem.clientSlug,
+                  title: selectedItem.title,
+                  account: selectedItem.sourceAccount!,
+                  threadId: selectedItem.sourceThreadId!,
+                  agentId: selectedItem.agentId,
+                })
+              }
+            />
+          ) : selectedItem.agentId && navigation?.openAgent ? (
+            <DeskButton
+              label="Open"
+              icon="ArrowUpRight"
+              primary
+              compact
+              fullWidth
+              theme={theme}
+              onPress={() =>
+                navigation.openAgent!({
+                  agentId: selectedItem.agentId!,
+                  serverId: host.id,
+                  ...(navigation.supportsFocusHost ? { focusHost: true } : {}),
+                })
+              }
+            />
+          ) : (
+            <DeskButton
+              label="Done"
+              icon="CheckCircle2"
+              primary
+              compact
+              fullWidth
+              theme={theme}
+              onPress={() =>
+                setRelayTarget({
+                  action: "dismiss",
+                  itemId: selectedItem.id,
+                  clientName: selectedItem.clientName,
+                  clientSlug: selectedItem.clientSlug,
+                  title: selectedItem.title,
+                  draft: null,
+                  account: selectedItem.sourceAccount,
+                  threadId: selectedItem.sourceThreadId,
+                  agentId: selectedItem.agentId,
+                })
+              }
+            />
+          )}
           <DeskButton
             label="Edit"
             icon="Pencil"

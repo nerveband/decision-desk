@@ -594,11 +594,16 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       if (effectiveDraft) {
         question = "Approve and send this draft, edit it, or dismiss?";
       } else if (agent.attentionReason === "permission") {
-        question = "This thread is waiting on permission or your decision to continue.";
-      } else if (agent.status === "error") {
+        question = "Waiting on permission in this thread to continue.";
+      } else if (agent.status === "error" || agent.attentionReason === "error") {
         question = "This thread hit an error. Review and send next instructions?";
+      } else if (loop?.state === "needs-me") {
+        question = "Resolve this open loop, update it, or park it?";
+      } else if (tracked?.state === "waiting") {
+        question = "Reply, draft a response, or archive this thread?";
       } else {
-        question = "Approve next step, edit instructions, or dismiss?";
+        // Plain finished Paseo chat or coding thread: do not synthesize a fake approval prompt
+        question = null;
       }
     }
 

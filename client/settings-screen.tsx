@@ -33,6 +33,15 @@ export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
       <SettingsSection title="Display">
         <SettingsCard>
           <SettingsRow label="Status" error={settings.error} />
+          <SettingsAction
+            label="Reset display settings to defaults"
+            actionLabel="Reset"
+            onPress={() => {
+              void settings.reset().then((ok) => {
+                if (ok) toast.show("Display settings reset", { variant: "success" });
+              });
+            }}
+          />
         </SettingsCard>
       </SettingsSection>
     );

@@ -19,6 +19,7 @@ import type {
   DeskItem,
   RelayAction,
 } from "../shared/contracts";
+import { itemNeedsApproval } from "../shared/thread-actions";
 import {
   DEFAULT_DEVICE_PREFS,
   bucketColor,
@@ -461,6 +462,7 @@ export function DecisionCard({
   const canEmbedChat = typeof AgentChat === "function" && Boolean(item.agentId);
   const canExternalLink = typeof ExternalLink === "function";
   const hasGmailThread = Boolean(item.sourceAccount && item.sourceThreadId);
+  const needsApproval = itemNeedsApproval(item);
 
   const effectiveBucket = isWorkingLive ? "working" : item.bucket;
   const pillColor = isWorkingLive
@@ -851,13 +853,13 @@ export function DecisionCard({
           </View>
         ) : null}
 
-        {/* Decision controls (Approve is locked while the agent is actively working!) */}
+        {/* Decision controls (adapted to context: only show Approve when a draft or explicit decision needs approval) */}
         {showInlineDecisionButtons &&
         (item.bucket === "needs-you" || item.loopState === "needs-me" || isWorkingLive) ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 2 }}>
             {isWorkingLive ? (
               <DeskTooltip
-                text="Approve stays disabled while this agent is working. Use Live chat to steer or wait until it finishes."
+                text="Actions stay locked while this agent is working. Use Voice & chat to steer or wait until it finishes."
                 theme={theme}
               >
                 <DeskButton
@@ -868,7 +870,7 @@ export function DecisionCard({
                   onPress={() => {}}
                 />
               </DeskTooltip>
-            ) : (
+            ) : needsApproval ? (
               <DeskButton
                 label={item.draft ? "Approve & send..." : "Approve"}
                 icon="Check"
@@ -876,10 +878,10 @@ export function DecisionCard({
                 theme={theme}
                 onPress={() => onRelay(makeTarget(item.draft ? "approve_wait" : "approve"))}
               />
-            )}
+            ) : null}
 
             <DeskButton
-              label={isWorkingLive ? "Queue note" : "Edit"}
+              label={isWorkingLive ? "Queue note" : needsApproval ? "Edit" : "Reply / note"}
               icon="Pencil"
               theme={theme}
               onPress={() => onRelay(makeTarget("edit"))}
@@ -893,6 +895,7 @@ export function DecisionCard({
                 <DeskButton
                   label="Archive email"
                   icon="Archive"
+                  primary={!isWorkingLive && !needsApproval}
                   theme={theme}
                   onPress={() =>
                     onArchiveEmail({
@@ -909,8 +912,8 @@ export function DecisionCard({
               </DeskTooltip>
             ) : (
               <DeskButton
-                label="Dismiss"
-                icon="X"
+                label={needsApproval ? "Dismiss" : "Done"}
+                icon={needsApproval ? "X" : "CheckCircle2"}
                 disabled={isWorkingLive}
                 theme={theme}
                 onPress={() => onRelay(makeTarget("dismiss"))}
@@ -925,7 +928,7 @@ export function DecisionCard({
             <DeskButton
               label="Open thread"
               icon="ArrowUpRight"
-              primary={!isWorkingLive && item.bucket !== "needs-you"}
+              primary={!isWorkingLive && (item.bucket !== "needs-you" || (!needsApproval && !hasGmailThread))}
               mini={layout.compact}
               theme={theme}
               onPress={openThread}

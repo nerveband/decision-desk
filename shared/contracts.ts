@@ -568,6 +568,7 @@ export const deskDeviceSettings = defineSettings({
   id: "preferences",
   scope: "device",
   version: 8,
+  migrate: (prev) => (prev && typeof prev === "object" && !Array.isArray(prev) ? prev : {}),
   schema: z.object({
     defaultSection: DeskSectionSchema.default("needs-you"),
     viewMode: DeskViewModeSchema.default("split"),
@@ -604,6 +605,7 @@ export const deskHostSettings = defineSettings({
   id: "sources",
   scope: "host",
   version: 3,
+  migrate: (prev) => (prev && typeof prev === "object" && !Array.isArray(prev) ? prev : {}),
   schema: z.object({
     configPath: z.string().default(""),
     userName: z.string().default(""),
