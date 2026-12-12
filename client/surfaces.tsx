@@ -5,7 +5,7 @@ import type {
   PluginComposerPillPopoverProps,
   PluginWorkspacePanelProps,
 } from "@getpaseo/plugin/client";
-import { ComposerPill, Icon, Modal, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { ComposerPill, Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { DeskItem } from "../shared/contracts";
@@ -14,6 +14,7 @@ import {
   ArchiveConfirmModal,
   ClientMonogram,
   DeskButton,
+  DeskSheetModal,
   RelaySheetModal,
   StartTaskModal,
   StatePill,
@@ -230,15 +231,15 @@ export function DeskChatFooterItem({
         </View>
 
         {/* Popup Decisions Drawer right inside chat */}
-        <Modal
+        <DeskSheetModal
           open={decisionsPopupOpen}
           title={`Needs you (${pendingDecisions.length})`}
-          icon={<Icon name="ListChecks" size={16} color={theme.colors.accent} />}
-          onOpenChange={(open) => {
-            if (!open) setDecisionsPopupOpen(false);
-          }}
+          icon={<Icon name="ListChecks" size={17} color={theme.colors.accent} />}
+          theme={theme}
+          maxWidth={760}
+          onClose={() => setDecisionsPopupOpen(false)}
         >
-          <Modal.Content scrollable style={{ gap: 8 }}>
+          <View style={{ gap: 10 }}>
             {pendingDecisions.length === 0 ? (
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>
                 All caught up. No pending decisions right now.
@@ -386,8 +387,8 @@ export function DeskChatFooterItem({
                 }}
               />
             </View>
-          </Modal.Content>
-        </Modal>
+          </View>
+        </DeskSheetModal>
 
         <RelaySheetModal
           target={relayTarget}
@@ -622,21 +623,21 @@ export function DeskChatFooterItem({
 
       {/* Contextual Decision / Loop Resolution Popup */}
       {resolvedIntent.kind === "decide" || resolvedIntent.kind === "resolve_loop" ? (
-        <Modal
+        <DeskSheetModal
           open={contextChoiceOpen}
           title={`${resolvedIntent.clientName} · ${resolvedIntent.badgeLabel}`}
           icon={
             <Icon
               name={resolvedIntent.kind === "decide" ? "HelpCircle" : "CheckCircle2"}
-              size={16}
+              size={17}
               color={theme.colors.accent}
             />
           }
-          onOpenChange={(open) => {
-            if (!open) setContextChoiceOpen(false);
-          }}
+          theme={theme}
+          maxWidth={680}
+          onClose={() => setContextChoiceOpen(false)}
         >
-          <Modal.Content scrollable style={{ gap: 10 }}>
+          <View style={{ gap: 14 }}>
             <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
               {resolvedIntent.title}
             </Text>
@@ -743,8 +744,8 @@ export function DeskChatFooterItem({
                 }}
               />
             </View>
-          </Modal.Content>
-        </Modal>
+          </View>
+        </DeskSheetModal>
       ) : null}
 
       <RelaySheetModal

@@ -14,7 +14,7 @@ import {
   type SidebarBadgeMode,
   type WorkspaceBadgeMode,
 } from "../shared/contracts";
-import { ClientMonogram, DeskButton } from "./components";
+import { ClientMonogram, DeskButton, DeskSheetModal } from "./components";
 import { DEFAULT_DEVICE_PREFS, type RelayPayload } from "./data";
 
 export interface ArchiveEmailTarget {
@@ -78,17 +78,16 @@ export function ArchiveEmailModal({
   ];
 
   return (
-    <Modal
+    <DeskSheetModal
       open={Boolean(target)}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
+      onClose={onClose}
       title="Archive associated email"
-      icon={<Icon name="Archive" size={16} color={theme.colors.accent} />}
+      icon={<Icon name="Archive" size={17} color={theme.colors.accent} />}
+      theme={theme}
+      maxWidth={680}
     >
-      <Modal.Content>
         {target ? (
-          <View style={{ gap: 14 }}>
+          <View style={{ gap: 16 }}>
             <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600" }}>
               {target.title}
             </Text>
@@ -179,8 +178,7 @@ export function ArchiveEmailModal({
             </View>
           </View>
         ) : null}
-      </Modal.Content>
-    </Modal>
+    </DeskSheetModal>
   );
 }
 
@@ -703,16 +701,15 @@ export function CustomizeViewModal({
   ];
 
   return (
-    <Modal
+    <DeskSheetModal
       open={open}
-      onOpenChange={(next) => {
-        if (!next) onClose();
-      }}
+      onClose={onClose}
       title="Customize Decision Desk"
-      icon={<Icon name="SlidersHorizontal" size={16} color={theme.colors.accent} />}
+      icon={<Icon name="SlidersHorizontal" size={17} color={theme.colors.accent} />}
+      theme={theme}
+      maxWidth={740}
     >
-      <Modal.Content>
-        <View style={{ gap: 16 }}>
+        <View style={{ gap: 18 }}>
           {/* Default View Mode */}
           <View style={{ gap: 8 }}>
             <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
@@ -1011,7 +1008,6 @@ export function CustomizeViewModal({
             })}
           </View>
         </View>
-      </Modal.Content>
-    </Modal>
+    </DeskSheetModal>
   );
 }

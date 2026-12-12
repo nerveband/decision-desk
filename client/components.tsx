@@ -5,12 +5,13 @@ import {
   Icon,
   Markdown,
   Modal,
+  ScrollView,
   TextInput,
   copyText,
   useToast,
 } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { useEffect, useState, type ReactNode } from "react";
+import { Modal as RNModal, Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
 import type {
   BriefCard,
   CalendarProposal,
@@ -1400,6 +1401,181 @@ export function BriefSummaryCard({
   );
 }
 
+/**
+ * Responsive wide dialog across desktop, tablet, and mobile:
+ * - Mobile (<680px): uses Paseo's native bottom sheet <Modal> so iOS/Android safe-area & keyboard gestures stay native.
+ * - Tablet & Desktop (>=680px): renders a spacious, airy centered dialog (up to maxWidth) instead of Paseo's 520px cap.
+ */
+export function DeskSheetModal({
+  open,
+  title,
+  icon,
+  theme,
+  maxWidth = 760,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  title: string;
+  icon?: ReactNode;
+  theme: PluginHostProps["theme"];
+  maxWidth?: number;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const { width } = useWindowDimensions();
+  const isCompact = width > 0 && width < 680;
+
+  useEffect(() => {
+    if (!open || isCompact || Platform.OS !== "web") return;
+    const win = globalThis as unknown as {
+      addEventListener?: (t: string, fn: (e: { key?: string }) => void) => void;
+      removeEventListener?: (t: string, fn: (e: { key?: string }) => void) => void;
+    };
+    const onKey = (e: { key?: string }) => {
+      if (e.key === "Escape") onClose();
+    };
+    win.addEventListener?.("keydown", onKey);
+    return () => {
+      win.removeEventListener?.("keydown", onKey);
+    };
+  }, [open, isCompact, onClose]);
+
+  if (isCompact) {
+    return (
+      <Modal
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) onClose();
+        }}
+        title={title}
+        icon={icon}
+      >
+        <Modal.Content
+          scrollable
+          contentContainerStyle={{
+            paddingHorizontal: 18,
+            paddingTop: 14,
+            paddingBottom: 26,
+            gap: 16,
+          }}
+        >
+          {children}
+        </Modal.Content>
+      </Modal>
+    );
+  }
+
+  if (!open) return null;
+
+  return (
+    <RNModal
+      visible={open}
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+    >
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: "rgba(18, 18, 20, 0.34)",
+          justifyContent: "center",
+          alignItems: "center",
+          paddingHorizontal: width >= 1024 ? 32 : 20,
+          paddingVertical: 24,
+        }}
+      >
+        <Pressable
+          accessibilityLabel="Close dialog"
+          onPress={onClose}
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+          }}
+        />
+        <View
+          style={{
+            width: width >= 1024 ? "88%" : "94%",
+            maxWidth,
+            maxHeight: "88%",
+            borderRadius: 18,
+            backgroundColor: theme.colors.surface0,
+            borderWidth: 1,
+            borderColor: theme.colors.border,
+            overflow: "hidden",
+            shadowColor: "#000000",
+            shadowOpacity: 0.16,
+            shadowRadius: 28,
+            shadowOffset: { width: 0, height: 12 },
+          }}
+        >
+          {/* Spacious modal header */}
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              paddingHorizontal: 24,
+              paddingVertical: 18,
+              borderBottomWidth: 1,
+              borderColor: theme.colors.border,
+              backgroundColor: theme.colors.surface1,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
+              {icon}
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: theme.colors.foreground,
+                  fontSize: 17,
+                  fontWeight: "600",
+                  flexShrink: 1,
+                }}
+              >
+                {title}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Close ${title}`}
+              onPress={onClose}
+              style={({ pressed }) => ({
+                width: 36,
+                height: 36,
+                borderRadius: 9,
+                backgroundColor: theme.colors.surface2,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.78 : 1,
+              })}
+            >
+              <Icon name="X" size={16} color={theme.colors.foreground} />
+            </Pressable>
+          </View>
+
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              paddingHorizontal: 24,
+              paddingVertical: 22,
+              gap: 18,
+            }}
+          >
+            {children}
+          </ScrollView>
+        </View>
+      </View>
+    </RNModal>
+  );
+}
+
 export function RelaySheetModal({
   target,
   orchestratorName,
@@ -1470,82 +1646,124 @@ export function RelaySheetModal({
           ? "Request draft reply"
           : "Dismiss & notify orchestrator";
 
+  const { width } = useWindowDimensions();
+  const isCompact = width > 0 && width < 680;
+
   return (
-    <Modal
+    <DeskSheetModal
       open={Boolean(target)}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
+      onClose={onClose}
       title={heading}
-      icon={<Icon name="Send" size={16} color={theme.colors.accent} />}
+      icon={<Icon name="Send" size={17} color={theme.colors.accent} />}
+      theme={theme}
+      maxWidth={780}
     >
-      <Modal.Content>
-        {target ? (
-          <View style={{ gap: 14 }}>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 15, lineHeight: 22 }}>
-              Posts only to {orchestratorName ?? "your orchestrator agent"}. Never sends email,
-              WhatsApp, or calendar invites directly.
+      {target ? (
+        <View style={{ gap: isCompact ? 14 : 18 }}>
+          {/* Clean context summary pill so you know exactly what item you are relaying */}
+          <View
+            style={{
+              paddingHorizontal: isCompact ? 13 : 16,
+              paddingVertical: isCompact ? 11 : 13,
+              borderRadius: 12,
+              backgroundColor: theme.colors.surface1,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+              gap: 4,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: theme.colors.accent,
+                  fontSize: 12,
+                  fontWeight: "700",
+                  letterSpacing: 0.2,
+                }}
+              >
+                {target.clientName}
+                {target.channel ? ` · ${target.channel}` : ""}
+              </Text>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+                Relays to {orchestratorName ?? "orchestrator"} only
+              </Text>
+            </View>
+            <Text
+              style={{
+                color: theme.colors.foreground,
+                fontSize: isCompact ? 15 : 16.5,
+                fontWeight: "600",
+                lineHeight: isCompact ? 20 : 23,
+              }}
+            >
+              {target.title}
             </Text>
+          </View>
 
-            {isApproveMode && target.hasDraft ? (
-              <View style={{ gap: 8 }}>
-                {(
-                  [
-                    {
-                      id: "approve_wait" as const,
-                      title: "Send, archive & track reply",
-                      hint: "Sends draft, archives Gmail thread + Paseo agent, and keeps it in Waiting for 3-day follow-up.",
-                      icon: "Clock",
-                    },
-                    {
-                      id: "approve_close" as const,
-                      title: "Send & close (no follow-up)",
-                      hint: "Sends draft, archives Gmail thread + Paseo agent, no follow-up reminder (new replies still return to Inbox).",
-                      icon: "CheckCircle2",
-                    },
-                  ] as const
-                ).map((choice) => {
-                  const active = selectedAction === choice.id;
-                  return (
-                    <Pressable
-                      key={choice.id}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected: active }}
-                      accessibilityLabel={choice.title}
-                      onPress={() => {
-                        setSelectedAction(choice.id);
-                        setMessageText(buildMessage(target, choice.id));
-                      }}
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "flex-start",
-                        gap: 10,
-                        padding: 12,
-                        borderRadius: 12,
-                        backgroundColor: active ? theme.colors.surface2 : theme.colors.surface0,
-                        borderWidth: 1,
-                        borderColor: active ? theme.colors.accent : theme.colors.border,
-                      }}
-                    >
-                      <Icon
-                        name={choice.icon}
-                        size={18}
-                        color={active ? theme.colors.accent : theme.colors.foregroundMuted}
-                      />
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
-                          {choice.title}
-                        </Text>
-                        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 18 }}>
-                          {choice.hint}
-                        </Text>
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            ) : null}
+          {isApproveMode && target.hasDraft ? (
+            <View style={{ gap: 10 }}>
+              {(
+                [
+                  {
+                    id: "approve_wait" as const,
+                    title: "Send, archive & track reply",
+                    hint: "Sends draft, archives Gmail thread + Paseo agent, and keeps it in Waiting for 3-day follow-up.",
+                    icon: "Clock",
+                  },
+                  {
+                    id: "approve_close" as const,
+                    title: "Send & close (no follow-up)",
+                    hint: "Sends draft, archives Gmail thread + Paseo agent, no follow-up reminder (new replies still return to Inbox).",
+                    icon: "CheckCircle2",
+                  },
+                ] as const
+              ).map((choice) => {
+                const active = selectedAction === choice.id;
+                return (
+                  <Pressable
+                    key={choice.id}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={choice.title}
+                    onPress={() => {
+                      setSelectedAction(choice.id);
+                      setMessageText(buildMessage(target, choice.id));
+                    }}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "flex-start",
+                      gap: 12,
+                      padding: isCompact ? 12 : 15,
+                      borderRadius: 12,
+                      backgroundColor: active ? theme.colors.surface2 : theme.colors.surface0,
+                      borderWidth: 1,
+                      borderColor: active ? theme.colors.accent : theme.colors.border,
+                    }}
+                  >
+                    <Icon
+                      name={choice.icon}
+                      size={18}
+                      color={active ? theme.colors.accent : theme.colors.foregroundMuted}
+                    />
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
+                        {choice.title}
+                      </Text>
+                      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13.5, lineHeight: 19 }}>
+                        {choice.hint}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
 
+          <View style={{ gap: 6 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, fontWeight: "600" }}>
+              Instruction message (editable)
+            </Text>
             <TextInput
               multiline
               value={messageText}
@@ -1553,48 +1771,67 @@ export function RelaySheetModal({
               placeholder="Message to orchestrator..."
               placeholderTextColor={theme.colors.foregroundMuted}
               style={{
-                minHeight: 132,
-                padding: 12,
-                borderRadius: 12,
+                minHeight: isCompact ? 185 : target.draft ? 280 : 220,
+                paddingHorizontal: isCompact ? 14 : 18,
+                paddingVertical: isCompact ? 14 : 16,
+                borderRadius: 13,
                 borderWidth: 1,
                 borderColor: theme.colors.border,
-                backgroundColor: theme.colors.surface0,
+                backgroundColor: theme.colors.surface1,
                 color: theme.colors.foreground,
-                fontSize: 16,
-                lineHeight: 22,
+                fontSize: isCompact ? 15 : 16,
+                lineHeight: isCompact ? 22 : 25,
                 textAlignVertical: "top",
               }}
             />
-
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 10 }}>
-              <DeskButton label="Cancel" theme={theme} onPress={onClose} disabled={sending} />
-              <DeskButton
-                label={sending ? "Sending..." : `Send to ${orchestratorName ?? "orchestrator"}`}
-                icon="Send"
-                primary
-                disabled={sending || !messageText.trim()}
-                theme={theme}
-                onPress={() => {
-                  void onSubmit({
-                    action: selectedAction,
-                    itemId: target.itemId,
-                    clientName: target.clientName,
-                    clientSlug: target.clientSlug,
-                    title: target.title,
-                    customMessage: messageText.trim(),
-                    account: target.account ?? undefined,
-                    threadId: target.threadId ?? undefined,
-                    draftId: target.draftId ?? undefined,
-                    agentId: target.agentId ?? undefined,
-                    channel: target.channel ?? undefined,
-                  });
-                }}
-              />
-            </View>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, lineHeight: 18 }}>
+              Posts only to {orchestratorName ?? "your orchestrator agent"}. Never sends email,
+              WhatsApp, or calendar invites directly.
+            </Text>
           </View>
-        ) : null}
-      </Modal.Content>
-    </Modal>
+
+          <View
+            style={{
+              flexDirection: "row",
+              justifyContent: "flex-end",
+              gap: 10,
+              paddingTop: 4,
+            }}
+          >
+            <DeskButton
+              label="Cancel"
+              theme={theme}
+              fullWidth={isCompact}
+              onPress={onClose}
+              disabled={sending}
+            />
+            <DeskButton
+              label={sending ? "Sending..." : `Send to ${orchestratorName ?? "orchestrator"}`}
+              icon="Send"
+              primary
+              fullWidth={isCompact}
+              disabled={sending || !messageText.trim()}
+              theme={theme}
+              onPress={() => {
+                void onSubmit({
+                  action: selectedAction,
+                  itemId: target.itemId,
+                  clientName: target.clientName,
+                  clientSlug: target.clientSlug,
+                  title: target.title,
+                  customMessage: messageText.trim(),
+                  account: target.account ?? undefined,
+                  threadId: target.threadId ?? undefined,
+                  draftId: target.draftId ?? undefined,
+                  agentId: target.agentId ?? undefined,
+                  channel: target.channel ?? undefined,
+                });
+              }}
+            />
+          </View>
+        </View>
+      ) : null}
+    </DeskSheetModal>
   );
 }
 
@@ -1647,17 +1884,16 @@ export function StartTaskModal({
         : "Default work agent routing";
 
   return (
-    <Modal
+    <DeskSheetModal
       open={Boolean(seed)}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
+      onClose={onClose}
       title="Start task in Paseo"
-      icon={<Icon name="Sparkles" size={16} color={theme.colors.accent} />}
+      icon={<Icon name="Sparkles" size={17} color={theme.colors.accent} />}
+      theme={theme}
+      maxWidth={740}
     >
-      <Modal.Content>
         {seed ? (
-          <View style={{ gap: 12 }}>
+          <View style={{ gap: 14 }}>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 15, lineHeight: 22 }}>
               Relays a structured launch request to {orchestratorName ?? "your orchestrator"} to open a
               top-level work agent in the right project workspace.
@@ -1745,15 +1981,16 @@ export function StartTaskModal({
               placeholder="What should the agent do? (Do reversible work first, draft reply, share preview...)"
               placeholderTextColor={theme.colors.foregroundMuted}
               style={{
-                minHeight: 104,
-                padding: 12,
-                borderRadius: 10,
+                minHeight: 165,
+                paddingHorizontal: 16,
+                paddingVertical: 14,
+                borderRadius: 12,
                 borderWidth: 1,
                 borderColor: theme.colors.border,
-                backgroundColor: theme.colors.surface0,
+                backgroundColor: theme.colors.surface1,
                 color: theme.colors.foreground,
                 fontSize: 16,
-                lineHeight: 22,
+                lineHeight: 24,
                 textAlignVertical: "top",
               }}
             />
@@ -1823,8 +2060,7 @@ export function StartTaskModal({
             </View>
           </View>
         ) : null}
-      </Modal.Content>
-    </Modal>
+    </DeskSheetModal>
   );
 }
 
