@@ -15,6 +15,7 @@ import {
   ClientMonogram,
   DeskButton,
   DeskSheetModal,
+  ProofAndAttachmentsGrid,
   RelaySheetModal,
   StartTaskModal,
   StatePill,
@@ -795,6 +796,9 @@ export function DeskComposerPill({
   const linkedInbox = snapshot.inboxMessages.find((m) => m.linkedAgentId === agentId) ?? null;
   const hasDraft = Boolean(linkedItem?.draft || linkedInbox?.draft);
   const hasEmail = Boolean(linkedItem?.sourceBodyHtml || linkedInbox?.bodyHtml || linkedInbox);
+  const refCount =
+    (linkedItem?.previewLinks?.length ?? linkedInbox?.previewLinks?.length ?? 0) +
+    (linkedItem?.attachments?.length ?? linkedInbox?.attachments?.length ?? 0);
 
   if (isOrchestrator) {
     if (snapshot.counts.needsYou === 0 && snapshot.counts.inboxActionable === 0) return null;
@@ -808,13 +812,13 @@ export function DeskComposerPill({
     );
   }
 
-  if (!hasDraft && !hasEmail) return null;
+  if (!hasDraft && !hasEmail && refCount === 0) return null;
 
   return (
     <ComposerPill
-      icon={hasDraft ? "MailCheck" : "Mail"}
-      label={hasDraft ? "Draft ready" : "Source email"}
-      title={hasDraft ? "Review staged outgoing draft" : "Read source email inline"}
+      icon={hasDraft ? "MailCheck" : hasEmail ? "Mail" : "Link"}
+      label={hasDraft ? "Draft ready" : hasEmail ? "Source email" : "Links & files"}
+      title="Quick look: draft, links, files, and source message"
       onPress={() => openPopover(DeskPillPopover)}
     />
   );
@@ -834,12 +838,15 @@ function DeskPillPopover({
   const draftText = linkedItem?.draft ?? linkedInbox?.draft?.bodyText ?? null;
   const emailHtml = linkedItem?.sourceBodyHtml ?? linkedInbox?.bodyHtml ?? null;
   const emailText = linkedItem?.sourceBodyText ?? linkedInbox?.bodyText ?? "";
+  const previewLinks = linkedItem?.previewLinks ?? linkedInbox?.previewLinks;
+  const attachments = linkedItem?.attachments ?? linkedInbox?.attachments;
+  const hasRefs = (previewLinks?.length ?? 0) + (attachments?.length ?? 0) > 0;
 
   return (
-    <View style={{ padding: 14, gap: 12, maxWidth: 460 }}>
+    <ScrollView style={{ maxHeight: 620 }} contentContainerStyle={{ padding: 14, gap: 12, maxWidth: 460 }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
         <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600" }}>
-          {draftText ? "Staged outgoing draft" : "Linked source email"}
+          {draftText ? "Staged outgoing draft" : hasRefs && !emailText ? "Links & files" : "Linked source email"}
         </Text>
         <Pressable
           accessibilityRole="button"
@@ -860,6 +867,22 @@ function DeskPillPopover({
         <DeskHtmlView html={draftHtml} fallbackText={draftText} theme={theme} maxHeight={260} />
       ) : null}
 
+      {hasRefs ? (
+        <View style={{ gap: 6 }}>
+          {draftText || emailText ? (
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
+              Links & files
+            </Text>
+          ) : null}
+          <ProofAndAttachmentsGrid
+            previewLinks={previewLinks}
+            attachments={attachments}
+            compact
+            theme={theme}
+          />
+        </View>
+      ) : null}
+
       {emailHtml || emailText ? (
         <View style={{ gap: 4 }}>
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
@@ -868,7 +891,7 @@ function DeskPillPopover({
           <DeskHtmlView html={emailHtml} fallbackText={emailText} theme={theme} maxHeight={260} />
         </View>
       ) : null}
-    </View>
+    </ScrollView>
   );
 }
 
