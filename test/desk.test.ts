@@ -1947,3 +1947,28 @@ test("reliability: quiet when green, names the exact broken channel, and matches
   assert.equal(findSendReceipt(rel.sendReceipts, { threadId: "T-8" }), null);
   assert.equal(findSendReceipt(rel.sendReceipts, { threadId: "T-9", sinceMs: now + 60 * 60_000 }), null);
 });
+
+test("dot-connector findings are rewritten into what happened and what to do", () => {
+  const [rec] = parseExplicitDecisionsJson(
+    JSON.stringify([
+      {
+        id: "finding-abc",
+        client: "isla",
+        title: "[Finding] ISLA: Gmail + Whatsapp overlap (islamic, leaders, protect)",
+        refresher: "Both gmail (Shaza Khan, ISLA) and whatsapp (ISLA Team) mention islamic, leaders, protect for isla.",
+        who: "Finding (gmail + whatsapp)",
+        action: "Approve starting one worker to handle both gmail and whatsapp threads together",
+        question: "Connect both threads and draft a unified next step for isla?",
+        channel: "proposed-task",
+        sourceBodyText:
+          "Both gmail ... \n- Gmail (Shaza Khan, ISLA): URGENT- Website Security Measures\n- WhatsApp (ISLA Team): Reuters story",
+      },
+    ]),
+  );
+  assert.equal(rec.title, "URGENT- Website Security Measures (also on WhatsApp)");
+  assert.equal(rec.who, "Shaza Khan (email) and ISLA Team (WhatsApp)");
+  assert.match(rec.refresher, /^Shaza Khan emailed "URGENT- Website Security Measures", and the ISLA Team WhatsApp chat/);
+  assert.equal(rec.approveLabel, "Start one agent");
+  assert.equal(rec.dismissLabel, "Not needed");
+  assert.doesNotMatch(`${rec.title} ${rec.refresher} ${rec.action}`, /islamic, leaders|\[Finding\]/);
+});

@@ -74,6 +74,58 @@ export interface ExplicitDecisionRecord {
   urgency: "high" | "normal" | "low";
   agentId: string | null;
   createdAt: string | null;
+  approveLabel?: string | null;
+  dismissLabel?: string | null;
+}
+
+const FINDING_CHANNEL_LABELS: Record<string, string> = {
+  gmail: "email",
+  whatsapp: "WhatsApp",
+  slack: "Slack",
+  imessage: "iMessage",
+};
+
+/**
+ * dot-connector findings arrive as keyword soup ("ISLA: Gmail + Whatsapp overlap (islamic,
+ * leaders, protect)"). Rewrite them from their source lines into what happened and what to do.
+ */
+export function humanizeFinding(rec: ExplicitDecisionRecord): ExplicitDecisionRecord {
+  if (!/^finding-/i.test(rec.id) && !/^\[finding\]/i.test(rec.title)) return rec;
+  const sources: { channel: string; who: string; subject: string }[] = [];
+  for (const line of (rec.sourceBodyText ?? "").split("\n")) {
+    const m = line.match(/^\s*-\s*(gmail|whatsapp|slack|imessage)\s*\(([^)]*)\):\s*(.+)$/i);
+    if (m) sources.push({ channel: m[1].toLowerCase(), who: m[2].trim(), subject: m[3].trim() });
+  }
+  const clientLabel = rec.title.match(/^\[finding\]\s*([^:]+):/i)?.[1]?.trim() ?? null;
+  const placeOf = (c: string) => FINDING_CHANNEL_LABELS[c] ?? c;
+  const places = Array.from(new Set(sources.map((s) => placeOf(s.channel))));
+  const placesText = places.length >= 2 ? `${places.slice(0, -1).join(", ")} and ${places[places.length - 1]}` : "two places";
+  // Lead with the email subject: it is usually the clearest statement of the topic
+  const lead = sources.find((s) => s.channel === "gmail") ?? sources[0] ?? null;
+  const topic = lead ? lead.subject.replace(/^(re|fwd?):\s*/i, "").slice(0, 90) : null;
+  const who = sources.map((s) => `${s.who.split(",")[0].trim()} (${placeOf(s.channel)})`).join(" and ");
+  const summary = sources
+    .map((s, i) => {
+      const name = s.who.split(",")[0].trim();
+      if (s.channel === "gmail") return `${name} emailed "${s.subject.slice(0, 80)}"`;
+      return `${i === 0 ? name : `the ${name}`} ${placeOf(s.channel)} chat is discussing something related`;
+    })
+    .join(", and ");
+  const sentence = summary ? `${summary.charAt(0).toUpperCase()}${summary.slice(1)}.` : null;
+  return {
+    ...rec,
+    title: topic
+      ? `${topic} (also on ${places.filter((p) => p !== placeOf(lead!.channel)).join(" and ") || "another channel"})`
+      : `${clientLabel ?? "Same topic"} in ${placesText}`,
+    who: who || rec.who,
+    refresher: sentence ?? rec.refresher,
+    ask: sentence ?? rec.ask,
+    action:
+      "Start one agent on both threads. It reads them and drafts one reply for you to check. Nothing is sent without you.",
+    question: "Want one agent to handle both threads together?",
+    approveLabel: "Start one agent",
+    dismissLabel: "Not needed",
+  };
 }
 
 export interface InboxFeedRecord {
@@ -404,6 +456,7 @@ export function parseExplicitDecisionsJson(rawText: string): ExplicitDecisionRec
       agentId: typeof item.agentId === "string" ? item.agentId.trim() : null,
       createdAt: typeof item.createdAt === "string" ? item.createdAt.trim() : null,
     });
+    out[out.length - 1] = humanizeFinding(out[out.length - 1]);
   }
   return out;
 }

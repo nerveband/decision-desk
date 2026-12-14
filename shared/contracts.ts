@@ -139,6 +139,9 @@ export const DeskItemSchema = z.object({
   ask: z.string().nullable().optional(),
   /** Clear verb phrase telling the user what to do next. */
   suggestedAction: z.string().nullable().optional(),
+  /** Plain labels for the primary and dismiss buttons when "Approve" would be vague. */
+  approveLabel: z.string().nullable().optional(),
+  dismissLabel: z.string().nullable().optional(),
   /** Plain-English tracked state (e.g. "Waiting on Apple since Nov 12"). */
   stateLabel: z.string().nullable().optional(),
   /** Where the message lives (e.g. "WhatsApp group · ISLA Team", "Gmail · nerveband@gmail.com"). */

@@ -737,6 +737,8 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       who: dec.who ?? linkedInbox?.fromName ?? null,
       ask: dec.ask ?? linkedInbox?.ask ?? null,
       suggestedAction: dec.action ?? linkedInbox?.suggestedAction ?? dec.question,
+      approveLabel: dec.approveLabel ?? null,
+      dismissLabel: dec.dismissLabel ?? null,
       stateLabel: null,
       originLabel: linkedInbox?.originLabel ?? decFb.originLabel,
       sourceUrl: linkedInbox?.sourceUrl ?? decFb.sourceUrl,

@@ -1015,6 +1015,9 @@ function QuickRefRow({
         chip(`l:${l.url}`, "ExternalLink", l.label, `Open ${l.label}`, () => openSourceDeepLink(l.url)),
       )}
       {files.slice(0, 2).map((f) => chip(`f:${f.name}`, "Paperclip", f.name, `Quick look at ${f.name}`, onQuickLook))}
+      {links.length > 3 || files.length > 2
+        ? chip("more", "MoreHorizontal", "More", "Quick look at all links and files", onQuickLook)
+        : null}
       {!item.draft && hasSource ? chip("src", "Mail", "Email", "Quick look at the source email", onQuickLook) : null}
     </View>
   );
@@ -1634,16 +1637,7 @@ export function DecisionCard({
           </View>
         ) : null}
 
-        {/* 2-Column Visual Proof Links, Thumbnails & Attachments with Open/Copy/Share */}
-        {prefs.showPreviewLinks ? (
-          <ProofAndAttachmentsGrid
-            previewLinks={item.previewLinks}
-            previewUrls={item.previewUrls}
-            attachments={item.attachments}
-            compact={layout.compact}
-            theme={theme}
-          />
-        ) : null}
+        {/* Links and files live in the pinned chip row under the title (plus the quick look sheet) */}
 
         {/* Inline source email / conversation chain + deep link + copy link (single non-wrapping row) */}
         {item.sourceBodyHtml || item.sourceBodyText || item.sourceUrl ? (
@@ -1956,7 +1950,10 @@ export function DecisionCard({
             ) : needsApproval ? (
               <View style={{ flex: 1.2, minWidth: 0 }}>
                 <DeskButton
-                  label={item.draft ? (layout.compact ? "Approve" : "Approve & send") : "Approve"}
+                  label={
+                    item.approveLabel ??
+                    (item.draft ? (layout.compact ? "Approve" : "Approve & send") : "Approve")
+                  }
                   icon="Check"
                   primary
                   compact={layout.compact}
@@ -2003,7 +2000,7 @@ export function DecisionCard({
             ) : (
               <View style={{ flex: 1, minWidth: 0 }}>
                 <DeskButton
-                  label={needsApproval ? "Dismiss" : "Done"}
+                  label={needsApproval ? item.dismissLabel ?? "Dismiss" : "Done"}
                   icon={needsApproval ? "X" : "CheckCircle2"}
                   primary={!isWorkingLive && !needsApproval}
                   compact={layout.compact}

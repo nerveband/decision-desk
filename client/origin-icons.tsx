@@ -264,8 +264,19 @@ const REDUNDANT_ORIGIN_TAGS = new Set([
 ]);
 
 /** Agent provider ids are plumbing, not something a person decides on. */
-/** Bucket slugs repeat the state pill ("Needs you"). */
-const BUCKET_TAGS = new Set(["needs-me", "needs-you", "waiting", "working", "parked", "backlog", "done"]);
+/** Bucket and pipeline slugs repeat the state pill ("Needs you") or are internal plumbing. */
+const BUCKET_TAGS = new Set([
+  "needs-me",
+  "needs-you",
+  "waiting",
+  "working",
+  "parked",
+  "backlog",
+  "done",
+  "proposed-task",
+  "decisions",
+  "finding",
+]);
 const PROVIDER_TAGS = new Set(["pi", "claude", "codex", "opencode", "gemini", "cursor", "amp", "aider", "copilot"]);
 
 /**

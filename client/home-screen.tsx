@@ -5221,7 +5221,7 @@ export function DeskHomeScreen({
             />
           ) : itemNeedsApproval(selectedItem) ? (
             <DeskButton
-              label="Approve"
+              label={selectedItem.approveLabel ?? "Approve"}
               icon="Check"
               primary
               compact
@@ -5334,7 +5334,7 @@ export function DeskHomeScreen({
             }
           />
           <DeskButton
-            label="Dismiss"
+            label={selectedItem.dismissLabel ?? "Dismiss"}
             icon="X"
             compact
             fullWidth
