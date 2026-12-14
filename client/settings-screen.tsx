@@ -134,7 +134,7 @@ export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
           />
           <SettingsSwitch
             label="Show times, ages & overdue labels"
-            hint="Display right-side timestamps (4h, 1d late) and due dates on rows."
+            hint="Display right-side timestamps (4h, late) and due dates on rows."
             value={settings.values.showListTimes}
             onValueChange={(showListTimes) => void patch({ showListTimes })}
           />

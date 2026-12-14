@@ -153,7 +153,7 @@ function KanbanItemCard({
                 fontWeight: isWorking || item.overdue ? "600" : "400",
               }}
             >
-              {isWorking ? "working" : item.overdue ? `${item.overdueDays}d late` : formatRelativeAge(item.timestamp)}
+              {isWorking ? "working" : item.overdue ? "late" : formatRelativeAge(item.timestamp)}
             </Text>
           </View>
 

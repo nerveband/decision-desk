@@ -30,6 +30,7 @@ import {
   useDeskSnapshot,
   useLiveAgentStatus,
   type RelayPayload,
+  formatDueShort,
 } from "./data";
 import { DeskHtmlView } from "./html-view";
 import { InboxMessageCard } from "./inbox-components";
@@ -1311,7 +1312,7 @@ export function DeskWorkspacePanel({
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
                   {bucketLabel(item.bucket)}
                   {item.draft ? " · draft ready" : ""}
-                  {item.dueDate ? ` · due ${item.dueDate}` : ""}
+                  {item.dueDate ? ` · due ${formatDueShort(item.dueDate)}` : ""}
                 </Text>
               </Pressable>
             ))}

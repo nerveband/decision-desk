@@ -855,7 +855,7 @@ export function CustomizeViewModal({
             {
               key: "showListTimes" as const,
               label: "Ages & due dates",
-              hint: "Shows 4h, 2d late, or due dates on the right edge of each row.",
+              hint: "Shows 4h, late, or due dates on the right edge of each row.",
             },
             {
               key: "showListTags" as const,

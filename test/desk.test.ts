@@ -4,7 +4,14 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { buildDeskSnapshot, classifyFlow, isRiverExpired } from "../server/aggregator";
+import {
+  buildDeskSnapshot,
+  classifyFlow,
+  cleanHeadlineText,
+  fixDueYear,
+  isRiverExpired,
+  prettyPhone,
+} from "../server/aggregator";
 import type { DeskItem } from "../shared/contracts";
 import {
   describeReceipt,
@@ -1980,4 +1987,23 @@ test("scraped fake links with no dot in the host are dropped", () => {
     links.map((l) => l.domain),
     ["secure.qgiv.com"],
   );
+});
+
+test("headline cleanup drops countdown jargon and trailing ISO dates; phones read like phones", () => {
+  assert.equal(
+    cleanHeadlineText(
+      "Campaign runway (38d out (T-42d)): Tayseer Spring Semester Enrollment prep due before 2027-01-15",
+    ),
+    "Tayseer Spring Semester Enrollment prep",
+  );
+  assert.equal(cleanHeadlineText("ISLA December newsletter"), "ISLA December newsletter");
+  assert.equal(prettyPhone("+12035129822"), "(203) 512-9822");
+  assert.equal(prettyPhone("Nuzkiya"), "Nuzkiya");
+  assert.equal(prettyPhone("37589637681282"), "37589637681282");
+});
+
+test("a due date about a year before the message arrived is treated as a year slip", () => {
+  assert.equal(fixDueYear("2025-12-16", "2026-12-14T20:00:00.000Z"), "2026-12-16");
+  assert.equal(fixDueYear("2026-12-10", "2026-12-14T20:00:00.000Z"), "2026-12-10");
+  assert.equal(fixDueYear(null, "2026-12-14T20:00:00.000Z"), null);
 });

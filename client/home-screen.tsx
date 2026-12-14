@@ -3540,7 +3540,8 @@ export function DeskHomeScreen({
 
         {data && isMultiViewSection && viewMode === "kanban" ? (
           <KanbanBoardView
-            needsItems={allScopedItems.filter((i) => i.bucket === "needs-you")}
+            // Same rule as Decide now: river items (radar, FYI) flow by and stay out of Needs you.
+            needsItems={allScopedItems.filter((i) => i.bucket === "needs-you" && i.flow !== "river")}
             workingItems={allScopedItems.filter((i) => i.bucket === "working")}
             waitingItems={allScopedItems.filter((i) => i.bucket === "waiting" || i.bucket === "parked")}
             inboxMessages={filteredInbox}

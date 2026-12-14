@@ -41,6 +41,7 @@ import {
   formatRelativeAge,
   useLiveAgentStatus,
   type RelayPayload,
+  formatDueShort,
 } from "./data";
 import { DeskHtmlView } from "./html-view";
 import type { ArchiveEmailTarget, RetagTarget } from "./modals";
@@ -757,7 +758,7 @@ export function QueueRow({
         : item.snoozedUntil
           ? "snoozed"
           : item.dueDate
-            ? item.dueDate.slice(5)
+            ? formatDueShort(item.dueDate)
             : formatRelativeAge(item.timestamp);
 
   const subParts: string[] = [];
@@ -1223,7 +1224,7 @@ export function DecisionCard({
     : handedOffLabel
       ? handedOffLabel
       : item.overdue
-        ? `${bucketLabel(effectiveBucket)} · ${item.overdueDays}d late`
+        ? `${bucketLabel(effectiveBucket)} · late`
         : bucketLabel(effectiveBucket);
 
   const makeTarget = (action: RelayAction): RelayTarget => ({
@@ -1258,9 +1259,9 @@ export function DecisionCard({
         : `${whenLabel} ago`
       : null,
     item.dueDate
-      ? `due ${item.dueDate}`
+      ? `due ${formatDueShort(item.dueDate)}`
       : item.estimatedDueDate
-        ? `est. ${item.estimatedDueDate}`
+        ? `est. ${formatDueShort(item.estimatedDueDate)}`
         : null,
   ].filter(Boolean);
   const displayAsk = item.ask?.trim() || item.refresher.trim();
@@ -2395,7 +2396,7 @@ export function DecisionCard({
               {item.loopId ? (
                 <Text selectable style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
                   Open loop: {item.loopId} ({item.loopState ?? "open"})
-                  {item.dueDate ? ` · due ${item.dueDate}` : ""}
+                  {item.dueDate ? ` · due ${formatDueShort(item.dueDate)}` : ""}
                 </Text>
               ) : null}
               {item.trackedChannel ? (

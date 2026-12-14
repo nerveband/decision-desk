@@ -343,6 +343,16 @@ export function formatRelativeAge(iso: string | null): string {
   return `${Math.floor(days / 30)}mo`;
 }
 
+/** "2026-12-15" -> "Dec 15" (adds the year when it isn't this year). */
+export function formatDueShort(ymd: string | null | undefined): string {
+  if (!ymd) return "";
+  const m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return ymd;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const label = d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return d.getFullYear() === new Date().getFullYear() ? label : `${label}, ${d.getFullYear()}`;
+}
+
 export function greetingForHour(hour = new Date().getHours()): string {
   if (hour < 12) return "Good morning";
   if (hour < 17) return "Good afternoon";

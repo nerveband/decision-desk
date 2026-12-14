@@ -143,8 +143,37 @@ function collectOrigins(candidates: Array<DeskOrigin | null | undefined>): DeskO
   return out;
 }
 
+/** Strip countdown prefixes ("Campaign runway (38d out (T-42d)):") and trailing ISO due dates; the card shows the date. */
+export function cleanHeadlineText(text: string): string {
+  return text
+    .trim()
+    .replace(/^(?:campaign\s+)?runway\s*\((?:[^()]|\([^()]*\))*\)\s*:\s*/i, "")
+    .replace(/\s+(?:due\s+)?(?:before|by)\s+\d{4}-\d{2}-\d{2}\.?$/i, "")
+    .trim();
+}
+
+/**
+ * Upstream year inference sometimes stamps "tomorrow" as last year (a message from today due 2025-12-16).
+ * A due date 300-400 days before the message arrived is that slip; move it forward one year.
+ */
+export function fixDueYear(dueDate: string | null, timestamp: string | null): string | null {
+  if (!dueDate || !timestamp || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return dueDate;
+  const dueMs = Date.parse(`${dueDate}T00:00:00Z`);
+  const tsMs = Date.parse(timestamp);
+  if (!Number.isFinite(dueMs) || !Number.isFinite(tsMs)) return dueDate;
+  const gapDays = (tsMs - dueMs) / 86_400_000;
+  if (gapDays < 300 || gapDays > 400) return dueDate;
+  return `${Number(dueDate.slice(0, 4)) + 1}${dueDate.slice(4)}`;
+}
+
+/** "+12035129822" -> "(203) 512-9822"; anything that isn't a bare US number passes through. */
+export function prettyPhone(who: string): string {
+  const m = who.trim().match(/^\+?1?(\d{3})(\d{3})(\d{4})$/);
+  return m && /^\+/.test(who.trim()) ? `(${m[1]}) ${m[2]}-${m[3]}` : who;
+}
+
 function deriveHeadline(text: string): string {
-  const clean = text.trim();
+  const clean = cleanHeadlineText(text);
   const colonIdx = clean.indexOf(":");
   if (colonIdx > 6 && colonIdx <= 56) {
     return clean.slice(0, colonIdx).trim();
@@ -1254,7 +1283,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       suggestedAction,
       stateLabel:
         loop.state === "waiting-other"
-          ? `Waiting on ${who ?? "reply"}${loop.due ? ` (due ${loop.due})` : ""}`
+          ? `Waiting on ${who ?? "reply"}${loop.due ? ` (due ${formatShortDate(loop.due, nowYear)})` : ""}`
           : loop.state === "parked-until"
             ? `Parked${loop.due ? ` until ${loop.due}` : ""}`
             : null,
@@ -1681,6 +1710,14 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
   }
 
   for (const item of items) {
+    if (item.who) item.who = prettyPhone(item.who);
+    const fixedDue = fixDueYear(item.dueDate, item.timestamp);
+    if (fixedDue !== item.dueDate) {
+      item.dueDate = fixedDue;
+      const lateDays = Math.max(0, diffDaysFromToday(fixedDue, todayYmd));
+      item.overdue = lateDays > 0;
+      item.overdueDays = lateDays;
+    }
     const itemWords = topicWords(`${item.title} ${item.ask ?? ""} ${item.refresher}`);
     const matchedInbox =
       (item.sourceThreadId ? inboxByThread.get(item.sourceThreadId.toLowerCase()) : null) ??
@@ -1774,7 +1811,9 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
         }
       }
       if (best && best.id !== item.loopId) {
-        const when = best.date ? ` (${best.date})` : "";
+        // Future dates here are due dates, not when the decision happened; leave them out.
+        const bestMs = parseIsoMs(best.date ?? null);
+        const when = bestMs && bestMs <= nowMs ? ` (${formatShortDate(best.date, nowYear)})` : "";
         item.lastDecision = `Last decision${when}: ${best.summary}`;
       }
     }
