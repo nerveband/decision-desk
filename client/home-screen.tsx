@@ -4,7 +4,7 @@ import {
   type PluginScreenProps,
 } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   Platform,
   Pressable,
@@ -67,7 +67,7 @@ import {
   type ArchiveEmailTarget,
   type RetagTarget,
 } from "./modals";
-import { ContextTriggerBox, WorkingPulseIndicator } from "./motion";
+import { ContextTriggerBox, RevealOnMount, WorkingPulseIndicator } from "./motion";
 import { CommitmentCalendarView } from "./views/calendar-view";
 import { SpatialCanvasView, type CanvasCardEntry } from "./views/canvas-view";
 import { BentoGridView, type GridCardEntry } from "./views/grid-view";
@@ -395,8 +395,9 @@ function QuietDrawer({
         </Text>
         <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={15} color={theme.colors.foregroundMuted} />
       </Pressable>
-      {expanded
-        ? rows.map((row) => (
+      {expanded ? (
+        <RevealOnMount>
+          {rows.map((row) => (
             <Pressable
               key={row.id}
               accessibilityRole="button"
@@ -424,8 +425,9 @@ function QuietDrawer({
                 {row.tag}
               </Text>
             </Pressable>
-          ))
-        : null}
+          ))}
+        </RevealOnMount>
+      ) : null}
     </View>
   );
 }
@@ -3993,6 +3995,7 @@ export function DeskHomeScreen({
                         paddingHorizontal: 12,
                         justifyContent: "center",
                         opacity: pressed ? 0.6 : 1,
+                        transform: [{ scale: pressed ? 0.97 : 1 }],
                       })}
                     >
                       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13.5, fontWeight: "600" }}>
@@ -4008,6 +4011,7 @@ export function DeskHomeScreen({
                       paddingHorizontal: 12,
                       justifyContent: "center",
                       opacity: pressed ? 0.6 : 1,
+                      transform: [{ scale: pressed ? 0.97 : 1 }],
                     })}
                   >
                     <Text style={{ color: theme.colors.accent, fontSize: 13.5, fontWeight: "600" }}>
@@ -4423,6 +4427,7 @@ export function DeskHomeScreen({
                                   paddingHorizontal: 8,
                                   justifyContent: "center",
                                   opacity: pressed ? 0.6 : 1,
+                                  transform: [{ scale: pressed ? 0.97 : 1 }],
                                 })}
                               >
                                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, fontWeight: "600" }}>
@@ -4444,6 +4449,7 @@ export function DeskHomeScreen({
                                   paddingHorizontal: 8,
                                   justifyContent: "center",
                                   opacity: pressed ? 0.6 : 1,
+                                  transform: [{ scale: pressed ? 0.97 : 1 }],
                                 })}
                               >
                                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, fontWeight: "600" }}>
@@ -4454,12 +4460,15 @@ export function DeskHomeScreen({
                           </View>
 
                           <View style={{ gap: 5 }}>
-                            {displayedBurstItems.map((item) => {
+                            {displayedBurstItems.map((item, burstIdx) => {
                               const isExpandedRow =
                                 isMobile && !selectionMode && expandedMobileId === item.id;
+                              // Reveal only rows the user just expanded, never on first load
+                              const RowWrap =
+                                burstIdx > 0 && collapsedBursts[burst.slug] === false ? RevealOnMount : Fragment;
                               return (
+                                <RowWrap key={item.id}>
                                 <View
-                                  key={item.id}
                                   onLayout={(e) => {
                                     rowYMapRef.current[item.id] = e.nativeEvent.layout.y;
                                   }}
@@ -4541,6 +4550,7 @@ export function DeskHomeScreen({
                                     </View>
                                   ) : null}
                                 </View>
+                                </RowWrap>
                               );
                             })}
                             {isCollapsed && burst.items.length > 1 ? (
@@ -4554,6 +4564,7 @@ export function DeskHomeScreen({
                                   paddingHorizontal: 12,
                                   justifyContent: "center",
                                   opacity: pressed ? 0.6 : 1,
+                                  transform: [{ scale: pressed ? 0.97 : 1 }],
                                 })}
                               >
                                 <Text style={{ color: theme.colors.accent, fontSize: 12.5, fontWeight: "600" }}>

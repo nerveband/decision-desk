@@ -1,7 +1,7 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, Easing, Pressable, Text, View } from "react-native";
+import { AccessibilityInfo, Animated, Easing, Platform, Pressable, Text, View } from "react-native";
 import type { DeskItem } from "../shared/contracts";
 
 export interface ChatModalTarget {
@@ -37,6 +37,9 @@ export function ContextTriggerBox({
 }
 
 const EASE_OUT_FAST = Easing.bezier(0.23, 1, 0.32, 1);
+const EASE_IN_OUT = Easing.bezier(0.77, 0, 0.175, 1);
+/** Native driver keeps transform/opacity off the JS thread; react-native-web has no native driver. */
+const NATIVE_DRIVER = Platform.OS !== "web";
 
 function useReduceMotion(): boolean {
   const [reduced, setReduced] = useState(false);
@@ -84,14 +87,14 @@ export function WorkingPulseIndicator({
           Animated.timing(breath, {
             toValue: 1,
             duration: 900,
-            easing: EASE_OUT_FAST,
-            useNativeDriver: false,
+            easing: EASE_IN_OUT,
+            useNativeDriver: NATIVE_DRIVER,
           }),
           Animated.timing(breath, {
             toValue: 0.45,
             duration: 900,
-            easing: EASE_OUT_FAST,
-            useNativeDriver: false,
+            easing: EASE_IN_OUT,
+            useNativeDriver: NATIVE_DRIVER,
           }),
         ]),
       );
@@ -105,7 +108,7 @@ export function WorkingPulseIndicator({
         toValue: 1,
         duration: 820,
         easing: Easing.linear,
-        useNativeDriver: false,
+        useNativeDriver: NATIVE_DRIVER,
       }),
     );
     loop.start();
@@ -237,6 +240,10 @@ export function WorkingStatusBanner({
  * Cross-platform hover tooltip for desktop/web (uses RN Pressable onHoverIn/onHoverOut,
  * zero DOM APIs). Fast 140ms ease-out entrance.
  */
+/** When a tooltip closed recently, the next one opens instantly (no delay, no animation). */
+let lastTooltipClosedAt = 0;
+const TOOLTIP_WARM_MS = 500;
+
 export function DeskTooltip({
   text,
   theme,
@@ -258,6 +265,11 @@ export function DeskTooltip({
 
   function handleHoverIn() {
     if (timerRef.current) clearTimeout(timerRef.current);
+    if (Date.now() - lastTooltipClosedAt < TOOLTIP_WARM_MS) {
+      anim.setValue(1);
+      setVisible(true);
+      return;
+    }
     timerRef.current = setTimeout(() => {
       setVisible(true);
       anim.setValue(0);
@@ -265,13 +277,14 @@ export function DeskTooltip({
         toValue: 1,
         duration: 140,
         easing: EASE_OUT_FAST,
-        useNativeDriver: false,
+        useNativeDriver: NATIVE_DRIVER,
       }).start();
     }, 200);
   }
 
   function handleHoverOut() {
     if (timerRef.current) clearTimeout(timerRef.current);
+    if (visible) lastTooltipClosedAt = Date.now();
     setVisible(false);
   }
 
@@ -319,5 +332,30 @@ export function DeskTooltip({
         </Animated.View>
       ) : null}
     </View>
+  );
+}
+
+/**
+ * One-time entrance for content revealed by a collapsible (drawer rows, expanded client groups).
+ * 200ms strong ease-out, opacity + 6px rise; opacity only under Reduce Motion. Collapse is instant.
+ */
+export function RevealOnMount({ children }: { children: ReactNode }) {
+  const reduceMotion = useReduceMotion();
+  const progress = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const anim = Animated.timing(progress, {
+      toValue: 1,
+      duration: 200,
+      easing: EASE_OUT_FAST,
+      useNativeDriver: NATIVE_DRIVER,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [progress]);
+
+  const translateY = progress.interpolate({ inputRange: [0, 1], outputRange: [reduceMotion ? 0 : 6, 0] });
+  return (
+    <Animated.View style={{ opacity: progress, transform: [{ translateY }] }}>{children}</Animated.View>
   );
 }
