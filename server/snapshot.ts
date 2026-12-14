@@ -54,6 +54,7 @@ import {
   type ParsedBriefRecord,
 } from "./parsers";
 import { relayDecisionToOrchestrator } from "./relay";
+import { parseFeedReliability } from "../shared/reliability";
 import { createPwaCompanionServer } from "./pwa/pwa-server";
 
 const lastGoodSnapshots = new Map<string, DeskSnapshot>();
@@ -68,6 +69,11 @@ async function readTextSafe(filePath: string | null): Promise<{ ok: boolean; tex
   } catch {
     return { ok: false, text: "" };
   }
+}
+
+/** decision-desk-sync and send-and-archive write confirmed send receipts next to the inbox feed. */
+function resolveReceiptsPath(inboxFeedPath: string | null): string | null {
+  return inboxFeedPath ? path.join(path.dirname(inboxFeedPath), "send-receipts.json") : null;
 }
 
 async function readBriefsSafe(
@@ -282,6 +288,7 @@ export function createDeskHandlers(
         calendarFile,
         campaignFile,
         healthFile,
+        receiptsFile,
         briefsRes,
         clientOverrides,
         dismissedKeys,
@@ -299,6 +306,7 @@ export function createDeskHandlers(
         readTextSafe(config.calendarProposalsPath),
         readTextSafe(config.campaignRadarPath),
         readTextSafe(config.collectorHealthPath),
+        readTextSafe(resolveReceiptsPath(config.inboxFeedPath)),
         readBriefsSafe(config.briefsPath),
         loadClientOverrides(),
         loadDismissedKeys(),
@@ -361,6 +369,10 @@ export function createDeskHandlers(
           includeDone,
         },
       });
+
+      snapshot.reliability = inboxFile.ok
+        ? parseFeedReliability(inboxFile.text, receiptsFile.ok ? receiptsFile.text : null)
+        : null;
 
       lastGoodSnapshots.set(cacheKey, snapshot);
       return snapshot;
@@ -632,8 +644,9 @@ export function createDeskHandlers(
     };
   }
 
-  async function syncNow(_input: RpcInput<typeof deskSyncRpc>) {
+  async function syncNow(input: RpcInput<typeof deskSyncRpc>) {
     if (syncInFlight) return syncInFlight;
+    const mode = input.mode ?? "fast";
     const run = (async () => {
       const config = await resolveCurrentConfig(settingsHandle);
       const syncedAt = new Date().toISOString();
@@ -646,7 +659,12 @@ export function createDeskHandlers(
         };
       }
       try {
-        const res = await execCommand(config.refreshCommand, [], { timeout: 45_000 });
+        // decision-desk-sync --fast: parallel channel sync (~3.5s). "full" also rebuilds the brief.
+        const isDeskSync = path.basename(config.refreshCommand) === "decision-desk-sync";
+        const args = isDeskSync ? (mode === "full" ? ["--refresh-brief"] : ["--fast"]) : [];
+        const res = await execCommand(config.refreshCommand, args, {
+          timeout: mode === "full" ? 90_000 : 30_000,
+        });
         return {
           ok: true,
           ran: true,
@@ -803,6 +821,7 @@ export function createDeskHandlers(
         [config.stateJsonPath, "state"],
         [config.decisionsJsonPath, "decisions"],
         [config.inboxFeedPath, "inbox"],
+        [resolveReceiptsPath(config.inboxFeedPath), "receipts"],
         [config.gmailTriageLogPath, "gmail-triage"],
         [config.proactiveQueuePath, "proactive"],
         [config.calendarProposalsPath, "calendar"],
@@ -893,7 +912,7 @@ export function createDeskHandlers(
       }
       return res;
     },
-    syncNow: (force) => syncNow({ force }),
+    syncNow: (force) => syncNow({ force, mode: "fast" }),
   });
 
   const syncPwaFromConfig = async () => {

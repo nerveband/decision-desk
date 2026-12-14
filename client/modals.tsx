@@ -11,7 +11,6 @@ import {
   type DefaultChatMode,
   type DeskDeviceSettingsValues,
   type DeskViewMode,
-  type SidebarBadgeMode,
   type WorkspaceBadgeMode,
 } from "../shared/contracts";
 import { ClientMonogram, DeskButton, DeskSheetModal } from "./components";
@@ -607,13 +606,6 @@ export function CustomizeViewModal({
     { id: "column", label: "3-Col dock" },
   ];
 
-  const badgeModes: { id: SidebarBadgeMode; label: string }[] = [
-    { id: "needs-you", label: "Needs you" },
-    { id: "drafts-only", label: "Ready drafts" },
-    { id: "needs-and-inbox", label: "Needs + Inbox" },
-    { id: "off", label: "Off" },
-  ];
-
   const workspaceBadgeModes: { id: WorkspaceBadgeMode; label: string }[] = [
     { id: "actionable-only", label: "Drafts & overdue" },
     { id: "off", label: "Off (cleanest)" },
@@ -935,43 +927,6 @@ export function CustomizeViewModal({
           <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "700" }}>
             4. Sidebar & Noise Filters
           </Text>
-          <View style={{ gap: 6 }}>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, fontWeight: "600" }}>
-              Sidebar counter badge
-            </Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              {badgeModes.map((m) => {
-                const active = values.sidebarBadgeMode === m.id;
-                return (
-                  <Pressable
-                    key={m.id}
-                    accessibilityRole="button"
-                    onPress={() => void patch({ sidebarBadgeMode: m.id })}
-                    style={{
-                      minHeight: 38,
-                      paddingHorizontal: 11,
-                      borderRadius: 9,
-                      justifyContent: "center",
-                      backgroundColor: active ? theme.colors.accent : theme.colors.surface2,
-                      borderWidth: 1,
-                      borderColor: active ? theme.colors.accent : theme.colors.border,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: active ? "#FFFFFF" : theme.colors.foreground,
-                        fontSize: 13,
-                        fontWeight: "600",
-                      }}
-                    >
-                      {m.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-
           <View style={{ gap: 6 }}>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, fontWeight: "600" }}>
               Workspace row badges

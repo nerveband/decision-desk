@@ -22,6 +22,7 @@ import type {
   InboxChannel,
   InboxMessage,
 } from "../shared/contracts";
+import { describeReceipt, evaluateFreshness, findSendReceipt } from "../shared/reliability";
 import { itemNeedsApproval } from "../shared/thread-actions";
 import {
   ArchiveConfirmModal,
@@ -39,8 +40,6 @@ import {
 } from "./components";
 import {
   bucketColor,
-  formatRelativeAge,
-  greetingForHour,
   useDeskActions,
   useDeskPreferencesControl,
   useDeskSnapshot,
@@ -104,11 +103,74 @@ function getNextDecisionWindow(now = new Date()): {
   };
 }
 
-function mobileGreetingForHour(): string {
-  const h = new Date().getHours();
-  if (h < 12) return "Morning";
-  if (h < 17) return "Afternoon";
-  return "Evening";
+function todayHeading(): string {
+  return new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+}
+
+/**
+ * Quiet when green: one muted line ("Synced 2m ago"). Loud only when broken:
+ * an amber row that names the exact channel or gap, with a one-tap Retry.
+ */
+function FreshnessLine({
+  freshness,
+  syncing,
+  onRetry,
+  theme,
+}: {
+  freshness: ReturnType<typeof evaluateFreshness>;
+  syncing: boolean;
+  onRetry: () => void;
+  theme: PluginScreenProps["theme"];
+}) {
+  if (!freshness) return null;
+  if (freshness.healthy || syncing) {
+    return (
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
+        {syncing ? "Syncing" : freshness.label}
+      </Text>
+    );
+  }
+  return (
+    <View
+      accessibilityRole="alert"
+      style={{
+        paddingLeft: 12,
+        paddingRight: 6,
+        paddingVertical: 6,
+        borderRadius: 10,
+        backgroundColor: theme.colors.surface2,
+        borderWidth: 1,
+        borderColor: theme.colors.statusWarning,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        alignSelf: "stretch",
+      }}
+    >
+      <Icon name="AlertTriangle" size={15} color={theme.colors.statusWarning} />
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        {freshness.issues.map((issue) => (
+          <Text key={issue} style={{ color: theme.colors.foreground, fontSize: 14, lineHeight: 19 }}>
+            {issue}
+          </Text>
+        ))}
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Retry sync"
+        onPress={onRetry}
+        style={({ pressed }) => ({
+          minHeight: 44,
+          paddingHorizontal: 12,
+          justifyContent: "center",
+          opacity: pressed ? 0.7 : 1,
+          transform: [{ scale: pressed ? 0.97 : 1 }],
+        })}
+      >
+        <Text style={{ color: theme.colors.statusWarning, fontSize: 14, fontWeight: "600" }}>Retry</Text>
+      </Pressable>
+    </View>
+  );
 }
 
 const SUPPORTS_ACTION_HOOKS =
@@ -609,6 +671,16 @@ export function DeskHomeScreen({
 
   const [startSeed, setStartSeed] = useState<StartTaskSeed | null>(null);
   const [syncing, setSyncing] = useState(false);
+  // Re-render the freshness line as it ages, without refetching
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  // Relayed sends waiting for a confirmed_sent receipt from decision-desk-sync
+  const [pendingSends, setPendingSends] = useState<
+    { itemId: string; draftId: string | null; threadId: string | null; sinceMs: number }[]
+  >([]);
 
   const [archiveTarget, setArchiveTarget] = useState<DeskItem | null>(null);
   const [archiving, setArchiving] = useState(false);
@@ -1585,6 +1657,21 @@ export function DeskHomeScreen({
                       ? "Draft requested"
                       : "Dismissed · relayed";
       setHandedOff((prev) => ({ ...prev, [payload.itemId]: badgeText }));
+      const isSend =
+        payload.action === "approve_close" ||
+        payload.action === "approve_wait" ||
+        payload.action === "approve";
+      if (isSend && (payload.draftId || payload.threadId)) {
+        setPendingSends((prev) => [
+          ...prev.filter((p) => p.itemId !== payload.itemId),
+          {
+            itemId: payload.itemId,
+            draftId: payload.draftId ?? null,
+            threadId: payload.threadId ?? null,
+            sinceMs: Date.now(),
+          },
+        ]);
+      }
 
       const clearsQueue =
         payload.action === "approve_close" ||
@@ -1650,11 +1737,12 @@ export function DeskHomeScreen({
     }
   }
 
-  async function handleSyncPress() {
+  async function handleSyncPress(mode: "fast" | "full" = "fast") {
+    if (syncing) return;
     setSyncing(true);
     try {
       if (data?.sources.canRefreshNow) {
-        const res = await syncFeeds(true);
+        const res = await syncFeeds(true, mode);
         if (!res.ok) {
           toast.error(res.message);
         } else {
@@ -1780,7 +1868,22 @@ export function DeskHomeScreen({
   const hasMobileThumbBar =
     showMobileDecisionThumbBar || showMobileInboxThumbBar || showMobileDeckThumbBar;
 
-  const greetingName = data?.userName?.trim() || "";
+  const freshness = evaluateFreshness(data?.reliability, nowMs);
+  const sendReceipts = data?.reliability?.sendReceipts;
+  useEffect(() => {
+    if (pendingSends.length === 0 || !sendReceipts?.length) return;
+    const confirmed = pendingSends
+      .map((p) => ({ p, r: findSendReceipt(sendReceipts, p) }))
+      .filter((m): m is { p: (typeof pendingSends)[number]; r: NonNullable<typeof m.r> } => m.r !== null);
+    if (confirmed.length === 0) return;
+    for (const { p, r } of confirmed) {
+      const text = describeReceipt(r);
+      toast.show(text, { variant: "success" });
+      setHandedOff((prev) => ({ ...prev, [p.itemId]: text }));
+    }
+    const done = new Set(confirmed.map((m) => m.p.itemId));
+    setPendingSends((prev) => prev.filter((p) => !done.has(p.itemId)));
+  }, [sendReceipts, pendingSends, toast]);
   const activeClientLabel =
     clientFilter === "all"
       ? "Clients"
@@ -2164,6 +2267,7 @@ export function DeskHomeScreen({
       >
         {/* Top Header: Compact non-wrapping mobile action bar (no greeting bloat); Editorial greeting on desktop */}
         {isMobile ? (
+          <View style={{ gap: 6 }}>
           <View style={{ flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 6 }}>
             <View style={{ flex: 1.05, minWidth: 0 }}>
               <DeskButton
@@ -2207,11 +2311,15 @@ export function DeskHomeScreen({
             ) : null}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Sync Decision Desk"
+              accessibilityLabel="Refresh Decision Desk"
+              accessibilityHint="Long press to also rebuild the day brief"
               disabled={syncing}
               onPress={() => void handleSyncPress()}
+              onLongPress={() => void handleSyncPress("full")}
               style={({ pressed }) => ({
                 minHeight: 38,
+                minWidth: 38,
+                justifyContent: "center",
                 paddingHorizontal: 10,
                 borderRadius: 9,
                 borderWidth: 1,
@@ -2224,13 +2332,7 @@ export function DeskHomeScreen({
                 opacity: syncing ? 0.5 : pressed ? 0.75 : 1,
               })}
             >
-              <Icon name="RefreshCw" size={13} color={theme.colors.foregroundMuted} />
-              <Text
-                numberOfLines={1}
-                style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}
-              >
-                {syncing ? "..." : data?.generatedAt ? formatRelativeAge(data.generatedAt) : "Sync"}
-              </Text>
+              <Icon name="RefreshCw" size={15} color={theme.colors.foregroundMuted} />
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -2252,6 +2354,13 @@ export function DeskHomeScreen({
               <Icon name="HelpCircle" size={15} color={theme.colors.foregroundMuted} />
             </Pressable>
           </View>
+          <FreshnessLine
+            freshness={freshness}
+            syncing={syncing}
+            onRetry={() => void handleSyncPress()}
+            theme={theme}
+          />
+          </View>
         ) : (
         <View
           style={{
@@ -2262,32 +2371,24 @@ export function DeskHomeScreen({
             flexWrap: "wrap",
           }}
         >
-          <View style={{ flex: 1, minWidth: 180 }}>
-            <>
-              <Text
-                style={{
-                  color: theme.colors.foreground,
-                  fontSize: isMedium ? 30 : 34,
-                  fontWeight: "300",
-                  lineHeight: isMedium ? 36 : 40,
-                }}
-              >
-                {greetingForHour()}
-                {greetingName ? "," : ""}
-              </Text>
-              {greetingName ? (
-                <Text
-                  style={{
-                    color: theme.colors.foregroundMuted,
-                    fontSize: isMedium ? 30 : 34,
-                    fontWeight: "300",
-                    lineHeight: isMedium ? 36 : 40,
-                  }}
-                >
-                  {greetingName}
-                </Text>
-              ) : null}
-            </>
+          <View style={{ flex: 1, minWidth: 180, gap: 4 }}>
+            <Text
+              accessibilityRole="header"
+              style={{
+                color: theme.colors.foreground,
+                fontSize: isMedium ? 24 : 26,
+                fontWeight: "400",
+                lineHeight: isMedium ? 30 : 32,
+              }}
+            >
+              {todayHeading()}
+            </Text>
+            <FreshnessLine
+              freshness={freshness}
+              syncing={syncing}
+              onRetry={() => void handleSyncPress()}
+              theme={theme}
+            />
           </View>
 
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -2321,9 +2422,11 @@ export function DeskHomeScreen({
             ) : null}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Sync Decision Desk"
+              accessibilityLabel="Refresh Decision Desk"
+              accessibilityHint="Long press to also rebuild the day brief"
               disabled={syncing}
               onPress={() => void handleSyncPress()}
+              onLongPress={() => void handleSyncPress("full")}
               style={({ pressed }) => ({
                 minHeight: 44,
                 paddingHorizontal: 12,
@@ -2339,7 +2442,7 @@ export function DeskHomeScreen({
             >
               <Icon name="RefreshCw" size={15} color={theme.colors.foregroundMuted} />
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "500" }}>
-                {syncing ? "..." : data?.generatedAt ? formatRelativeAge(data.generatedAt) : "Sync"}
+                {syncing ? "Syncing" : "Refresh"}
               </Text>
             </Pressable>
             <Pressable

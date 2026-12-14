@@ -193,18 +193,6 @@ export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
       <SettingsSection title="4. Sidebar & Noise Filters">
         <SettingsCard>
           <SettingsSelect
-            label="Sidebar counter badge"
-            hint="Controls what the number next to Decision Desk counts."
-            value={settings.values.sidebarBadgeMode}
-            options={[
-              { label: "Needs you items", value: "needs-you" },
-              { label: "Ready drafts only", value: "drafts-only" },
-              { label: "Needs you + actionable Inbox", value: "needs-and-inbox" },
-              { label: "Off (hide counters)", value: "off" },
-            ]}
-            onValueChange={(sidebarBadgeMode) => void patch({ sidebarBadgeMode })}
-          />
-          <SettingsSelect
             label="Workspace row badges in sidebar"
             hint="Keep Paseo's sidebar calm by showing only ready drafts and overdue deadlines."
             value={settings.values.workspaceBadgeMode}

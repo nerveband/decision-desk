@@ -2383,6 +2383,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     workspaceBadges,
     stale: false,
     staleReason: null,
+    reliability: null,
     canvasPositions: { ...(input.canvasState?.positions ?? input.canvasPositions ?? {}) },
     canvas: input.canvasState ?? {
       activeLayoutId: null,

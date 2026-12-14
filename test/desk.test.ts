@@ -6,6 +6,12 @@ import path from "node:path";
 import test from "node:test";
 import { buildDeskSnapshot, classifyFlow, isRiverExpired } from "../server/aggregator";
 import type { DeskItem } from "../shared/contracts";
+import {
+  describeReceipt,
+  evaluateFreshness,
+  findSendReceipt,
+  parseFeedReliability,
+} from "../shared/reliability";
 import type { DeskRuntimeConfig } from "../server/config";
 import { checkDraftHygiene, sanitizeEmailHtml } from "../server/html-sanitize";
 import {
@@ -1877,4 +1883,67 @@ test("River items (radar, FYI, parked) expire after ~72h while True Commitments 
 
   const parked = { ...base, origins: ["open-loop"], bucket: "parked" } as DeskItem;
   assert.equal(classifyFlow(parked), "river");
+});
+
+test("reliability: quiet when green, names the exact broken channel, and matches confirmed send receipts", () => {
+  const now = Date.parse("2026-12-14T20:00:00Z");
+  const ago = (min: number) => new Date(now - min * 60_000).toISOString();
+  const feed = (over: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      generatedAt: ago(2),
+      syncMode: "fast",
+      channelHealth: {
+        gmail: { ok: true, lastOkAt: ago(2), accounts: { "a@x.com": { ok: true, lastOkAt: ago(2) } } },
+        whatsapp: { ok: true, lastOkAt: ago(2) },
+      },
+      reconciliation: { ok: true, missingCount: 0, missingThreadIds: [] },
+      sendReceipts: [],
+      ...over,
+    });
+
+  assert.equal(parseFeedReliability(JSON.stringify({ messages: [] })), null);
+
+  const green = evaluateFreshness(parseFeedReliability(feed()), now)!;
+  assert.equal(green.healthy, true);
+  assert.equal(green.label, "Synced 2m ago");
+  assert.deepEqual(green.issues, []);
+
+  const broken = evaluateFreshness(
+    parseFeedReliability(
+      feed({
+        channelHealth: {
+          gmail: {
+            ok: true,
+            lastOkAt: ago(2),
+            accounts: { "b@x.com": { ok: false, lastOkAt: ago(40), error: "token expired" } },
+          },
+          whatsapp: { ok: true, lastOkAt: ago(25) },
+        },
+        reconciliation: { ok: false, missingCount: 2, missingThreadIds: ["t1", "t2"] },
+      }),
+    ),
+    now,
+  )!;
+  assert.equal(broken.healthy, false);
+  assert.ok(broken.issues.includes("Gmail (b@x.com) sync failed: token expired"));
+  assert.ok(broken.issues.includes("WhatsApp last updated 25m ago"));
+  assert.ok(broken.issues.includes("2 client emails reached Gmail but are missing from the desk"));
+
+  const stale = evaluateFreshness(parseFeedReliability(feed({ generatedAt: ago(45) })), now)!;
+  assert.equal(stale.healthy, false);
+  assert.equal(stale.issues[0], "Last sync was 45m ago");
+
+  const receipts = JSON.stringify({
+    receipts: [
+      { id: "r1", channel: "gmail", threadId: "T-9", draftId: "r-123", status: "confirmed_sent", verifiedAt: ago(1) },
+      { id: "r2", channel: "gmail", threadId: "T-8", status: "failed", verifiedAt: ago(1) },
+    ],
+  });
+  const rel = parseFeedReliability(feed(), receipts)!;
+  assert.equal(rel.sendReceipts.length, 2);
+  const hit = findSendReceipt(rel.sendReceipts, { draftId: "R-123", sinceMs: now - 5 * 60_000 });
+  assert.equal(hit?.id, "r1");
+  assert.match(describeReceipt(hit!), /^Sent via Gmail at \d{1,2}:\d{2} (AM|PM)$/);
+  assert.equal(findSendReceipt(rel.sendReceipts, { threadId: "T-8" }), null);
+  assert.equal(findSendReceipt(rel.sendReceipts, { threadId: "T-9", sinceMs: now + 60 * 60_000 }), null);
 });

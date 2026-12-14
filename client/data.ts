@@ -279,8 +279,9 @@ export function useDeskActions() {
     return canvasRpc(input);
   }
 
-  async function syncFeeds(force = false) {
-    return syncRpc({ force });
+  /** Fast sync by default; "full" also rebuilds the day brief (slower). */
+  async function syncFeeds(force = false, mode: "fast" | "full" = "fast") {
+    return syncRpc({ force, mode });
   }
 
   async function wakeAgent(item: DeskItem, customPrompt?: string): Promise<void> {

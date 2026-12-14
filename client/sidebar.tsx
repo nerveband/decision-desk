@@ -20,23 +20,8 @@ export function DeskSidebarHeaderItem({
   openScreen,
 }: PluginSidebarItemProps) {
   const { data, prefs } = useDeskSnapshot(host.id);
-  const needsCount = data?.counts.needsYou ?? 0;
-  const stagedDrafts = data?.counts.stagedDrafts ?? 0;
+  // No unread or backlog counters next to Decision Desk: work is a river, not a bucket.
   const inboxCount = data?.counts.inboxActionable ?? 0;
-
-  const badgeCount = (() => {
-    switch (prefs.sidebarBadgeMode) {
-      case "off":
-        return 0;
-      case "drafts-only":
-        return stagedDrafts;
-      case "needs-and-inbox":
-        return needsCount + inboxCount;
-      case "needs-you":
-      default:
-        return needsCount;
-    }
-  })();
 
   const isDeskHome =
     currentScreen?.screenId === "home" && currentScreen.params?.section !== "inbox";
@@ -51,25 +36,6 @@ export function DeskSidebarHeaderItem({
         label="Decision Desk"
         active={isDeskHome || currentScreen?.screenId === "client"}
         onPress={() => openScreen({ screenId: "home", params: { section: "needs-you" } })}
-        trailing={
-          badgeCount > 0 ? (
-            <View
-              style={{
-                minWidth: 22,
-                height: 20,
-                paddingHorizontal: 6,
-                borderRadius: 999,
-                backgroundColor: theme.colors.statusWarning,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Text style={{ color: theme.colors.surface0, fontSize: 11, fontWeight: "700" }}>
-                {badgeCount > 99 ? "99+" : String(badgeCount)}
-              </Text>
-            </View>
-          ) : null
-        }
       />
       {prefs.showInboxSidebarRow && inboxCount > 0 ? (
         <SidebarRow
@@ -78,27 +44,6 @@ export function DeskSidebarHeaderItem({
           label="Inbox"
           active={isInboxScreen}
           onPress={() => openScreen({ screenId: "home", params: { section: "inbox" } })}
-          trailing={
-            prefs.sidebarBadgeMode !== "off" ? (
-              <View
-                style={{
-                  minWidth: 22,
-                  height: 20,
-                  paddingHorizontal: 6,
-                  borderRadius: 999,
-                  backgroundColor: theme.colors.surface2,
-                  borderWidth: 1,
-                  borderColor: theme.colors.border,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Text style={{ color: theme.colors.foreground, fontSize: 11, fontWeight: "700" }}>
-                  {inboxCount > 99 ? "99+" : String(inboxCount)}
-                </Text>
-              </View>
-            ) : null
-          }
         />
       ) : null}
     </>
@@ -110,7 +55,7 @@ export function DeskWorkspaceRowBadge({
   workspaceId,
 }: PluginWorkspaceRowBadgeItemProps) {
   const { data, prefs } = useDeskSnapshot(host.id);
-  if (prefs.workspaceBadgeMode === "off" || prefs.sidebarBadgeMode === "off") return null;
+  if (prefs.workspaceBadgeMode === "off") return null;
 
   const badge = data?.workspaceBadges[workspaceId];
   if (!badge) return null;

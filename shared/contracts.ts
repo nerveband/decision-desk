@@ -317,6 +317,46 @@ export const RunningListSchema = z.object({
   plainText: z.string(),
 });
 
+export const ChannelHealthSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  ok: z.boolean(),
+  lastOkAt: z.string().nullable(),
+  error: z.string().nullable(),
+});
+export type ChannelHealth = z.infer<typeof ChannelHealthSchema>;
+
+export const SendReceiptSchema = z.object({
+  id: z.string(),
+  channel: z.string(),
+  account: z.string().nullable(),
+  to: z.string().nullable(),
+  threadId: z.string().nullable(),
+  draftId: z.string().nullable(),
+  status: z.string(),
+  verifiedAt: z.string(),
+  detail: z.string().nullable(),
+});
+export type SendReceipt = z.infer<typeof SendReceiptSchema>;
+
+/** Trust layer from decision-desk-sync: per-channel health, inbox reconciliation, confirmed sends. */
+export const DeskReliabilitySchema = z.object({
+  syncedAt: z.string().nullable(),
+  syncMode: z.string().nullable(),
+  syncDurationMs: z.number().nullable(),
+  channels: z.array(ChannelHealthSchema),
+  reconciliation: z
+    .object({
+      ok: z.boolean(),
+      checkedAt: z.string().nullable(),
+      missingCount: z.number(),
+      missingThreadIds: z.array(z.string()),
+    })
+    .nullable(),
+  sendReceipts: z.array(SendReceiptSchema),
+});
+export type DeskReliability = z.infer<typeof DeskReliabilitySchema>;
+
 export const DeskSnapshotSchema = z.object({
   generatedAt: z.string(),
   userName: z.string(),
@@ -359,6 +399,7 @@ export const DeskSnapshotSchema = z.object({
   ),
   stale: z.boolean().default(false),
   staleReason: z.string().nullable().default(null),
+  reliability: DeskReliabilitySchema.nullable().default(null),
   canvasPositions: z
     .record(
       z.string(),
@@ -580,6 +621,8 @@ export const deskSyncRpc = defineRpc({
   name: "desk.sync",
   input: z.object({
     force: z.boolean().optional(),
+    /** "fast" (default, ~3.5s channel sync) or "full" (slow sync that also refreshes the brief). */
+    mode: z.enum(["fast", "full"]).optional(),
   }),
   output: z.object({
     ok: z.boolean(),

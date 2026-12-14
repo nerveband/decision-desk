@@ -2579,9 +2579,6 @@ export function DayForecastCard({
           gap: 8,
           paddingHorizontal: compact ? 13 : 16,
           paddingVertical: compact ? 11 : 13,
-          backgroundColor: theme.colors.surface2,
-          borderBottomWidth: expanded ? 1 : 0,
-          borderColor: theme.colors.border,
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
@@ -2623,16 +2620,15 @@ export function DayForecastCard({
                 e.stopPropagation?.();
                 onOpenBriefs();
               }}
-              style={{
-                paddingHorizontal: 8,
-                paddingVertical: 4,
-                borderRadius: 7,
-                backgroundColor: theme.colors.surface1,
-                borderWidth: 1,
-                borderColor: theme.colors.border,
-              }}
+              style={({ pressed }) => ({
+                minHeight: 32,
+                paddingHorizontal: 6,
+                justifyContent: "center",
+                opacity: pressed ? 0.6 : 1,
+                transform: [{ scale: pressed ? 0.97 : 1 }],
+              })}
             >
-              <Text style={{ color: theme.colors.accent, fontSize: 11.5, fontWeight: "600" }}>
+              <Text style={{ color: theme.colors.accent, fontSize: 12.5, fontWeight: "600" }}>
                 All briefs
               </Text>
             </Pressable>
@@ -2648,7 +2644,14 @@ export function DayForecastCard({
       </Pressable>
 
       {expanded ? (
-        <View style={{ padding: compact ? 14 : 18, gap: compact ? 12 : 14 }}>
+        <View
+          style={{
+            paddingHorizontal: compact ? 14 : 18,
+            paddingTop: 0,
+            paddingBottom: compact ? 8 : 10,
+            gap: compact ? 12 : 16,
+          }}
+        >
           <Text
             style={{
               color: theme.colors.foreground,
@@ -2665,7 +2668,7 @@ export function DayForecastCard({
               style={
                 compact
                   ? { gap: 8 }
-                  : { flexDirection: "row", flexWrap: "wrap", gap: 10 }
+                  : { flexDirection: "row", flexWrap: "wrap", rowGap: 14, columnGap: 24 }
               }
             >
               {horizons.slice(0, 4).map((h) => {
@@ -2679,14 +2682,8 @@ export function DayForecastCard({
                   <View
                     key={h.label}
                     style={{
-                      ...(compact ? {} : { width: "48.8%" }),
-                      paddingHorizontal: compact ? 12 : 14,
-                      paddingVertical: compact ? 10 : 12,
-                      borderRadius: 11,
-                      backgroundColor: theme.colors.surface0,
-                      borderWidth: 1,
-                      borderColor: theme.colors.border,
-                      gap: 4,
+                      ...(compact ? {} : { flexBasis: "45%", flexGrow: 1 }),
+                      gap: 3,
                     }}
                   >
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
@@ -2737,13 +2734,10 @@ export function DayForecastCard({
                   flexDirection: "row",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  paddingVertical: 8,
-                  paddingHorizontal: 10,
-                  minHeight: 40,
-                  borderRadius: 9,
-                  backgroundColor: pressed ? theme.colors.surface2 : theme.colors.surface0,
-                  borderWidth: 1,
+                  minHeight: 44,
+                  borderTopWidth: 1,
                   borderColor: theme.colors.border,
+                  opacity: pressed ? 0.7 : 1,
                 })}
               >
                 <Text
@@ -2755,7 +2749,7 @@ export function DayForecastCard({
                 >
                   {isDetailsOpen
                     ? "Hide prep & background"
-                    : `Prep & moving quietly${brief.bullets.length > 0 ? ` (${brief.bullets.length})` : ""}`}
+                    : "Prep & moving quietly"}
                 </Text>
                 <Icon
                   name={isDetailsOpen ? "ChevronUp" : "ChevronDown"}
