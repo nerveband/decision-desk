@@ -1869,7 +1869,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
         item.clientSlug !== "general" && item.clientSlug !== "personal" && item.clientSlug !== "system";
       if (isClientItem && ageHrs >= 48 && ageHrs < 14 * 24) {
         const days = Math.floor(ageHrs / 24);
-        item.silentRisk = `Silent risk: waiting ${days}d, no draft`;
+        item.silentRisk = days >= 3 ? "They've been waiting a few days. No reply drafted yet." : "No reply drafted yet.";
         item.urgency = "high";
       }
     }

@@ -405,7 +405,7 @@ export function ClientFilterModal({
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-      title={`Filter by client (${clients.length})`}
+      title="Filter by client"
       icon={<Icon name="Building2" size={16} color={theme.colors.accent} />}
     >
       <Modal.Content>

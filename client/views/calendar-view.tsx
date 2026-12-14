@@ -288,7 +288,7 @@ export function CommitmentCalendarView({
 
         <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 7 }}>
           <OriginBadgeStrip input={originInputForItem(item)} theme={theme} mode="compact" />
-          {arrivedYmd ? (
+          {arrivedYmd && arrivedYmd <= todayYmd ? (
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
               Arrived {formatYmdShort(arrivedYmd)}
             </Text>
@@ -519,7 +519,7 @@ export function CommitmentCalendarView({
                     fontWeight: "600",
                   }}
                 >
-                  Past due ({overdueItems.length})
+                  Past due
                 </Text>
               </Pressable>
             ) : null}
@@ -641,7 +641,7 @@ export function CommitmentCalendarView({
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <Icon name="AlertCircle" size={14} color={theme.colors.statusDanger} />
                 <Text style={{ color: theme.colors.statusDanger, fontSize: 13, fontWeight: "700" }}>
-                  Past target date ({overdueItems.length})
+                  Past target date
                 </Text>
               </View>
               {overdueItems.map(renderCommitmentCard)}
@@ -686,11 +686,6 @@ export function CommitmentCalendarView({
                           {dayTitle}
                         </Text>
                       </View>
-                      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
-                        {dayEvents.length > 0 ? `${dayEvents.length} mtg` : ""}
-                        {dayEvents.length > 0 && dayCommitments.length > 0 ? " · " : ""}
-                        {dayCommitments.length > 0 ? `${dayCommitments.length} due` : ""}
-                      </Text>
                     </View>
 
                     {dayEvents.length > 0 ? (
@@ -833,7 +828,7 @@ export function CommitmentCalendarView({
                   fontWeight: "700",
                 }}
               >
-                {grp.label} ({grp.items.length})
+                {grp.label}
               </Text>
               <View style={{ gap: 6 }}>{grp.items.map(renderCommitmentCard)}</View>
             </View>

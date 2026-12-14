@@ -217,7 +217,9 @@ function BentoCard({
                     fontWeight: "600",
                   }}
                 >
-                  {isWorking ? "Working..." : draftText ? "Approve & send" : "Approve"}
+                  {isWorking
+                    ? "Working..."
+                    : (isItem ? entry.item.approveLabel : null) ?? (draftText ? "Approve & send" : "Approve")}
                 </Text>
               </Pressable>
             ) : (
@@ -363,7 +365,7 @@ export function BentoGridView({
   const groups = useMemo(() => {
     const slice = entries.slice(0, visibleLimit);
     if (groupBy === "none") {
-      return [{ key: "all", label: `All (${slice.length})`, slug: null as string | null, items: slice }];
+      return [{ key: "all", label: "All", slug: null as string | null, items: slice }];
     }
     const map = new Map<string, { key: string; label: string; slug: string | null; items: GridCardEntry[] }>();
     for (const e of slice) {
@@ -394,10 +396,7 @@ export function BentoGridView({
       {/* Grid grouping bar */}
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, fontWeight: "600" }}>
-          {displayedCount < entries.length
-            ? `Showing ${displayedCount} of ${entries.length} cards`
-            : `${entries.length} cards`}{" "}
-          · Tap to inspect, right-click or long-press for actions
+          Tap to inspect, right-click or long-press for actions
         </Text>
         <View style={{ flexDirection: "row", gap: 6 }}>
           {(
@@ -458,10 +457,7 @@ export function BentoGridView({
             {groupBy !== "none" ? (
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
                 <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
-                  {group.label}{" "}
-                  <Text style={{ color: theme.colors.foregroundMuted, fontWeight: "500" }}>
-                    ({group.items.length})
-                  </Text>
+                  {group.label}
                 </Text>
                 {group.slug ? (
                   <Pressable
@@ -529,7 +525,7 @@ export function BentoGridView({
             })}
           >
             <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>
-              Show more ({entries.length - displayedCount} remaining)
+              Show more
             </Text>
           </Pressable>
         </View>

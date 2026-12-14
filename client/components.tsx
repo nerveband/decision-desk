@@ -753,7 +753,7 @@ export function QueueRow({
     : !showTimes
       ? ""
       : item.overdue
-        ? `${item.overdueDays}d late`
+        ? "late"
         : item.snoozedUntil
           ? "snoozed"
           : item.dueDate
@@ -763,7 +763,8 @@ export function QueueRow({
   const subParts: string[] = [];
   if (handedOff) subParts.push("Sent");
   if (item.silentRisk) subParts.push("No draft");
-  if (item.who) subParts.push(item.who);
+  // Bare WhatsApp IDs ("37589637681282") are not names; the client name covers it.
+  if (item.who && !/^\d{10,}$/.test(item.who.trim())) subParts.push(item.who);
   if (showClientName && (!item.who || item.clientName.toLowerCase() !== item.who.toLowerCase())) {
     subParts.push(item.clientName);
   }
@@ -961,10 +962,22 @@ function QuickRefRow({
   theme: PluginHostProps["theme"];
   onQuickLook: () => void;
 }) {
-  const links =
+  const rawLinks =
     item.previewLinks && item.previewLinks.length > 0
-      ? item.previewLinks.map((l) => ({ url: l.url, label: l.label || l.domain }))
+      ? item.previewLinks.map((l) => ({
+          url: l.url,
+          // Scraped anchor text can be a stray word ("the"); fall back to the domain.
+          label: l.label && l.label.trim().length > 3 ? l.label.trim() : l.domain || shortLinkLabel(l.url),
+        }))
       : (item.previewUrls ?? []).map((u) => ({ url: u, label: shortLinkLabel(u) }));
+  const seenLinks = new Set<string>();
+  const links = rawLinks.filter((l) => {
+    const key = l.label.toLowerCase();
+    if (seenLinks.has(l.url) || seenLinks.has(key)) return false;
+    seenLinks.add(l.url);
+    seenLinks.add(key);
+    return true;
+  });
   const files = item.attachments ?? [];
   const hasSource = Boolean(item.sourceBodyHtml || item.sourceBodyText);
   if (!item.draft && links.length === 0 && files.length === 0) return null;
@@ -1238,7 +1251,12 @@ export function DecisionCard({
     item.who && originDisplay && !originDisplay.toLowerCase().includes(item.who.toLowerCase())
       ? item.who
       : null,
-    whenLabel ? (whenLabel === "now" ? "just now" : `${whenLabel} ago`) : null,
+    // Future stamps ("tomorrow", "in 3d") are scheduling noise on a received item; skip them.
+    whenLabel && whenLabel !== "tomorrow" && !whenLabel.startsWith("in ")
+      ? whenLabel === "now"
+        ? "just now"
+        : `${whenLabel} ago`
+      : null,
     item.dueDate
       ? `due ${item.dueDate}`
       : item.estimatedDueDate
@@ -1684,10 +1702,10 @@ export function DecisionCard({
                           : "Hide thread"
                         : isEmailSource
                           ? sourceMessageCount > 1
-                            ? `Email chain (${sourceMessageCount})`
+                            ? "Email chain"
                             : "Read email"
                           : sourceMessageCount > 1
-                            ? `Thread (${sourceMessageCount})`
+                            ? "Thread"
                             : "Read message"}
                     </Text>
                   </View>

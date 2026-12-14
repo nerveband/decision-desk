@@ -276,12 +276,14 @@ const BUCKET_TAGS = new Set([
   "proposed-task",
   "decisions",
   "finding",
+  "manual",
+  "agent archived",
 ]);
-const PROVIDER_TAGS = new Set(["pi", "claude", "codex", "opencode", "gemini", "cursor", "amp", "aider", "copilot"]);
+const PROVIDER_TAGS = new Set(["pi", "omp", "claude", "codex", "opencode", "gemini", "cursor", "amp", "aider", "copilot"]);
 
 /**
  * Removes text tags already conveyed by the SVG origin & draft icons, plus internal
- * key:value tags (source:gmail), snake_case slugs, ids like OL-0029, and provider ids (pi)
+ * key:value tags (source:gmail), snake_case and kebab-case slugs, ids like OL-0029, and provider ids (pi)
  * so headers stay human-first.
  */
 export function filterNonOriginTags(tags: readonly string[]): string[] {
@@ -293,7 +295,9 @@ export function filterNonOriginTags(tags: readonly string[]): string[] {
       !BUCKET_TAGS.has(k) &&
       !k.includes(":") &&
       !k.includes("_") &&
-      !/^[a-z]{1,4}-\d+$/.test(k)
+      !/^[a-z]{1,4}-\d+$/.test(k) &&
+      // Hyphenated pipeline slugs (waiting-other, parked-until, paseo-schedule)
+      !/^[a-z0-9]+(-[a-z0-9]+)+$/.test(t.trim())
     );
   });
 }

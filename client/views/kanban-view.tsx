@@ -442,18 +442,6 @@ export function KanbanBoardView({
               {col.title}
             </Text>
           </View>
-          <View
-            style={{
-              paddingHorizontal: 8,
-              paddingVertical: 2,
-              borderRadius: 999,
-              backgroundColor: theme.colors.surface2,
-            }}
-          >
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
-              {col.count}
-            </Text>
-          </View>
         </View>
 
         {col.id === "inbox" ? (
@@ -661,14 +649,6 @@ export function KanbanBoardView({
                     }}
                   >
                     {c.title}
-                  </Text>
-                  <Text
-                    style={{
-                      color: active ? theme.colors.surface0 : theme.colors.foregroundMuted,
-                      fontSize: 12,
-                    }}
-                  >
-                    {c.count}
                   </Text>
                 </Pressable>
               );

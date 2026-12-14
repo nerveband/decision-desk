@@ -203,10 +203,10 @@ export function WorkingStatusBanner({
         <WorkingPulseIndicator color={theme.colors.statusSuccess} size={18} />
         <View style={{ flex: 1, gap: 2 }}>
           <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>
-            Agent is working...
+            An agent is on this
           </Text>
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 18 }}>
-            Approve stays disabled until this turn finishes. Use Live chat to steer.
+            You can approve once it finishes. Tap Steer to guide it now.
           </Text>
         </View>
       </View>

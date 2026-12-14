@@ -549,6 +549,14 @@ export function parseInboxFeedJson(rawText: string): InboxFeedRecord[] {
                 : "web"
             ) as PreviewLink["kind"];
             if (!url) return null;
+            let host = "";
+            try {
+              host = new URL(url).hostname;
+            } catch {
+              return null;
+            }
+            // A host with no dot ("https://the") is a scraping artifact, not a real link.
+            if (!host.includes(".")) return null;
             return {
               url,
               domain: domain || url,
@@ -643,7 +651,8 @@ export function classifyPreviewUrls(urls: readonly string[], limit = 4): Preview
     } catch {
       continue;
     }
-    if (!host) continue;
+    // A host with no dot ("https://the") is a scraping artifact, not a real link.
+    if (!host || !host.includes(".")) continue;
     seen.add(u);
     const lowPath = pathname.toLowerCase();
     let kind: PreviewLink["kind"] = "web";

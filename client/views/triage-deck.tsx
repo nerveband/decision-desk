@@ -1380,11 +1380,8 @@ export function TriageDeckView({
             label={
               isWorking
                 ? "Working..."
-                : draftText
-                  ? "Approve"
-                  : isItem
-                    ? "Approve"
-                    : "Start"
+                : (isItem ? current.item.approveLabel : null) ??
+                  (draftText ? "Approve" : isItem ? "Approve" : "Start")
             }
             icon={isWorking ? "Loader" : draftText || isItem ? "Check" : "Sparkles"}
             primary

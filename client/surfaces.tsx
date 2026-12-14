@@ -235,7 +235,7 @@ export function DeskChatFooterItem({
         {/* Popup Decisions Drawer right inside chat */}
         <DeskSheetModal
           open={decisionsPopupOpen}
-          title={`Needs you (${pendingDecisions.length})`}
+          title="Needs you"
           icon={<Icon name="ListChecks" size={17} color={theme.colors.accent} />}
           theme={theme}
           maxWidth={760}

@@ -3955,7 +3955,7 @@ export function DeskHomeScreen({
                 {filteredInbox.length > MAX_DEFAULT_ROWS ? (
                   <DeskButton
                     label={
-                      showAllRows ? "Show fewer" : `Show all ${filteredInbox.length} messages`
+                      showAllRows ? "Show fewer" : "Show all"
                     }
                     icon={showAllRows ? "ChevronUp" : "ChevronDown"}
                     theme={theme}

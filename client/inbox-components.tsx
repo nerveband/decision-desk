@@ -452,7 +452,17 @@ export function InboxMessageCard({
             </Text>
           ) : null}
           <OriginBadgeStrip input={originInputForInbox(message)} theme={theme} mode="labeled" />
-          {prefs.showThreadTags ? <TagPillRow tags={filterNonOriginTags(message.tags)} theme={theme} /> : null}
+          {prefs.showThreadTags ? (
+            <TagPillRow
+              tags={filterNonOriginTags(message.tags).filter(
+                // The status pill already says this; don't repeat it as a tag.
+                (t) =>
+                  t.replace(/[-_]/g, " ").toLowerCase() !==
+                  inboxBucketLabel(message.bucket, Boolean(message.draft)).toLowerCase(),
+              )}
+              theme={theme}
+            />
+          ) : null}
         </View>
 
         {isWorkingLive ? (
@@ -512,7 +522,8 @@ export function InboxMessageCard({
           </View>
         ) : null}
 
-        {message.attachments.length > 0 ? (
+        {/* The proof grid below already lists files; only show chips when it is hidden. */}
+        {message.attachments.length > 0 && !prefs.showPreviewLinks ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
             {message.attachments.map((att, idx) => (
               <View

@@ -13,6 +13,7 @@ import {
   parseFeedReliability,
 } from "../shared/reliability";
 import type { DeskRuntimeConfig } from "../server/config";
+import { classifyPreviewUrls } from "../server/parsers";
 import { checkDraftHygiene, sanitizeEmailHtml } from "../server/html-sanitize";
 import {
   loadDismissedKeys,
@@ -1271,7 +1272,7 @@ test("evidence-first enrichment attaches previewLinks, attachments, lastDecision
   assert.equal(flyer.attachments?.[0]?.name, "ISLA-Flyer-v3.pdf");
   assert.ok(flyer.lastDecision?.includes("Approved v2 donor flyer copy"));
   assert.ok(flyer.crossChannelNotes?.some((n) => n.channel === "gmail"));
-  assert.ok(flyer.silentRisk?.includes("waiting 3d"));
+  assert.ok(flyer.silentRisk?.includes("No reply drafted yet"));
   assert.equal(flyer.estimatedDueDate, "2026-12-12");
 
   const snoozed = snap.items.find((i) => i.id === "proactive:p-snoozed-1");
@@ -1971,4 +1972,12 @@ test("dot-connector findings are rewritten into what happened and what to do", (
   assert.equal(rec.approveLabel, "Start one agent");
   assert.equal(rec.dismissLabel, "Not needed");
   assert.doesNotMatch(`${rec.title} ${rec.refresher} ${rec.action}`, /islamic, leaders|\[Finding\]/);
+});
+
+test("scraped fake links with no dot in the host are dropped", () => {
+  const links = classifyPreviewUrls(["https://the", "https://secure.qgiv.com/for/x"]);
+  assert.deepEqual(
+    links.map((l) => l.domain),
+    ["secure.qgiv.com"],
+  );
 });
