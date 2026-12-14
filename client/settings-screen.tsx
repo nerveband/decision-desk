@@ -20,6 +20,7 @@ import {
   type DeskHostSettingsValues,
 } from "../shared/contracts";
 import { DESK_SHORTCUT_CATALOG } from "./layout-primitives";
+import { DeskSettingsLivePreview } from "./modals";
 
 export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
   const settings = useSettings(deskDeviceSettings);
@@ -54,20 +55,22 @@ export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
   }
 
   return (
-    <View style={{ gap: 16 }}>
-      <SettingsSection title="Navigation & sidebar counter (this device)">
+    <View style={{ gap: 18 }}>
+      <DeskSettingsLivePreview values={settings.values} theme={theme} />
+
+      <SettingsSection title="1. Layout & Daily Forecast">
         <SettingsCard>
           <SettingsSelect
             label="Default section"
             value={settings.values.defaultSection}
             options={[
               { label: "Needs you", value: "needs-you" },
+              { label: "Briefs", value: "briefs" },
               { label: "Inbox", value: "inbox" },
               { label: "Working", value: "working" },
               { label: "Waiting", value: "waiting" },
               { label: "Calendar", value: "calendar" },
-              { label: "Briefs", value: "briefs" },
-              { label: "Open loops", value: "open-loops" },
+              { label: "Follow-ups", value: "open-loops" },
             ]}
             onValueChange={(defaultSection) => void patch({ defaultSection })}
           />
@@ -76,13 +79,19 @@ export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
             hint="Switch anytime in the Decision Desk toolbar."
             value={settings.values.viewMode}
             options={[
-              { label: "Split (resizable columns)", value: "split" },
+              { label: "List / Split", value: "split" },
               { label: "Triage Deck (swipe cards)", value: "deck" },
               { label: "Kanban board", value: "kanban" },
               { label: "Bento Grid", value: "grid" },
-              { label: "Spatial Canvas (drag & drop)", value: "canvas" },
+              { label: "Spatial Canvas", value: "canvas" },
             ]}
             onValueChange={(viewMode) => void patch({ viewMode })}
+          />
+          <SettingsSwitch
+            label="Show day forecast up front"
+            hint="Displays your weather-style morning forecast expanded at the top of Needs you."
+            value={settings.values.showBriefUpFront !== false}
+            onValueChange={(showBriefUpFront) => void patch({ showBriefUpFront })}
           />
           <SettingsSelect
             label="Live agent chat layout"
@@ -90,18 +99,106 @@ export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
             value={settings.values.chatPlacement}
             options={[
               { label: "Inline inside card", value: "inline" },
-              { label: "Focused modal sheet", value: "modal" },
+              { label: "Floating sheet", value: "modal" },
               { label: "3-Column docked chat", value: "column" },
             ]}
             onValueChange={(chatPlacement) => void patch({ chatPlacement })}
           />
           <SettingsSelect
+            label="Embedded thread chat default"
+            hint="Controls whether live agent chat opens closed, read-only peek, or ready to type."
+            value={settings.values.defaultChatMode}
+            options={[
+              { label: "Closed (tap to open)", value: "closed" },
+              { label: "Read-only peek", value: "peek" },
+              { label: "Live chat open", value: "live" },
+            ]}
+            onValueChange={(defaultChatMode) => void patch({ defaultChatMode })}
+          />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title="2. List Rows">
+        <SettingsCard>
+          <SettingsSwitch
+            label="Show origin & draft icons"
+            hint="Display Gmail, WhatsApp, Slack, Paseo, Follow-up, and Draft icons on list rows."
+            value={settings.values.showListOriginIcons}
+            onValueChange={(showListOriginIcons) => void patch({ showListOriginIcons })}
+          />
+          <SettingsSwitch
+            label="Show client & sender subtitle"
+            hint="Display the client or sender beneath each list item title."
+            value={settings.values.showListClientName}
+            onValueChange={(showListClientName) => void patch({ showListClientName })}
+          />
+          <SettingsSwitch
+            label="Show times, ages & overdue labels"
+            hint="Display right-side timestamps (4h, 1d late) and due dates on rows."
+            value={settings.values.showListTimes}
+            onValueChange={(showListTimes) => void patch({ showListTimes })}
+          />
+          <SettingsSwitch
+            label="Show extra metadata tags on rows"
+            hint="Display follow-up IDs, source tags, and provider labels inline in the list."
+            value={settings.values.showListTags}
+            onValueChange={(showListTags) => void patch({ showListTags })}
+          />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title="3. Inside Each Card">
+        <SettingsCard>
+          <SettingsSwitch
+            label="Show 1-line summary"
+            hint="Plain-English summary of what they asked below the headline."
+            value={settings.values.showRefresher}
+            onValueChange={(showRefresher) => void patch({ showRefresher })}
+          />
+          <SettingsSwitch
+            label="Show visual proof links & attachments"
+            hint="2-column grid for share previews, PDFs, docs, and Figma links with Copy and Share."
+            value={settings.values.showPreviewLinks}
+            onValueChange={(showPreviewLinks) => void patch({ showPreviewLinks })}
+          />
+          <SettingsSwitch
+            label="Show staged outgoing draft"
+            hint="Includes the prepared email or reply draft on the card."
+            value={settings.values.showDraftInline}
+            onValueChange={(showDraftInline) => void patch({ showDraftInline })}
+          />
+          <SettingsSwitch
+            label="Auto-expand HTML email previews"
+            hint="Render incoming HTML emails inline automatically."
+            value={settings.values.autoShowHtml}
+            onValueChange={(autoShowHtml) => void patch({ autoShowHtml })}
+          />
+          <SettingsSwitch
+            label="Show extra tags on detail cards"
+            hint="Displays channel, source, and provider pills on desktop detail cards."
+            value={settings.values.showThreadTags}
+            onValueChange={(showThreadTags) => void patch({ showThreadTags })}
+          />
+          <SettingsSwitch
+            label="Expand technical source details by default"
+            hint="Keep account, thread ID, and follow-up metadata expanded."
+            value={settings.values.showSourceDetailsByDefault}
+            onValueChange={(showSourceDetailsByDefault) =>
+              void patch({ showSourceDetailsByDefault })
+            }
+          />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title="4. Sidebar & Noise Filters">
+        <SettingsCard>
+          <SettingsSelect
             label="Sidebar counter badge"
-            hint="Controls what the number next to Decision Desk counts, or hides it."
+            hint="Controls what the number next to Decision Desk counts."
             value={settings.values.sidebarBadgeMode}
             options={[
               { label: "Needs you items", value: "needs-you" },
-              { label: "Staged drafts ready to approve", value: "drafts-only" },
+              { label: "Ready drafts only", value: "drafts-only" },
               { label: "Needs you + actionable Inbox", value: "needs-and-inbox" },
               { label: "Off (hide counters)", value: "off" },
             ]}
@@ -109,18 +206,18 @@ export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
           />
           <SettingsSelect
             label="Workspace row badges in sidebar"
-            hint="Avoid sidebar noise by showing badges only for ready drafts and overdue deadlines, or turn them off."
+            hint="Keep Paseo's sidebar calm by showing only ready drafts and overdue deadlines."
             value={settings.values.workspaceBadgeMode}
             options={[
               { label: "Drafts, decisions & overdue only", value: "actionable-only" },
               { label: "Off (cleanest sidebar)", value: "off" },
-              { label: "All counts (needs you / inbox / waiting)", value: "all" },
+              { label: "All counts", value: "all" },
             ]}
             onValueChange={(workspaceBadgeMode) => void patch({ workspaceBadgeMode })}
           />
           <SettingsSelect
             label="In-chat Decision Desk banner"
-            hint="Keep regular chats clean: show the footer only when a draft or decision is waiting for approval."
+            hint="Show the footer inside Paseo chats only when a draft or decision is ready."
             value={settings.values.chatFooterMode}
             options={[
               { label: "Actionable drafts & decisions only", value: "actionable-only" },
@@ -130,112 +227,34 @@ export function DeskDisplaySettingsScreen({ theme }: PluginSurfaceProps) {
             onValueChange={(chatFooterMode) => void patch({ chatFooterMode })}
           />
           <SettingsSwitch
-            label="Wide floating chat sheet"
-            hint="Use up to 94% screen width over a light veil instead of a narrow dark modal."
-            value={settings.values.chatModalWide}
-            onValueChange={(chatModalWide) => void patch({ chatModalWide })}
-          />
-          <SettingsSwitch
-            label="Enable Decision Desk keyboard shortcuts"
-            hint="Single-key shortcuts (J/K, A, E, C, M, 1-5) while inside Decision Desk. Rebind any key in Settings > Shortcuts."
-            value={settings.values.enableKeyboardShortcuts}
-            onValueChange={(enableKeyboardShortcuts) => void patch({ enableKeyboardShortcuts })}
-          />
-          <SettingsSwitch
-            label="Show separate Inbox row in sidebar"
-            hint="Turn off to keep a single Decision Desk row (Inbox stays a tab inside)."
-            value={settings.values.showInboxSidebarRow}
-            onValueChange={(showInboxSidebarRow) => void patch({ showInboxSidebarRow })}
-          />
-        </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection title="What appears inside each thread">
-        <SettingsCard>
-          <SettingsSelect
-            label="Embedded thread chat default"
-            hint="Controls whether the live Paseo thread opens closed, as a read-only peek, or ready to type."
-            value={settings.values.defaultChatMode}
-            options={[
-              { label: "Closed (tap to open)", value: "closed" },
-              { label: "Read-only peek", value: "peek" },
-              { label: "Live chat open", value: "live" },
-            ]}
-            onValueChange={(defaultChatMode) => void patch({ defaultChatMode })}
-          />
-          <SettingsSwitch
-            label="Show times, ages & overdue labels on list"
-            hint="Display right-side timestamps (4h, 1d late) and due dates on queue and inbox rows."
-            value={settings.values.showListTimes}
-            onValueChange={(showListTimes) => void patch({ showListTimes })}
-          />
-          <SettingsSwitch
-            label="Show origin & draft icons on list"
-            hint="Display Gmail, WhatsApp, Slack, Paseo, Open loop, and Draft micro-icons on list rows."
-            value={settings.values.showListOriginIcons}
-            onValueChange={(showListOriginIcons) => void patch({ showListOriginIcons })}
-          />
-          <SettingsSwitch
-            label="Show client & sender on list"
-            hint="Display the client or sender subtitle beneath each list item title."
-            value={settings.values.showListClientName}
-            onValueChange={(showListClientName) => void patch({ showListClientName })}
-          />
-          <SettingsSwitch
-            label="Show metadata tags on list rows"
-            hint="Display loop IDs, source tags, and provider labels inline in the queue list."
-            value={settings.values.showListTags}
-            onValueChange={(showListTags) => void patch({ showListTags })}
-          />
-          <SettingsSwitch
-            label="Show tags on detail cards"
-            hint="Displays extra source, loop ID, and provider pills inside the thread card."
-            value={settings.values.showThreadTags}
-            onValueChange={(showThreadTags) => void patch({ showThreadTags })}
-          />
-          <SettingsSwitch
-            label="Show 1-line refresher"
-            hint="Plain-English context above the decision question."
-            value={settings.values.showRefresher}
-            onValueChange={(showRefresher) => void patch({ showRefresher })}
-          />
-          <SettingsSwitch
-            label="Show word-for-word outgoing draft"
-            hint="Displays the staged email or reply draft inline on the card."
-            value={settings.values.showDraftInline}
-            onValueChange={(showDraftInline) => void patch({ showDraftInline })}
-          />
-          <SettingsSwitch
-            label="Show preview links"
-            hint="Clickable share, doc, and meeting links attached to the thread."
-            value={settings.values.showPreviewLinks}
-            onValueChange={(showPreviewLinks) => void patch({ showPreviewLinks })}
-          />
-          <SettingsSwitch
-            label="Auto-expand HTML email previews"
-            hint="Render incoming HTML emails and drafts inline via Paseo's sandboxed HtmlFrame."
-            value={settings.values.autoShowHtml}
-            onValueChange={(autoShowHtml) => void patch({ autoShowHtml })}
-          />
-          <SettingsSwitch
-            label="Expand source & thread details by default"
-            hint="Keep account, thread ID, and open-loop metadata expanded."
-            value={settings.values.showSourceDetailsByDefault}
-            onValueChange={(showSourceDetailsByDefault) =>
-              void patch({ showSourceDetailsByDefault })
-            }
-          />
-          <SettingsSwitch
-            label="Hide FYI messages in Inbox"
-            hint="Focus the Inbox tab on actionable requests, drafts, and replies."
+            label="Hide FYI noise in Inbox"
+            hint="Focus the Inbox tab on client requests, drafts, and replies."
             value={settings.values.hideFyiInbox}
             onValueChange={(hideFyiInbox) => void patch({ hideFyiInbox })}
           />
           <SettingsSwitch
-            label="Show done loops"
-            hint="Include completed open-loop rows."
+            label="Show completed follow-ups"
+            hint="Include completed follow-up rows."
             value={settings.values.showDoneLoops}
             onValueChange={(showDoneLoops) => void patch({ showDoneLoops })}
+          />
+          <SettingsSwitch
+            label="Show separate Inbox row in sidebar"
+            hint="Turn off to keep a single Decision Desk row in the sidebar."
+            value={settings.values.showInboxSidebarRow}
+            onValueChange={(showInboxSidebarRow) => void patch({ showInboxSidebarRow })}
+          />
+          <SettingsSwitch
+            label="Wide floating chat sheet"
+            hint="Use up to 94% screen width over a light backdrop."
+            value={settings.values.chatModalWide}
+            onValueChange={(chatModalWide) => void patch({ chatModalWide })}
+          />
+          <SettingsSwitch
+            label="Enable keyboard shortcuts"
+            hint="Single-key shortcuts (J/K, A, E, C, M, 1-5) while inside Decision Desk."
+            value={settings.values.enableKeyboardShortcuts}
+            onValueChange={(enableKeyboardShortcuts) => void patch({ enableKeyboardShortcuts })}
           />
         </SettingsCard>
       </SettingsSection>

@@ -10,14 +10,27 @@ import {
   copyText,
   useToast,
 } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState, type ReactNode } from "react";
-import { Modal as RNModal, Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Image,
+  Linking,
+  Modal as RNModal,
+  PanResponder,
+  Platform,
+  Pressable,
+  Share,
+  Text,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import type {
   BriefCard,
   CalendarProposal,
   ClientSummary,
   DeskDeviceSettingsValues,
   DeskItem,
+  InboxAttachment,
+  PreviewLink,
   RelayAction,
 } from "../shared/contracts";
 import { itemNeedsApproval } from "../shared/thread-actions";
@@ -53,6 +66,9 @@ export interface RelayTarget {
   agentId?: string | null;
   channel?: string | null;
   hasDraft?: boolean;
+  relatedIds?: string[];
+  loopId?: string | null;
+  trackedKey?: string | null;
 }
 
 export function ClientMonogram({
@@ -222,16 +238,15 @@ export function DeskButton({
           alignItems: "center",
           justifyContent: "center",
           gap: mini ? 4 : compact ? 4 : 6,
-          minHeight: mini ? 34 : compact ? 42 : 44,
+          minHeight: mini ? 38 : compact ? 44 : 44,
           paddingHorizontal: mini ? 9 : compact ? 8 : 14,
-          paddingVertical: mini ? 5 : compact ? 7 : 10,
+          paddingVertical: mini ? 6 : compact ? 8 : 10,
           borderRadius: mini ? 9 : 11,
           backgroundColor: bg,
-          borderWidth: primary || danger || subtle ? 0 : 1,
-          borderColor: theme.colors.border,
+          borderWidth: 1,
+          borderColor: primary || danger || subtle ? "transparent" : theme.colors.border,
           opacity: disabled ? 0.45 : pressed ? 0.84 : 1,
-          transform: [{ scale: pressed && !disabled ? 0.97 : 1 }],
-          ...(fullWidth ? { flex: 1 } : {}),
+          ...(fullWidth ? { flex: 1, minWidth: 0 } : {}),
         },
         webTouchStyle,
       ]}
@@ -239,11 +254,446 @@ export function DeskButton({
       {icon ? <Icon name={icon} size={mini ? 13 : compact ? 14 : 15} color={fg} /> : null}
       <Text
         numberOfLines={1}
-        style={{ color: fg, fontSize: mini ? 12 : compact ? 12.5 : 14, fontWeight: "600" }}
+        style={{
+          color: fg,
+          fontSize: mini ? 12 : compact ? 12.5 : 14,
+          fontWeight: "600",
+          flexShrink: 1,
+        }}
       >
         {label}
       </Text>
     </Pressable>
+  );
+}
+
+export function openSourceDeepLink(url: string): void {
+  if (!url) return;
+  try {
+    const g = globalThis as unknown as {
+      open?: (u: string, target?: string, features?: string) => unknown;
+      location?: { href: string };
+    };
+    if (Platform.OS === "web" && typeof g.open === "function") {
+      if (/^https?:\/\//i.test(url)) {
+        g.open(url, "_blank", "noopener,noreferrer");
+      } else if (g.location) {
+        g.location.href = url;
+      }
+      return;
+    }
+    void Linking.openURL(url).catch(() => {});
+  } catch {
+    // Best-effort deep link open
+  }
+}
+
+export function deepLinkLabel(url: string | null | undefined, channel?: string | null): string {
+  const u = (url ?? "").toLowerCase();
+  const ch = (channel ?? "").toLowerCase();
+  if (u.includes("mail.google.com") || ch === "gmail") return "Open in Gmail";
+  if (u.startsWith("whatsapp:") || u.includes("wa.me/") || ch === "wa" || ch === "whatsapp") {
+    return "Open in WhatsApp";
+  }
+  if (u.startsWith("sms:") || ch === "imsg" || ch === "imessage") return "Open in Messages";
+  if (u.startsWith("slack:") || u.includes("slack.com") || ch === "slack") return "Open in Slack";
+  if (u.startsWith("drafts:") || ch === "drafts") return "Open in Drafts";
+  return "Open source";
+}
+
+export async function shareTextOrUrl(title: string, textOrUrl: string): Promise<"shared" | "copied"> {
+  try {
+    const nav = (globalThis as unknown as {
+      navigator?: { share?: (data: { title?: string; text?: string; url?: string }) => Promise<void> };
+    }).navigator;
+    if (Platform.OS === "web" && typeof nav?.share === "function") {
+      const isUrl = /^https?:\/\//i.test(textOrUrl);
+      await nav.share(isUrl ? { title, url: textOrUrl } : { title, text: textOrUrl });
+      return "shared";
+    }
+    if (Platform.OS !== "web" && typeof Share?.share === "function") {
+      await Share.share({ title, message: textOrUrl });
+      return "shared";
+    }
+  } catch {
+    // Fall back to clipboard copy below
+  }
+  await copyText(textOrUrl);
+  return "copied";
+}
+
+function formatBytesShort(bytes: number | null | undefined): string {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function proofKindStyle(kind: PreviewLink["kind"]): { badge: string; bg: string; fg: string } {
+  switch (kind) {
+    case "preview":
+      return { badge: "PREVIEW", bg: "#173d2c", fg: "#a8f0c8" };
+    case "figma":
+      return { badge: "FIGMA", bg: "#223052", fg: "#bed4ff" };
+    case "pdf":
+      return { badge: "PDF", bg: "#4e221b", fg: "#fbc8be" };
+    case "doc":
+      return { badge: "DOC", bg: "#1c3652", fg: "#b8dcff" };
+    case "design":
+      return { badge: "DESIGN", bg: "#3b234d", fg: "#e2c2ff" };
+    case "image":
+      return { badge: "IMAGE", bg: "#1c3f3d", fg: "#b4f0ea" };
+    case "meeting":
+      return { badge: "MEET", bg: "#4d3515", fg: "#fde0a6" };
+    default:
+      return { badge: "LINK", bg: "#272b2e", fg: "#d6dce0" };
+  }
+}
+
+/**
+ * Dense 2-column visual proof & attachment strip with 1-tap Open, Copy, and Share per item.
+ */
+export function ProofAndAttachmentsGrid({
+  previewLinks,
+  previewUrls,
+  attachments,
+  compact = false,
+  theme,
+}: {
+  previewLinks?: readonly PreviewLink[];
+  previewUrls?: readonly string[];
+  attachments?: readonly InboxAttachment[];
+  compact?: boolean;
+  theme: PluginHostProps["theme"];
+}) {
+  const toast = useToast();
+  const links: PreviewLink[] =
+    previewLinks && previewLinks.length > 0
+      ? [...previewLinks]
+      : (previewUrls ?? []).slice(0, 4).map((u) => {
+          const dom = u.replace(/^https?:\/\/(www\.)?/i, "").split("/")[0] || "link";
+          return {
+            url: u,
+            domain: dom,
+            label: u.replace(/^https?:\/\/(www\.)?/i, "").slice(0, 32),
+            kind:
+              dom.includes("share.wavedepth.com") || dom.endsWith(".here.now")
+                ? "preview"
+                : dom.includes("figma.com")
+                  ? "figma"
+                  : /\.(png|jpe?g|webp|gif)$/i.test(u)
+                    ? "image"
+                    : /\.pdf$/i.test(u)
+                      ? "pdf"
+                      : "web",
+            thumbUrl: /\.(png|jpe?g|webp|gif)$/i.test(u) ? u : null,
+          };
+        });
+  const atts = attachments ?? [];
+  if (links.length === 0 && atts.length === 0) return null;
+
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      {links.slice(0, 4).map((lnk) => {
+        const meta = proofKindStyle(lnk.kind);
+        return (
+          <View
+            key={lnk.url}
+            style={{
+              flexGrow: 1,
+              flexBasis: "48%",
+              minWidth: compact ? 136 : 170,
+              borderRadius: 10,
+              backgroundColor: theme.colors.surface0,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+              overflow: "hidden",
+            }}
+          >
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel={`Open ${lnk.label}`}
+              onPress={() => openSourceDeepLink(lnk.url)}
+              style={({ pressed }) => ({ opacity: pressed ? 0.82 : 1 })}
+            >
+              {lnk.thumbUrl ? (
+                <Image
+                  source={{ uri: lnk.thumbUrl }}
+                  resizeMode="cover"
+                  style={{ width: "100%", height: compact ? 54 : 68, backgroundColor: meta.bg }}
+                />
+              ) : (
+                <View
+                  style={{
+                    height: compact ? 30 : 34,
+                    paddingHorizontal: 8,
+                    backgroundColor: meta.bg,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <Text style={{ color: meta.fg, fontSize: 10, fontWeight: "700", letterSpacing: 0.4 }}>
+                    {meta.badge}
+                  </Text>
+                  <Icon name="ExternalLink" size={12} color={meta.fg} />
+                </View>
+              )}
+              <View style={{ paddingHorizontal: 8, paddingTop: 6, paddingBottom: 4 }}>
+                <Text
+                  numberOfLines={1}
+                  style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}
+                >
+                  {lnk.label}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={{ color: theme.colors.foregroundMuted, fontSize: 10.5 }}
+                >
+                  {lnk.domain}
+                </Text>
+              </View>
+            </Pressable>
+            <View
+              style={{
+                flexDirection: "row",
+                flexWrap: "nowrap",
+                borderTopWidth: 1,
+                borderColor: theme.colors.border,
+              }}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${lnk.label}`}
+                onPress={() => openSourceDeepLink(lnk.url)}
+                style={({ pressed }) => ({
+                  flex: 1,
+                  minHeight: 32,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 3,
+                  opacity: pressed ? 0.7 : 1,
+                })}
+              >
+                <Icon name="ExternalLink" size={11} color={theme.colors.accent} />
+                <Text numberOfLines={1} style={{ color: theme.colors.accent, fontSize: 11, fontWeight: "600" }}>
+                  Open
+                </Text>
+              </Pressable>
+              <View style={{ width: 1, backgroundColor: theme.colors.border }} />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Copy ${lnk.label} link`}
+                onPress={() => {
+                  void copyText(lnk.url)
+                    .then(() => toast.show("Copied link", { variant: "success" }))
+                    .catch(() => toast.error("Could not copy link"));
+                }}
+                style={({ pressed }) => ({
+                  flex: 1,
+                  minHeight: 32,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 3,
+                  opacity: pressed ? 0.7 : 1,
+                })}
+              >
+                <Icon name="Copy" size={11} color={theme.colors.foregroundMuted} />
+                <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "600" }}>
+                  Copy
+                </Text>
+              </Pressable>
+              <View style={{ width: 1, backgroundColor: theme.colors.border }} />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Share ${lnk.label}`}
+                onPress={() => {
+                  void shareTextOrUrl(lnk.label, lnk.url)
+                    .then((res) =>
+                      toast.show(res === "shared" ? "Shared link" : "Copied to share", {
+                        variant: "success",
+                      }),
+                    )
+                    .catch(() => {});
+                }}
+                style={({ pressed }) => ({
+                  width: 34,
+                  minHeight: 32,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: pressed ? 0.7 : 1,
+                })}
+              >
+                <Icon name="Share2" size={11} color={theme.colors.foregroundMuted} />
+              </Pressable>
+            </View>
+          </View>
+        );
+      })}
+
+      {atts.slice(0, 4).map((att) => {
+        const isPdf = /pdf/i.test(att.mimeType ?? "") || /\.pdf$/i.test(att.name);
+        const isImg = /image/i.test(att.mimeType ?? "") || /\.(png|jpe?g|webp|gif)$/i.test(att.name);
+        const badge = isPdf ? "PDF" : isImg ? "IMG" : "FILE";
+        const sizeLbl = formatBytesShort(att.sizeBytes);
+        return (
+          <View
+            key={`${att.name}-${att.sizeBytes ?? 0}`}
+            style={{
+              flexGrow: 1,
+              flexBasis: "48%",
+              minWidth: compact ? 136 : 170,
+              borderRadius: 10,
+              backgroundColor: theme.colors.surface0,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+              paddingHorizontal: 8,
+              paddingVertical: 7,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 7,
+            }}
+          >
+            <View
+              style={{
+                paddingHorizontal: 6,
+                paddingVertical: 4,
+                borderRadius: 6,
+                backgroundColor: isPdf ? "#4e221b" : isImg ? "#1c3f3d" : theme.colors.surface2,
+              }}
+            >
+              <Text
+                style={{
+                  color: isPdf ? "#fbc8be" : isImg ? "#b4f0ea" : theme.colors.foregroundMuted,
+                  fontSize: 10,
+                  fontWeight: "700",
+                }}
+              >
+                {badge}
+              </Text>
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text
+                numberOfLines={1}
+                style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}
+              >
+                {att.name}
+              </Text>
+              {sizeLbl ? (
+                <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 10.5 }}>
+                  {sizeLbl}
+                </Text>
+              ) : null}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Copy filename ${att.name}`}
+              onPress={() => {
+                void copyText(att.name)
+                  .then(() => toast.show("Copied filename", { variant: "success" }))
+                  .catch(() => {});
+              }}
+              style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
+            >
+              <Icon name="Copy" size={12} color={theme.colors.foregroundMuted} />
+            </Pressable>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+/**
+ * Horizontal swipe wrapper for mobile list rows:
+ * swipe left -> Dismiss, swipe right -> Snooze +1d.
+ */
+export function SwipeRowWrapper({
+  enabled,
+  onSwipeDismiss,
+  onSwipeSnooze,
+  theme,
+  children,
+}: {
+  enabled: boolean;
+  onSwipeDismiss?: () => void;
+  onSwipeSnooze?: () => void;
+  theme: PluginHostProps["theme"];
+  children: ReactNode;
+}) {
+  const [dx, setDx] = useState(0);
+  const dismissRef = useRef(onSwipeDismiss);
+  const snoozeRef = useRef(onSwipeSnooze);
+  dismissRef.current = onSwipeDismiss;
+  snoozeRef.current = onSwipeSnooze;
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, gs) =>
+          enabled &&
+          Boolean(dismissRef.current || snoozeRef.current) &&
+          Math.abs(gs.dx) > 24 &&
+          Math.abs(gs.dx) > Math.abs(gs.dy) * 2.2,
+        onPanResponderMove: (_, gs) => {
+          const minX = dismissRef.current ? -108 : 0;
+          const maxX = snoozeRef.current ? 108 : 0;
+          setDx(Math.max(minX, Math.min(maxX, gs.dx)));
+        },
+        onPanResponderRelease: (_, gs) => {
+          if (gs.dx <= -72 && dismissRef.current) {
+            setDx(0);
+            dismissRef.current();
+            return;
+          }
+          if (gs.dx >= 72 && snoozeRef.current) {
+            setDx(0);
+            snoozeRef.current();
+            return;
+          }
+          setDx(0);
+        },
+        onPanResponderTerminate: () => setDx(0),
+      }),
+    [enabled],
+  );
+
+  if (!enabled || (!onSwipeDismiss && !onSwipeSnooze)) {
+    return <>{children}</>;
+  }
+
+  return (
+    <View style={{ position: "relative", overflow: "hidden", borderRadius: 10 }}>
+      {dx !== 0 ? (
+        <View
+          style={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            left: 0,
+            right: 0,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: dx < 0 ? "flex-end" : "flex-start",
+            paddingHorizontal: 14,
+            backgroundColor: dx < 0 ? theme.colors.statusDanger : theme.colors.statusWarning,
+            borderRadius: 10,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+            <Icon name={dx < 0 ? "X" : "Clock"} size={14} color="#FFFFFF" />
+            <Text style={{ color: "#FFFFFF", fontSize: 12.5, fontWeight: "700" }}>
+              {dx < 0 ? "Dismiss" : "Snooze +1d"}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+      <View {...panResponder.panHandlers} style={{ transform: [{ translateX: dx }] }}>
+        {children}
+      </View>
+    </View>
   );
 }
 
@@ -257,6 +707,14 @@ export function QueueRow({
   showOriginIcons = true,
   showClientName = true,
   compact = false,
+  selectionMode = false,
+  checked = false,
+  onToggleCheck,
+  accordionMode = false,
+  expanded = false,
+  onSwipeDismiss,
+  onSwipeSnooze,
+  onRowVoicePress,
   theme,
   onPress,
   onOpenContextMenu,
@@ -270,128 +728,220 @@ export function QueueRow({
   showOriginIcons?: boolean;
   showClientName?: boolean;
   compact?: boolean;
+  selectionMode?: boolean;
+  checked?: boolean;
+  onToggleCheck?: () => void;
+  accordionMode?: boolean;
+  expanded?: boolean;
+  onSwipeDismiss?: () => void;
+  onSwipeSnooze?: () => void;
+  onRowVoicePress?: () => void;
   theme: PluginHostProps["theme"];
   onPress: () => void;
   onOpenContextMenu?: () => void;
 }) {
   const liveStatus = useLiveAgentStatus(item.agentId, hostId, item.agentStatus);
-  const isWorking =
-    liveStatus === "running" ||
-    liveStatus === "initializing" ||
-    (!item.agentId && item.bucket === "working");
+  const isWorking = liveStatus === "running" || liveStatus === "initializing";
   const dotColor = handedOff
     ? theme.colors.statusSuccess
-    : bucketColor(isWorking ? "working" : item.bucket, item.overdue, theme);
+    : item.silentRisk
+      ? theme.colors.statusDanger
+      : bucketColor(isWorking ? "working" : item.bucket, item.overdue, theme);
   const rightMeta = isWorking
     ? "working"
     : !showTimes
       ? ""
       : item.overdue
         ? `${item.overdueDays}d late`
-        : item.dueDate
-          ? item.dueDate
-          : formatRelativeAge(item.timestamp);
+        : item.snoozedUntil
+          ? "snoozed"
+          : item.dueDate
+            ? item.dueDate.slice(5)
+            : formatRelativeAge(item.timestamp);
 
   const subParts: string[] = [];
-  if (handedOff) subParts.push("Sent to orchestrator");
-  if (showClientName) subParts.push(item.clientName);
+  if (handedOff) subParts.push("Sent");
+  if (item.silentRisk) subParts.push("No draft");
+  if (item.who) subParts.push(item.who);
+  if (showClientName && (!item.who || item.clientName.toLowerCase() !== item.who.toLowerCase())) {
+    subParts.push(item.clientName);
+  }
   if (showTags) {
     const cleanTags = filterNonOriginTags(item.tags).slice(0, 2);
     if (cleanTags.length > 0) subParts.push(...cleanTags);
   }
-  if (showTimes && item.dueDate) subParts.push(`due ${item.dueDate}`);
+  const hasMedia = (item.attachments?.length ?? 0) > 0 || (item.previewLinks?.length ?? 0) > 0;
+  if (hasMedia) {
+    subParts.push(
+      (item.attachments?.length ?? 0) > 0
+        ? `${item.attachments!.length} file${item.attachments!.length === 1 ? "" : "s"}`
+        : `${item.previewLinks!.length} link${item.previewLinks!.length === 1 ? "" : "s"}`,
+    );
+  }
   const subText = subParts.join(" · ");
   const hasSubRow = showOriginIcons || subText.length > 0;
 
   return (
-    <ContextTriggerBox onOpenMenu={onOpenContextMenu}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${item.clientName}: ${item.title}`}
-        onPress={onPress}
-        onLongPress={onOpenContextMenu}
-        style={({ pressed }) => ({
-          flexDirection: "row",
-          alignItems: "center",
-          gap: compact ? 8 : 10,
-          minHeight: compact ? (hasSubRow ? 44 : 38) : hasSubRow ? 52 : 44,
-          paddingHorizontal: compact ? 10 : 12,
-          paddingVertical: compact ? 6 : hasSubRow ? 9 : 7,
-          borderRadius: compact ? 10 : 12,
-          backgroundColor: selected
-            ? theme.colors.surface2
-            : pressed
-              ? theme.colors.surface1
-              : "transparent",
-          borderWidth: 1,
-          borderColor: selected ? theme.colors.border : "transparent",
-        })}
-      >
-        {isWorking ? (
-          <WorkingPulseIndicator color={dotColor} size={compact ? 13 : 15} />
-        ) : (
-          <View
-            style={{
-              width: compact ? 7 : 8,
-              height: compact ? 7 : 8,
-              borderRadius: 4,
-              backgroundColor: dotColor,
-            }}
-          />
-        )}
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text
-          numberOfLines={1}
-          style={{
-            color: theme.colors.foreground,
-            fontSize: compact ? 13.5 : 14.5,
-            fontWeight: selected ? "600" : "500",
-            lineHeight: compact ? 18 : 20,
-          }}
+    <SwipeRowWrapper
+      enabled={compact && !selectionMode && !expanded}
+      onSwipeDismiss={onSwipeDismiss}
+      onSwipeSnooze={onSwipeSnooze}
+      theme={theme}
+    >
+      <ContextTriggerBox onOpenMenu={onOpenContextMenu}>
+        <Pressable
+          accessibilityRole={selectionMode ? "checkbox" : "button"}
+          accessibilityState={selectionMode ? { checked } : undefined}
+          accessibilityLabel={`${item.clientName}: ${item.title}`}
+          onPress={selectionMode && onToggleCheck ? onToggleCheck : onPress}
+          onLongPress={onOpenContextMenu}
+          style={({ pressed }) => ({
+            flexDirection: "row",
+            alignItems: "center",
+            gap: compact ? 8 : 10,
+            minHeight: compact ? (hasSubRow ? 48 : 44) : hasSubRow ? 52 : 44,
+            paddingHorizontal: compact ? 10 : 12,
+            paddingVertical: compact ? 7 : hasSubRow ? 9 : 7,
+            borderRadius: compact ? 10 : 12,
+            backgroundColor:
+              checked || selected || expanded
+                ? theme.colors.surface2
+                : pressed
+                  ? theme.colors.surface1
+                  : "transparent",
+          })}
         >
-          {item.title}
-        </Text>
-        {hasSubRow ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginTop: 1 }}>
-            {showOriginIcons ? (
-              <OriginBadgeStrip input={originInputForItem(item)} theme={theme} mode="compact" />
+          {selectionMode ? (
+            <View
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: 6,
+                borderWidth: 1.5,
+                borderColor: checked ? theme.colors.accent : theme.colors.border,
+                backgroundColor: checked ? theme.colors.accent : theme.colors.surface0,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              {checked ? <Icon name="Check" size={13} color="#FFFFFF" /> : null}
+            </View>
+          ) : isWorking ? (
+            <WorkingPulseIndicator color={dotColor} size={compact ? 13 : 15} />
+          ) : (
+            <View
+              style={{
+                width: compact ? 7 : 8,
+                height: compact ? 7 : 8,
+                borderRadius: 4,
+                backgroundColor: dotColor,
+              }}
+            />
+          )}
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text
+              numberOfLines={1}
+              style={{
+                color: theme.colors.foreground,
+                fontSize: compact ? 13.5 : 14.5,
+                fontWeight: "600",
+                lineHeight: compact ? 18 : 20,
+              }}
+            >
+              {item.title}
+            </Text>
+            {hasSubRow ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginTop: 1 }}>
+                {showOriginIcons ? (
+                  <OriginBadgeStrip input={originInputForItem(item)} theme={theme} mode="compact" />
+                ) : null}
+                {subText ? (
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: item.silentRisk ? theme.colors.statusWarning : theme.colors.foregroundMuted,
+                      fontSize: compact ? 11.5 : 12.5,
+                      lineHeight: compact ? 15 : 17,
+                      flex: 1,
+                      minWidth: 0,
+                    }}
+                  >
+                    {subText}
+                  </Text>
+                ) : null}
+              </View>
             ) : null}
-            {subText ? (
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
+            {!selectionMode && onRowVoicePress && compact ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Voice note for ${item.title}`}
+                onPress={(e) => {
+                  e.stopPropagation?.();
+                  onRowVoicePress();
+                }}
+                style={({ pressed }) => ({
+                  width: 30,
+                  height: 30,
+                  borderRadius: 8,
+                  backgroundColor: theme.colors.surface2,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: pressed ? 0.75 : 1,
+                })}
+              >
+                <Icon name="Mic" size={13} color={theme.colors.accent} />
+              </Pressable>
+            ) : null}
+            {selectionMode ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Inspect ${item.title}`}
+                onPress={(e) => {
+                  e.stopPropagation?.();
+                  onPress();
+                }}
+                style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
+              >
+                <Icon name="Eye" size={14} color={theme.colors.foregroundMuted} />
+              </Pressable>
+            ) : accordionMode ? (
+              <Icon
+                name={expanded ? "ChevronUp" : "ChevronDown"}
+                size={15}
+                color={expanded ? theme.colors.accent : theme.colors.foregroundMuted}
+              />
+            ) : null}
+            {rightMeta ? (
               <Text
                 numberOfLines={1}
                 style={{
-                  color: theme.colors.foregroundMuted,
-                  fontSize: compact ? 11.5 : 12.5,
-                  lineHeight: compact ? 15 : 17,
-                  flex: 1,
-                  minWidth: 0,
+                  color: isWorking
+                    ? theme.colors.statusSuccess
+                    : item.overdue
+                      ? theme.colors.statusDanger
+                      : theme.colors.foregroundMuted,
+                  fontSize: compact ? 11 : 11.5,
+                  fontWeight: isWorking || item.overdue ? "700" : "500",
                 }}
               >
-                {subText}
+                {rightMeta}
               </Text>
             ) : null}
           </View>
-        ) : null}
-      </View>
-      {rightMeta ? (
-        <Text
-          style={{
-            color: isWorking
-              ? theme.colors.statusSuccess
-              : item.overdue
-                ? theme.colors.statusDanger
-                : theme.colors.foregroundMuted,
-            fontSize: compact ? 11 : 12,
-            fontWeight: isWorking || item.overdue ? "600" : "400",
-          }}
-        >
-          {rightMeta}
-        </Text>
-      ) : null}
-      </Pressable>
-    </ContextTriggerBox>
+        </Pressable>
+      </ContextTriggerBox>
+    </SwipeRowWrapper>
   );
 }
+
+const cardDisclosureMemory = new Map<
+  string,
+  { sourceOpen: boolean; emailPreviewOpen: boolean; draftOpen: boolean }
+>();
 
 export function DecisionCard({
   item,
@@ -403,12 +953,14 @@ export function DecisionCard({
   showInlineDecisionButtons,
   prefs = DEFAULT_DEVICE_PREFS,
   onRelay,
+  onQuickDismiss,
   onArchiveEmail,
   onRetag,
   onOpenClient,
   onWake,
   onRequestArchive,
   onOpenChatModal,
+  onVoicePress,
   chatDocked = false,
   waking,
 }: {
@@ -421,37 +973,83 @@ export function DecisionCard({
   showInlineDecisionButtons: boolean;
   prefs?: DeskDeviceSettingsValues;
   onRelay: (target: RelayTarget) => void;
+  onQuickDismiss?: (target: RelayTarget) => void;
   onArchiveEmail?: (target: ArchiveEmailTarget) => void;
   onRetag?: (target: RetagTarget) => void;
   onOpenClient?: (slug: string) => void;
   onWake: (item: DeskItem) => void;
   onRequestArchive: (item: DeskItem) => void;
   onOpenChatModal?: (chat: ChatModalTarget) => void;
+  onVoicePress?: () => void;
   chatDocked?: boolean;
   waking: boolean;
 }) {
   const toast = useToast();
   const liveStatus = useLiveAgentStatus(item.agentId, hostId, item.agentStatus);
   const isWorkingLive =
-    waking ||
-    liveStatus === "running" ||
-    liveStatus === "initializing" ||
-    (!item.agentId && item.bucket === "working");
+    waking || liveStatus === "running" || liveStatus === "initializing";
 
-  const [sourceOpen, setSourceOpen] = useState(prefs.showSourceDetailsByDefault);
-  const [emailPreviewOpen, setEmailPreviewOpen] = useState(false);
+  const savedCardDisc = cardDisclosureMemory.get(item.id);
+  const [sourceOpen, setSourceOpenState] = useState(
+    savedCardDisc?.sourceOpen ?? prefs.showSourceDetailsByDefault,
+  );
+  const [emailPreviewOpen, setEmailPreviewOpenState] = useState(
+    savedCardDisc?.emailPreviewOpen ?? false,
+  );
+  const [draftOpen, setDraftOpenState] = useState(
+    savedCardDisc?.draftOpen ?? !layout.compact,
+  );
   const [draftAsHtml, setDraftAsHtml] = useState(false);
   const [chatMode, setChatMode] = useState<"closed" | "peek" | "live">(prefs.defaultChatMode);
   const [wakeInfoOpen, setWakeInfoOpen] = useState(false);
+
+  const persistCardDisc = (patch: Partial<{ sourceOpen: boolean; emailPreviewOpen: boolean; draftOpen: boolean }>) => {
+    const prev = cardDisclosureMemory.get(item.id) ?? {
+      sourceOpen,
+      emailPreviewOpen,
+      draftOpen,
+    };
+    cardDisclosureMemory.set(item.id, { ...prev, ...patch });
+  };
+  const setSourceOpen = (val: boolean | ((v: boolean) => boolean)) => {
+    setSourceOpenState((prev) => {
+      const next = typeof val === "function" ? val(prev) : val;
+      persistCardDisc({ sourceOpen: next });
+      return next;
+    });
+  };
+  const setEmailPreviewOpen = (val: boolean | ((v: boolean) => boolean)) => {
+    setEmailPreviewOpenState((prev) => {
+      const next = typeof val === "function" ? val(prev) : val;
+      persistCardDisc({ emailPreviewOpen: next });
+      return next;
+    });
+  };
+  const setDraftOpen = (val: boolean | ((v: boolean) => boolean)) => {
+    setDraftOpenState((prev) => {
+      const next = typeof val === "function" ? val(prev) : val;
+      persistCardDisc({ draftOpen: next });
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    const mem = cardDisclosureMemory.get(item.id);
+    setSourceOpenState(mem?.sourceOpen ?? prefs.showSourceDetailsByDefault);
+    setEmailPreviewOpenState(mem?.emailPreviewOpen ?? false);
+    setDraftOpenState(mem?.draftOpen ?? !layout.compact);
+  }, [item.id, prefs.showSourceDetailsByDefault, layout.compact]);
 
   useEffect(() => {
     setChatMode(prefs.defaultChatMode);
     setSourceOpen(prefs.showSourceDetailsByDefault);
     setEmailPreviewOpen(Boolean(prefs.autoShowHtml && item.sourceBodyHtml && !item.draft));
+    setDraftOpen(!layout.compact);
     setDraftAsHtml(Boolean(prefs.autoShowHtml && item.draftHtml));
     setWakeInfoOpen(false);
   }, [
     item.id,
+    layout.compact,
     prefs.defaultChatMode,
     prefs.showSourceDetailsByDefault,
     prefs.autoShowHtml,
@@ -462,7 +1060,9 @@ export function DecisionCard({
 
   const canEmbedChat = typeof AgentChat === "function" && Boolean(item.agentId);
   const canExternalLink = typeof ExternalLink === "function";
-  const hasGmailThread = Boolean(item.sourceAccount && item.sourceThreadId);
+  const isProposedTask =
+    item.draftChannel === "proposed-task" || /^dec:(finding|wip)-/i.test(item.id);
+  const hasGmailThread = !isProposedTask && Boolean(item.sourceAccount && item.sourceThreadId);
   const needsApproval = itemNeedsApproval(item);
 
   const effectiveBucket = isWorkingLive ? "working" : item.bucket;
@@ -492,7 +1092,34 @@ export function DecisionCard({
     agentId: item.agentId,
     channel: item.draftChannel ?? item.trackedChannel,
     hasDraft: Boolean(item.draft),
+    relatedIds: item.dedupeKeys,
+    loopId: item.loopId,
+    trackedKey: item.trackedKey,
   });
+
+  const whenLabel = formatRelativeAge(item.timestamp);
+  const originDisplay = item.originLabel?.trim() || item.who?.trim() || null;
+  const whoMetaParts = [
+    originDisplay,
+    item.who && originDisplay && !originDisplay.toLowerCase().includes(item.who.toLowerCase())
+      ? item.who
+      : null,
+    whenLabel ? (whenLabel === "now" ? "just now" : `${whenLabel} ago`) : null,
+    item.dueDate
+      ? `due ${item.dueDate}`
+      : item.estimatedDueDate
+        ? `est. ${item.estimatedDueDate}`
+        : null,
+  ].filter(Boolean);
+  const displayAsk = item.ask?.trim() || item.refresher.trim();
+  const displayAction = item.suggestedAction?.trim() || item.question?.trim() || null;
+  const isEmailSource =
+    item.origins.includes("gmail") ||
+    item.trackedChannel === "gmail" ||
+    Boolean(item.sourceBodyHtml);
+  const sourceMessageCount = item.sourceBodyText
+    ? item.sourceBodyText.split(/\n\n+/).filter((b) => b.trim().length > 0).length
+    : 0;
 
   function openThread() {
     if (!item.agentId) return;
@@ -551,7 +1178,11 @@ export function DecisionCard({
         backgroundColor: theme.colors.surface1,
         borderRadius: 16,
         borderWidth: 1,
-        borderColor: isWorkingLive ? theme.colors.statusSuccess : theme.colors.border,
+        borderColor: isWorkingLive
+          ? theme.colors.statusSuccess
+          : layout.compact
+            ? theme.colors.accent
+            : theme.colors.border,
         overflow: "hidden",
       }}
     >
@@ -630,7 +1261,52 @@ export function DecisionCard({
             {item.title}
           </Text>
           <OriginBadgeStrip input={originInputForItem(item)} theme={theme} mode="labeled" />
-          {prefs.showThreadTags ? <TagPillRow tags={filterNonOriginTags(item.tags)} theme={theme} /> : null}
+          {whoMetaParts.length > 0 || item.stateLabel || (item.linkedAgentTitle && item.linkedAgentTitle !== item.title) ? (
+            <View style={{ gap: 4 }}>
+              {whoMetaParts.length > 0 ? (
+                <Text
+                  selectable
+                  style={{
+                    color: theme.colors.foregroundMuted,
+                    fontSize: layout.compact ? 12.5 : 13.5,
+                    fontWeight: "600",
+                    lineHeight: layout.compact ? 17 : 19,
+                  }}
+                >
+                  {whoMetaParts.join(" · ")}
+                </Text>
+              ) : null}
+              {item.stateLabel ? (
+                <Text
+                  selectable
+                  style={{
+                    color: item.stale ? theme.colors.foregroundMuted : theme.colors.accent,
+                    fontSize: layout.compact ? 12 : 13,
+                    fontWeight: "600",
+                    lineHeight: layout.compact ? 16 : 18,
+                  }}
+                >
+                  {item.stateLabel}
+                </Text>
+              ) : null}
+              {item.linkedAgentTitle && item.linkedAgentTitle !== item.title ? (
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    color: theme.colors.foregroundMuted,
+                    fontSize: layout.compact ? 12 : 12.5,
+                  }}
+                >
+                  Linked agent: {item.linkedAgentTitle}
+                  {item.agentShortId ? ` (${item.agentShortId})` : ""}
+                  {item.agentArchived ? " · archived" : ""}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+          {!layout.compact && prefs.showThreadTags ? (
+            <TagPillRow tags={filterNonOriginTags(item.tags)} theme={theme} />
+          ) : null}
         </View>
 
         {/* Live animated working indicator when agent is actively running */}
@@ -663,35 +1339,311 @@ export function DecisionCard({
           </View>
         ) : null}
 
-        {/* 1-line refresher */}
-        {prefs.showRefresher && item.refresher.trim() !== item.title.trim() ? (
+        {/* Silent-risk signal + Last decision memory + Diff summary + Linked Agent deliverable */}
+        {item.silentRisk || item.lastDecision || item.diffSummary || item.agentDeliverable || (item.crossChannelNotes && item.crossChannelNotes.length > 0) ? (
+          <View style={{ gap: 6 }}>
+            {item.silentRisk ? (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  paddingHorizontal: 9,
+                  paddingVertical: 5,
+                  borderRadius: 8,
+                  backgroundColor: theme.colors.surface0,
+                  borderWidth: 1,
+                  borderColor: theme.colors.statusWarning,
+                }}
+              >
+                <Icon name="AlertTriangle" size={13} color={theme.colors.statusWarning} />
+                <Text
+                  numberOfLines={1}
+                  style={{ color: theme.colors.statusWarning, fontSize: 12, fontWeight: "700", flex: 1 }}
+                >
+                  {item.silentRisk}
+                </Text>
+              </View>
+            ) : null}
+
+            {item.lastDecision ? (
+              <View
+                style={{
+                  paddingHorizontal: 0,
+                  paddingVertical: 6,
+                  flexDirection: "row",
+                  alignItems: "flex-start",
+                  gap: 6,
+                }}
+              >
+                <Icon name="History" size={13} color={theme.colors.accent} />
+                <Text
+                  numberOfLines={2}
+                  style={{
+                    flex: 1,
+                    color: theme.colors.foregroundMuted,
+                    fontSize: 12,
+                    lineHeight: 17,
+                  }}
+                >
+                  {item.lastDecision}
+                </Text>
+              </View>
+            ) : null}
+
+            {item.diffSummary ? (
+              <View
+                style={{
+                  paddingHorizontal: 0,
+                  paddingVertical: 5,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                <Icon name="GitCompare" size={12} color={theme.colors.accent} />
+                <Text
+                  numberOfLines={2}
+                  style={{ flex: 1, color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}
+                >
+                  Changed: {item.diffSummary}
+                </Text>
+              </View>
+            ) : null}
+
+            {item.agentDeliverable ? (
+              <View
+                style={{
+                  paddingHorizontal: 0,
+                  paddingVertical: 7,
+                  gap: 5,
+                }}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <Icon name="FileCheck2" size={13} color={theme.colors.accent} />
+                  <Text
+                    numberOfLines={2}
+                    style={{ flex: 1, color: theme.colors.foreground, fontSize: 12, lineHeight: 16 }}
+                  >
+                    {item.agentDeliverable.summary}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+
+            {item.crossChannelNotes && item.crossChannelNotes.length > 0 ? (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {item.crossChannelNotes.map((cn, idx) => (
+                  <Pressable
+                    key={`${cn.channel}-${idx}`}
+                    disabled={!cn.sourceUrl}
+                    onPress={() => cn.sourceUrl && openSourceDeepLink(cn.sourceUrl)}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 4,
+                      paddingHorizontal: 8,
+                      paddingVertical: 4,
+                      borderRadius: 999,
+                      backgroundColor: theme.colors.surface2,
+                      borderWidth: 1,
+                      borderColor: theme.colors.border,
+                    }}
+                  >
+                    <Icon name="Link2" size={11} color={theme.colors.accent} />
+                    <Text style={{ color: theme.colors.foreground, fontSize: 11.5, fontWeight: "600" }}>
+                      {cn.label} · {cn.ageLabel}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* What they said / 1-line refresher */}
+        {prefs.showRefresher && displayAsk && displayAsk !== item.title.trim() ? (
           <Text
             selectable
             style={{
               color: theme.colors.foregroundMuted,
-              fontSize: layout.compact ? 13 : 15,
-              lineHeight: layout.compact ? 18 : 22,
-            }}
-          >
-            {item.refresher}
-          </Text>
-        ) : null}
-
-        {/* Decision question (hidden while working so Approve isn't visually competing) */}
-        {!isWorkingLive && item.question ? (
-          <Text
-            style={{
-              color: theme.colors.foreground,
               fontSize: layout.compact ? 13.5 : 15,
-              fontWeight: "600",
-              lineHeight: layout.compact ? 18 : 22,
+              lineHeight: layout.compact ? 19 : 22,
             }}
           >
-            {item.question}
+            {displayAsk}
           </Text>
         ) : null}
 
-        {/* Word-for-word outgoing draft (plain or sandboxed HtmlFrame) */}
+        {/* Suggested next action / decision prompt (hidden while working) */}
+        {!isWorkingLive && displayAction ? (
+          <View
+            style={{
+              paddingHorizontal: 0,
+              paddingVertical: layout.compact ? 7 : 9,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
+            <Icon name="ArrowRight" size={14} color={theme.colors.accent} />
+            <Text
+              selectable
+              style={{
+                flex: 1,
+                color: theme.colors.foreground,
+                fontSize: layout.compact ? 13 : 14.5,
+                fontWeight: "600",
+                lineHeight: layout.compact ? 18 : 21,
+              }}
+            >
+              {displayAction}
+            </Text>
+          </View>
+        ) : null}
+
+        {/* 2-Column Visual Proof Links, Thumbnails & Attachments with Open/Copy/Share */}
+        {prefs.showPreviewLinks ? (
+          <ProofAndAttachmentsGrid
+            previewLinks={item.previewLinks}
+            previewUrls={item.previewUrls}
+            attachments={item.attachments}
+            compact={layout.compact}
+            theme={theme}
+          />
+        ) : null}
+
+        {/* Inline source email / conversation chain + deep link + copy link (single non-wrapping row) */}
+        {item.sourceBodyHtml || item.sourceBodyText || item.sourceUrl ? (
+          <View style={{ gap: 8 }}>
+            <View style={{ flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 6 }}>
+              {item.sourceBodyHtml || item.sourceBodyText ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Toggle full conversation"
+                  onPress={() => setEmailPreviewOpen((v) => !v)}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    minHeight: 40,
+                    paddingHorizontal: 10,
+                    borderRadius: 9,
+                    backgroundColor: theme.colors.surface2,
+                    borderWidth: 1,
+                    borderColor: theme.colors.border,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 6,
+                  }}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
+                    <Icon
+                      name={isEmailSource ? "Mail" : "MessageSquare"}
+                      size={13}
+                      color={theme.colors.foregroundMuted}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        color: theme.colors.foreground,
+                        fontSize: layout.compact ? 12.5 : 13.5,
+                        fontWeight: "600",
+                        flexShrink: 1,
+                      }}
+                    >
+                      {emailPreviewOpen
+                        ? isEmailSource
+                          ? "Hide chain"
+                          : "Hide thread"
+                        : isEmailSource
+                          ? sourceMessageCount > 1
+                            ? `Email chain (${sourceMessageCount})`
+                            : "Read email"
+                          : sourceMessageCount > 1
+                            ? `Thread (${sourceMessageCount})`
+                            : "Read message"}
+                    </Text>
+                  </View>
+                  <Icon
+                    name={emailPreviewOpen ? "ChevronUp" : "ChevronDown"}
+                    size={15}
+                    color={theme.colors.foregroundMuted}
+                  />
+                </Pressable>
+              ) : null}
+
+              {item.sourceUrl ? (
+                <Pressable
+                  accessibilityRole="link"
+                  accessibilityLabel={deepLinkLabel(item.sourceUrl, item.trackedChannel ?? item.draftChannel)}
+                  onPress={() => openSourceDeepLink(item.sourceUrl!)}
+                  style={({ pressed }) => ({
+                    minHeight: 40,
+                    paddingHorizontal: 10,
+                    borderRadius: 9,
+                    backgroundColor: theme.colors.surface2,
+                    borderWidth: 1,
+                    borderColor: theme.colors.border,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 5,
+                    flexShrink: 0,
+                    opacity: pressed ? 0.78 : 1,
+                  })}
+                >
+                  <Icon name="ExternalLink" size={13} color={theme.colors.accent} />
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: theme.colors.accent,
+                      fontSize: layout.compact ? 12 : 13,
+                      fontWeight: "600",
+                    }}
+                  >
+                    {deepLinkLabel(item.sourceUrl, item.trackedChannel ?? item.draftChannel).replace("Open in ", "")}
+                  </Text>
+                </Pressable>
+              ) : null}
+
+              {item.sourceUrl ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Copy source link"
+                  onPress={() => {
+                    void copyText(item.sourceUrl!)
+                      .then(() => toast.show("Copied link", { variant: "success" }))
+                      .catch(() => {});
+                  }}
+                  style={({ pressed }) => ({
+                    width: 40,
+                    minHeight: 40,
+                    borderRadius: 9,
+                    backgroundColor: theme.colors.surface2,
+                    borderWidth: 1,
+                    borderColor: theme.colors.border,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                    opacity: pressed ? 0.75 : 1,
+                  })}
+                >
+                  <Icon name="Copy" size={13} color={theme.colors.foregroundMuted} />
+                </Pressable>
+              ) : null}
+            </View>
+            {emailPreviewOpen && (item.sourceBodyHtml || item.sourceBodyText) ? (
+              <DeskHtmlView
+                html={item.sourceBodyHtml}
+                fallbackText={item.sourceBodyText ?? item.refresher}
+                theme={theme}
+                maxHeight={360}
+              />
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* Outgoing draft (collapsed 1-line bar on mobile so evidence leads above the fold) */}
         {prefs.showDraftInline && item.draft ? (
           <View
             style={{
@@ -700,203 +1652,208 @@ export function DecisionCard({
               borderWidth: 1,
               borderColor:
                 item.hygieneIssues.length > 0 ? theme.colors.statusWarning : theme.colors.border,
-              padding: layout.compact ? 10 : 14,
-              gap: layout.compact ? 6 : 8,
+              overflow: "hidden",
             }}
           >
-            <View
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={draftOpen ? "Collapse draft" : "Expand draft reply"}
+              onPress={() => setDraftOpen((v) => !v)}
               style={{
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
                 gap: 8,
-                flexWrap: "wrap",
+                paddingHorizontal: 11,
+                minHeight: 40,
+                paddingVertical: 8,
               }}
             >
-              <Text
-                style={{
-                  color: theme.colors.foregroundMuted,
-                  fontSize: layout.compact ? 11 : 12,
-                  fontWeight: "600",
-                }}
-              >
-                Word-for-word draft
-                {item.draftChannel ? ` · ${item.draftChannel}` : ""}
-                {item.draftRecipient ? ` to ${item.draftRecipient}` : ""}
-              </Text>
-              {item.draftHtml ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Toggle draft HTML preview"
-                  onPress={() => setDraftAsHtml((v) => !v)}
-                  style={{
-                    paddingHorizontal: 8,
-                    paddingVertical: 3,
-                    borderRadius: 7,
-                    backgroundColor: theme.colors.surface2,
-                  }}
-                >
-                  <Text style={{ color: theme.colors.foreground, fontSize: 11, fontWeight: "600" }}>
-                    {draftAsHtml ? "Plain text" : "HTML view"}
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
-
-            {item.hygieneIssues.length > 0 ? (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Icon name="AlertTriangle" size={13} color={theme.colors.statusWarning} />
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
+                <Icon name="FileText" size={13} color={theme.colors.accent} />
                 <Text
-                  style={{
-                    color: theme.colors.statusWarning,
-                    fontSize: layout.compact ? 12 : 13,
-                    fontWeight: "500",
-                  }}
-                >
-                  Draft check: {item.hygieneIssues.join(" · ")}
-                </Text>
-              </View>
-            ) : null}
-
-            {draftAsHtml && item.draftHtml ? (
-              <DeskHtmlView
-                html={item.draftHtml}
-                fallbackText={item.draft}
-                theme={theme}
-                maxHeight={layout.compact ? 260 : 340}
-              />
-            ) : (
-              <Text
-                selectable
-                style={{
-                  color: theme.colors.foreground,
-                  fontSize: layout.compact ? 13.5 : 15,
-                  lineHeight: layout.compact ? 19 : 23,
-                }}
-              >
-                {item.draft}
-              </Text>
-            )}
-          </View>
-        ) : null}
-
-        {/* High-signal preview links */}
-        {prefs.showPreviewLinks && item.previewUrls.length > 0 ? (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-            {item.previewUrls.slice(0, 3).map((url) => {
-              const label = url.replace(/^https?:\/\/(www\.)?/i, "").slice(0, 34);
-              if (canExternalLink) {
-                return (
-                  <ExternalLink key={url} href={url} accessibilityLabel={`Open ${label}`}>
-                    <Text
-                      numberOfLines={1}
-                      style={{ color: theme.colors.accent, fontSize: 14, fontWeight: "600" }}
-                    >
-                      {label}
-                    </Text>
-                  </ExternalLink>
-                );
-              }
-              return (
-                <Text key={url} selectable style={{ color: theme.colors.accent, fontSize: 13 }}>
-                  {url}
-                </Text>
-              );
-            })}
-          </View>
-        ) : null}
-
-        {/* Inline source email / message preview */}
-        {item.sourceBodyHtml || item.sourceBodyText ? (
-          <View style={{ gap: 8 }}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Toggle source email preview"
-              onPress={() => setEmailPreviewOpen((v) => !v)}
-              style={{
-                minHeight: layout.compact ? 36 : 42,
-                paddingHorizontal: layout.compact ? 10 : 12,
-                borderRadius: 9,
-                backgroundColor: theme.colors.surface2,
-                borderWidth: 1,
-                borderColor: theme.colors.border,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-              }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Icon name="Mail" size={layout.compact ? 13 : 15} color={theme.colors.foregroundMuted} />
-                <Text
+                  numberOfLines={1}
                   style={{
                     color: theme.colors.foreground,
-                    fontSize: layout.compact ? 12.5 : 14,
+                    fontSize: 12.5,
                     fontWeight: "600",
+                    flexShrink: 1,
                   }}
                 >
-                  {emailPreviewOpen ? "Hide source email" : "Read source email"}
+                  Draft ready
+                  {item.draftChannel ? ` · ${item.draftChannel}` : ""}
+                  {item.draftRecipient ? ` to ${item.draftRecipient}` : ""}
                 </Text>
               </View>
-              <Icon
-                name={emailPreviewOpen ? "ChevronUp" : "ChevronDown"}
-                size={16}
-                color={theme.colors.foregroundMuted}
-              />
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                {draftOpen && item.draftHtml ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Toggle draft HTML preview"
+                    onPress={(e) => {
+                      e.stopPropagation?.();
+                      setDraftAsHtml((v) => !v);
+                    }}
+                    style={{
+                      paddingHorizontal: 7,
+                      paddingVertical: 3,
+                      borderRadius: 6,
+                      backgroundColor: theme.colors.surface2,
+                    }}
+                  >
+                    <Text style={{ color: theme.colors.foreground, fontSize: 11, fontWeight: "600" }}>
+                      {draftAsHtml ? "Plain" : "HTML"}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                <Icon
+                  name={draftOpen ? "ChevronUp" : "ChevronDown"}
+                  size={15}
+                  color={theme.colors.foregroundMuted}
+                />
+              </View>
             </Pressable>
-            {emailPreviewOpen ? (
-              <DeskHtmlView
-                html={item.sourceBodyHtml}
-                fallbackText={item.sourceBodyText ?? item.refresher}
-                theme={theme}
-                maxHeight={380}
-              />
+
+            {draftOpen ? (
+              <View style={{ paddingHorizontal: 11, paddingBottom: 11, gap: 6 }}>
+                {item.hygieneIssues.length > 0 ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Icon name="AlertTriangle" size={13} color={theme.colors.statusWarning} />
+                    <Text
+                      style={{
+                        color: theme.colors.statusWarning,
+                        fontSize: 12,
+                        fontWeight: "500",
+                      }}
+                    >
+                      Draft check: {item.hygieneIssues.join(" · ")}
+                    </Text>
+                  </View>
+                ) : null}
+
+                {draftAsHtml && item.draftHtml ? (
+                  <DeskHtmlView
+                    html={item.draftHtml}
+                    fallbackText={item.draft}
+                    theme={theme}
+                    maxHeight={layout.compact ? 240 : 320}
+                  />
+                ) : (
+                  <Text
+                    selectable
+                    style={{
+                      color: theme.colors.foreground,
+                      fontSize: layout.compact ? 13.5 : 14.5,
+                      lineHeight: layout.compact ? 19 : 22,
+                    }}
+                  >
+                    {item.draft}
+                  </Text>
+                )}
+              </View>
             ) : null}
           </View>
         ) : null}
 
-        {/* Decision controls (adapted to context: only show Approve when a draft or explicit decision needs approval) */}
+        {/* Pre-computed 1-tap quick options strip */}
+        {!isWorkingLive && item.quickOptions && item.quickOptions.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 6, paddingVertical: 1 }}
+          >
+            {item.quickOptions.map((opt, idx) => (
+              <Pressable
+                key={`${opt.label}-${idx}`}
+                accessibilityRole="button"
+                accessibilityLabel={opt.label}
+                onPress={() =>
+                  onRelay({
+                    ...makeTarget("edit"),
+                    draft: opt.instruction,
+                  })
+                }
+                style={({ pressed }) => ({
+                  minHeight: 36,
+                  paddingHorizontal: 10,
+                  borderRadius: 999,
+                  backgroundColor: theme.colors.surface2,
+                  borderWidth: 1,
+                  borderColor: theme.colors.accent,
+                  justifyContent: "center",
+                  opacity: pressed ? 0.78 : 1,
+                })}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}
+                >
+                  {opt.label}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : null}
+
+        {/* Anchored Single-Row Non-Wrapping Action Bar (buttons stay side-by-side on all widths) */}
         {showInlineDecisionButtons &&
         (item.bucket === "needs-you" || item.loopState === "needs-me" || isWorkingLive) ? (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 2 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              flexWrap: "nowrap",
+              alignItems: "center",
+              gap: 6,
+              paddingTop: 4,
+              borderTopWidth: 1,
+              borderColor: theme.colors.border,
+            }}
+          >
             {isWorkingLive ? (
-              <DeskTooltip
-                text="Actions stay locked while this agent is working. Use Voice & chat to steer or wait until it finishes."
-                theme={theme}
-              >
+              <View style={{ flex: 1.15, minWidth: 0 }}>
                 <DeskButton
                   label="Working..."
                   icon="Loader"
+                  compact={layout.compact}
+                  fullWidth
                   disabled
                   theme={theme}
                   onPress={() => {}}
                 />
-              </DeskTooltip>
+              </View>
             ) : needsApproval ? (
-              <DeskButton
-                label={item.draft ? "Approve & send..." : "Approve"}
-                icon="Check"
-                primary
-                theme={theme}
-                onPress={() => onRelay(makeTarget(item.draft ? "approve_wait" : "approve"))}
-              />
+              <View style={{ flex: 1.2, minWidth: 0 }}>
+                <DeskButton
+                  label={item.draft ? (layout.compact ? "Approve" : "Approve & send") : "Approve"}
+                  icon="Check"
+                  primary
+                  compact={layout.compact}
+                  fullWidth
+                  theme={theme}
+                  onPress={() => onRelay(makeTarget(item.draft ? "approve_wait" : "approve"))}
+                />
+              </View>
             ) : null}
 
-            <DeskButton
-              label={isWorkingLive ? "Queue note" : needsApproval ? "Edit" : "Reply / note"}
-              icon="Pencil"
-              theme={theme}
-              onPress={() => onRelay(makeTarget("edit"))}
-            />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <DeskButton
+                label={isWorkingLive ? "Note" : needsApproval ? "Edit" : "Reply"}
+                icon="Pencil"
+                compact={layout.compact}
+                fullWidth
+                theme={theme}
+                onPress={() => onRelay(makeTarget("edit"))}
+              />
+            </View>
 
             {hasGmailThread && onArchiveEmail ? (
-              <DeskTooltip
-                text="Archive the linked Gmail thread and mark Done, Waiting on reply, or Dismiss."
-                theme={theme}
-              >
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <DeskButton
-                  label="Archive email"
+                  label="Archive"
                   icon="Archive"
                   primary={!isWorkingLive && !needsApproval}
+                  compact={layout.compact}
+                  fullWidth
                   theme={theme}
                   onPress={() =>
                     onArchiveEmail({
@@ -910,16 +1867,146 @@ export function DecisionCard({
                     })
                   }
                 />
-              </DeskTooltip>
+              </View>
             ) : (
-              <DeskButton
-                label={needsApproval ? "Dismiss" : "Done"}
-                icon={needsApproval ? "X" : "CheckCircle2"}
-                disabled={isWorkingLive}
-                theme={theme}
-                onPress={() => onRelay(makeTarget("dismiss"))}
-              />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <DeskButton
+                  label={needsApproval ? "Dismiss" : "Done"}
+                  icon={needsApproval ? "X" : "CheckCircle2"}
+                  primary={!isWorkingLive && !needsApproval}
+                  compact={layout.compact}
+                  fullWidth
+                  disabled={isWorkingLive}
+                  theme={theme}
+                  onPress={() => {
+                    const t = makeTarget("dismiss");
+                    if (onQuickDismiss) onQuickDismiss(t);
+                    else onRelay(t);
+                  }}
+                />
+              </View>
             )}
+
+            {onVoicePress || canEmbedChat ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={isWorkingLive ? "Steer live chat" : "Voice and live chat"}
+                onPress={() => {
+                  if (onVoicePress) {
+                    onVoicePress();
+                  } else if (useModalChat && onOpenChatModal && item.agentId) {
+                    onOpenChatModal({
+                      agentId: item.agentId,
+                      title: item.title,
+                      clientName: item.clientName,
+                      fallbackStatus: item.agentStatus,
+                    });
+                  } else if (canEmbedChat) {
+                    setChatMode((m) => (m === "live" ? "closed" : "live"));
+                  }
+                }}
+                style={({ pressed }) => ({
+                  width: 44,
+                  height: 44,
+                  flexShrink: 0,
+                  borderRadius: 11,
+                  backgroundColor:
+                    isWorkingLive || chatMode === "live"
+                      ? theme.colors.accent
+                      : theme.colors.surface2,
+                  borderWidth: 1,
+                  borderColor:
+                    isWorkingLive || chatMode === "live"
+                      ? theme.colors.accent
+                      : theme.colors.border,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: pressed ? 0.8 : 1,
+                })}
+              >
+                <Icon
+                  name="Mic"
+                  size={17}
+                  color={isWorkingLive || chatMode === "live" ? "#FFFFFF" : theme.colors.accent}
+                />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : showInlineDecisionButtons &&
+          !isWorkingLive &&
+          (item.bucket === "waiting" || item.bucket === "parked" || item.bucket === "backlog") ? (
+          <View style={{ flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 6, paddingTop: 4, borderTopWidth: 1, borderColor: theme.colors.border }}>
+            {hasGmailThread && onArchiveEmail ? (
+              <DeskButton
+                label="Archive email"
+                icon="Archive"
+                theme={theme}
+                onPress={() =>
+                  onArchiveEmail({
+                    itemId: item.id,
+                    clientName: item.clientName,
+                    clientSlug: item.clientSlug,
+                    title: item.title,
+                    account: item.sourceAccount!,
+                    threadId: item.sourceThreadId!,
+                    agentId: item.agentId,
+                  })
+                }
+              />
+            ) : null}
+            <DeskButton
+              label="Reply / note"
+              icon="Pencil"
+              theme={theme}
+              onPress={() => onRelay(makeTarget("edit"))}
+            />
+            <DeskButton
+              label="Mark done"
+              icon="CheckCircle2"
+              theme={theme}
+              onPress={() => {
+                const t = makeTarget("dismiss");
+                if (onQuickDismiss) onQuickDismiss(t);
+                else onRelay(t);
+              }}
+            />
+            {onVoicePress || canEmbedChat ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Voice and live chat"
+                onPress={() => {
+                  if (onVoicePress) {
+                    onVoicePress();
+                  } else if (useModalChat && onOpenChatModal && item.agentId) {
+                    onOpenChatModal({
+                      agentId: item.agentId,
+                      title: item.title,
+                      clientName: item.clientName,
+                      fallbackStatus: item.agentStatus,
+                    });
+                  } else if (canEmbedChat) {
+                    setChatMode((m) => (m === "live" ? "closed" : "live"));
+                  }
+                }}
+                style={({ pressed }) => ({
+                  width: 44,
+                  minHeight: 44,
+                  borderRadius: 11,
+                  backgroundColor: chatMode === "live" ? theme.colors.accent : theme.colors.surface2,
+                  borderWidth: chatMode === "live" ? 0 : 1,
+                  borderColor: theme.colors.border,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: pressed ? 0.8 : 1,
+                })}
+              >
+                <Icon
+                  name="Mic"
+                  size={17}
+                  color={chatMode === "live" ? "#FFFFFF" : theme.colors.accent}
+                />
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
 
@@ -936,23 +2023,10 @@ export function DecisionCard({
             />
           ) : null}
 
-          {canEmbedChat ? (
-            <DeskButton
-              label={
-                useModalChat
-                  ? isWorkingLive
-                    ? "Steer"
-                    : "Voice & chat"
-                  : chatMode === "live"
-                    ? "Hide chat"
-                    : isWorkingLive
-                      ? "Steer in live chat"
-                      : "Voice & chat"
-              }
-              icon="Mic"
-              primary={isWorkingLive && chatMode !== "live" && !chatDocked}
-              mini={layout.compact}
-              theme={theme}
+          {!showInlineDecisionButtons && canEmbedChat ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={isWorkingLive ? "Steer live chat" : "Voice and live chat"}
               onPress={() => {
                 if (useModalChat && onOpenChatModal && item.agentId) {
                   onOpenChatModal({
@@ -965,7 +2039,27 @@ export function DecisionCard({
                   setChatMode((m) => (m === "live" ? "closed" : "live"));
                 }
               }}
-            />
+              style={({ pressed }) => ({
+                width: 40,
+                height: 40,
+                borderRadius: 10,
+                backgroundColor:
+                  isWorkingLive || chatMode === "live"
+                    ? theme.colors.accent
+                    : theme.colors.surface2,
+                borderWidth: isWorkingLive || chatMode === "live" ? 0 : 1,
+                borderColor: theme.colors.border,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.8 : 1,
+              })}
+            >
+              <Icon
+                name="Mic"
+                size={16}
+                color={isWorkingLive || chatMode === "live" ? "#FFFFFF" : theme.colors.accent}
+              />
+            </Pressable>
           ) : null}
 
           {item.canWake && !isWorkingLive ? (
@@ -1020,11 +2114,12 @@ export function DecisionCard({
             />
           ) : null}
 
-          {!layout.compact && item.agentId && !item.agentArchived ? (
+          {item.agentId && !item.agentArchived ? (
             <DeskButton
-              label="Archive agent..."
+              label={layout.compact ? "Archive" : "Archive thread"}
               icon="Archive"
-              subtle
+              mini={layout.compact}
+              subtle={!layout.compact}
               theme={theme}
               onPress={() => onRequestArchive(item)}
             />
@@ -1216,23 +2311,42 @@ export function DecisionCard({
 export function CalendarProposalCard({
   proposal,
   handedOffLabel,
+  selectionMode = false,
+  checked = false,
+  onToggleCheck,
   theme,
   onRelay,
+  onQuickDismiss,
 }: {
   proposal: CalendarProposal;
   handedOffLabel: string | null;
+  selectionMode?: boolean;
+  checked?: boolean;
+  onToggleCheck?: () => void;
   theme: PluginHostProps["theme"];
   onRelay: (target: RelayTarget) => void;
+  onQuickDismiss?: (target: RelayTarget) => void;
 }) {
+  const dismissTarget: RelayTarget = {
+    action: "dismiss",
+    itemId: proposal.id,
+    clientName: proposal.clientName,
+    clientSlug: proposal.clientSlug,
+    title: `Calendar: ${proposal.title}`,
+    draft: null,
+    channel: "calendar",
+  };
   return (
-    <View
+    <Pressable
+      disabled={!selectionMode || !onToggleCheck}
+      onPress={onToggleCheck}
       style={{
-        backgroundColor: theme.colors.surface1,
-        borderRadius: 16,
+        backgroundColor: checked ? theme.colors.surface2 : theme.colors.surface1,
+        borderRadius: 14,
         borderWidth: 1,
-        borderColor: theme.colors.border,
-        padding: 16,
-        gap: 10,
+        borderColor: checked ? theme.colors.accent : theme.colors.border,
+        padding: 14,
+        gap: 9,
       }}
     >
       <View
@@ -1245,8 +2359,24 @@ export function CalendarProposalCard({
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <ClientMonogram monogram={proposal.clientMonogram} theme={theme} size={24} />
-          <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>
+          {selectionMode ? (
+            <View
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: 6,
+                borderWidth: 1.5,
+                borderColor: checked ? theme.colors.accent : theme.colors.border,
+                backgroundColor: checked ? theme.colors.accent : theme.colors.surface0,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              {checked ? <Icon name="Check" size={13} color="#FFFFFF" /> : null}
+            </View>
+          ) : null}
+          <ClientMonogram monogram={proposal.clientMonogram} theme={theme} size={22} />
+          <Text style={{ color: theme.colors.foreground, fontSize: 13.5, fontWeight: "600" }}>
             {proposal.clientName}
           </Text>
         </View>
@@ -1267,75 +2397,412 @@ export function CalendarProposalCard({
         />
       </View>
 
-      <Text style={{ color: theme.colors.foreground, fontSize: 17, fontWeight: "600", lineHeight: 23 }}>
+      <Text style={{ color: theme.colors.foreground, fontSize: 15.5, fontWeight: "600", lineHeight: 21 }}>
         {proposal.title}
       </Text>
 
       {proposal.summary.trim() !== proposal.title.trim() ? (
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 16, lineHeight: 22 }}>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14, lineHeight: 20 }}>
           {proposal.summary}
         </Text>
       ) : null}
 
       {proposal.who ? (
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5 }}>
           With: {proposal.who} · via {proposal.source}
         </Text>
       ) : null}
 
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 4 }}>
-        <DeskButton
-          label="Approve hold"
-          icon="Check"
-          primary
-          theme={theme}
-          onPress={() =>
-            onRelay({
-              action: "approve",
-              itemId: proposal.id,
-              clientName: proposal.clientName,
-              clientSlug: proposal.clientSlug,
-              title: `Calendar: ${proposal.title}${proposal.proposedTime ? ` (${proposal.proposedTime})` : ""}`,
-              draft: null,
-              channel: "calendar",
-            })
-          }
-        />
-        <DeskButton
-          label="Edit"
-          icon="Pencil"
-          theme={theme}
-          onPress={() =>
-            onRelay({
-              action: "edit",
-              itemId: proposal.id,
-              clientName: proposal.clientName,
-              clientSlug: proposal.clientSlug,
-              title: `Calendar: ${proposal.title}`,
-              draft: proposal.proposedTime
-                ? `Propose alternate time instead of ${proposal.proposedTime}`
-                : null,
-              channel: "calendar",
-            })
-          }
-        />
-        <DeskButton
-          label="Dismiss"
-          icon="X"
-          theme={theme}
-          onPress={() =>
-            onRelay({
-              action: "dismiss",
-              itemId: proposal.id,
-              clientName: proposal.clientName,
-              clientSlug: proposal.clientSlug,
-              title: `Calendar: ${proposal.title}`,
-              draft: null,
-              channel: "calendar",
-            })
-          }
-        />
-      </View>
+      {!selectionMode ? (
+        <View style={{ flexDirection: "row", flexWrap: "nowrap", gap: 6, paddingTop: 2 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <DeskButton
+              label="Approve"
+              icon="Check"
+              primary
+              compact
+              fullWidth
+              theme={theme}
+              onPress={() =>
+                onRelay({
+                  action: "approve",
+                  itemId: proposal.id,
+                  clientName: proposal.clientName,
+                  clientSlug: proposal.clientSlug,
+                  title: `Calendar: ${proposal.title}${proposal.proposedTime ? ` (${proposal.proposedTime})` : ""}`,
+                  draft: null,
+                  channel: "calendar",
+                })
+              }
+            />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <DeskButton
+              label="Comment"
+              icon="Pencil"
+              compact
+              fullWidth
+              theme={theme}
+              onPress={() =>
+                onRelay({
+                  action: "edit",
+                  itemId: proposal.id,
+                  clientName: proposal.clientName,
+                  clientSlug: proposal.clientSlug,
+                  title: `Calendar: ${proposal.title}`,
+                  draft: proposal.proposedTime
+                    ? `Propose alternate time instead of ${proposal.proposedTime}`
+                    : null,
+                  channel: "calendar",
+                })
+              }
+            />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <DeskButton
+              label="Dismiss"
+              icon="X"
+              compact
+              fullWidth
+              theme={theme}
+              onPress={() => {
+                if (onQuickDismiss) onQuickDismiss(dismissTarget);
+                else onRelay(dismissTarget);
+              }}
+            />
+          </View>
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
+
+function forecastMoodMeta(
+  mood: BriefCard["mood"] | undefined,
+  theme: PluginHostProps["theme"],
+): { icon: string; color: string } {
+  switch (mood) {
+    case "clear":
+      return { icon: "Sun", color: theme.colors.statusSuccess };
+    case "busy":
+      return { icon: "Wind", color: theme.colors.statusWarning };
+    case "storm":
+      return { icon: "CloudLightning", color: theme.colors.statusDanger };
+    default:
+      return { icon: "CloudSun", color: theme.colors.accent };
+  }
+}
+
+function renderScannableBoldText(
+  raw: string,
+  boldColor: string,
+) {
+  const text = (raw || "").trim();
+  if (!text) return null;
+  if (text.includes("**")) {
+    const parts = text.split(/(\*\*[^*]+\*\*)/g);
+    return parts.map((part, idx) => {
+      if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+        return (
+          <Text key={idx} style={{ fontWeight: "700", color: boldColor }}>
+            {part.slice(2, -2)}
+          </Text>
+        );
+      }
+      return <Text key={idx}>{part}</Text>;
+    });
+  }
+  // Fallback: bold a short leading "Topic:" prefix if present
+  const colonIdx = text.indexOf(":");
+  if (colonIdx > 2 && colonIdx <= 34) {
+    return (
+      <>
+        <Text style={{ fontWeight: "700", color: boldColor }}>
+          {text.slice(0, colonIdx + 1)}
+        </Text>
+        <Text>{text.slice(colonIdx + 1)}</Text>
+      </>
+    );
+  }
+  return text;
+}
+
+export function DayForecastCard({
+  brief,
+  expanded,
+  detailsOpen,
+  compact = false,
+  theme,
+  onToggleExpand,
+  onToggleDetails,
+  onOpenBriefs,
+}: {
+  brief: BriefCard;
+  expanded: boolean;
+  detailsOpen?: boolean;
+  compact?: boolean;
+  theme: PluginHostProps["theme"];
+  onToggleExpand?: () => void;
+  onToggleDetails?: () => void;
+  onOpenBriefs?: () => void;
+}) {
+  const moodMeta = forecastMoodMeta(brief.mood, theme);
+  const horizons = brief.horizons ?? [];
+  const [localDetailsOpen, setLocalDetailsOpen] = useState(false);
+  const isDetailsOpen = detailsOpen !== undefined ? detailsOpen : localDetailsOpen;
+  const toggleDetails = () => {
+    if (onToggleDetails) onToggleDetails();
+    else setLocalDetailsOpen((v) => !v);
+  };
+  const hasExtraDetails = Boolean(brief.narrative || brief.bullets.length > 0);
+  const plainHeadline = brief.headline.replace(/\*\*/g, "");
+
+  return (
+    <View
+      style={{
+        borderRadius: compact ? 14 : 16,
+        backgroundColor: theme.colors.surface1,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        overflow: "hidden",
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={expanded ? "Collapse day forecast" : "Expand day forecast"}
+        disabled={!onToggleExpand}
+        onPress={onToggleExpand}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          paddingHorizontal: compact ? 13 : 16,
+          paddingVertical: compact ? 11 : 13,
+          backgroundColor: theme.colors.surface2,
+          borderBottomWidth: expanded ? 1 : 0,
+          borderColor: theme.colors.border,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
+          <Icon name={moodMeta.icon} size={17} color={moodMeta.color} />
+          <Text
+            numberOfLines={1}
+            style={{
+              color: theme.colors.foreground,
+              fontSize: compact ? 14.5 : 16,
+              fontWeight: "700",
+            }}
+          >
+            {brief.condition || brief.title}
+          </Text>
+          {!expanded ? (
+            <Text
+              numberOfLines={1}
+              style={{
+                color: theme.colors.foregroundMuted,
+                fontSize: 13,
+                flex: 1,
+                minWidth: 0,
+              }}
+            >
+              · {plainHeadline}
+            </Text>
+          ) : null}
+        </View>
+
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 7, flexShrink: 0 }}>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
+            {formatRelativeAge(brief.generatedAt)}
+          </Text>
+          {onOpenBriefs ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open all briefs"
+              onPress={(e) => {
+                e.stopPropagation?.();
+                onOpenBriefs();
+              }}
+              style={{
+                paddingHorizontal: 8,
+                paddingVertical: 4,
+                borderRadius: 7,
+                backgroundColor: theme.colors.surface1,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+              }}
+            >
+              <Text style={{ color: theme.colors.accent, fontSize: 11.5, fontWeight: "600" }}>
+                All briefs
+              </Text>
+            </Pressable>
+          ) : null}
+          {onToggleExpand ? (
+            <Icon
+              name={expanded ? "ChevronUp" : "ChevronDown"}
+              size={16}
+              color={theme.colors.foregroundMuted}
+            />
+          ) : null}
+        </View>
+      </Pressable>
+
+      {expanded ? (
+        <View style={{ padding: compact ? 14 : 18, gap: compact ? 12 : 14 }}>
+          <Text
+            style={{
+              color: theme.colors.foreground,
+              fontSize: compact ? 17 : 19.5,
+              fontWeight: "600",
+              lineHeight: compact ? 24 : 27,
+            }}
+          >
+            {renderScannableBoldText(brief.headline, theme.colors.foreground)}
+          </Text>
+
+          {horizons.length > 0 ? (
+            <View
+              style={
+                compact
+                  ? { gap: 8 }
+                  : { flexDirection: "row", flexWrap: "wrap", gap: 10 }
+              }
+            >
+              {horizons.slice(0, 4).map((h) => {
+                const toneColor =
+                  h.tone === "alert"
+                    ? theme.colors.statusDanger
+                    : h.tone === "warn"
+                      ? theme.colors.statusWarning
+                      : theme.colors.statusSuccess;
+                return (
+                  <View
+                    key={h.label}
+                    style={{
+                      ...(compact ? {} : { width: "48.8%" }),
+                      paddingHorizontal: compact ? 12 : 14,
+                      paddingVertical: compact ? 10 : 12,
+                      borderRadius: 11,
+                      backgroundColor: theme.colors.surface0,
+                      borderWidth: 1,
+                      borderColor: theme.colors.border,
+                      gap: 4,
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+                      <View
+                        style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: 4,
+                          backgroundColor: toneColor,
+                          flexShrink: 0,
+                        }}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: theme.colors.foregroundMuted,
+                          fontSize: compact ? 12.5 : 13,
+                          fontWeight: "700",
+                          letterSpacing: 0.2,
+                        }}
+                      >
+                        {h.label}
+                      </Text>
+                    </View>
+                    <Text
+                      style={{
+                        color: theme.colors.foregroundMuted,
+                        fontSize: compact ? 14.5 : 15.5,
+                        fontWeight: "400",
+                        lineHeight: compact ? 21 : 22,
+                      }}
+                    >
+                      {renderScannableBoldText(h.outlook, theme.colors.foreground)}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {hasExtraDetails ? (
+            <View style={{ gap: 8 }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={isDetailsOpen ? "Hide extra brief details" : "Show watchouts and notes"}
+                onPress={toggleDetails}
+                style={({ pressed }) => ({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  paddingVertical: 8,
+                  paddingHorizontal: 10,
+                  minHeight: 40,
+                  borderRadius: 9,
+                  backgroundColor: pressed ? theme.colors.surface2 : theme.colors.surface0,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                })}
+              >
+                <Text
+                  style={{
+                    color: theme.colors.foreground,
+                    fontSize: compact ? 13.5 : 14,
+                    fontWeight: "600",
+                  }}
+                >
+                  {isDetailsOpen
+                    ? "Hide prep & background"
+                    : `Prep & moving quietly${brief.bullets.length > 0 ? ` (${brief.bullets.length})` : ""}`}
+                </Text>
+                <Icon
+                  name={isDetailsOpen ? "ChevronUp" : "ChevronDown"}
+                  size={15}
+                  color={theme.colors.foregroundMuted}
+                />
+              </Pressable>
+
+              {isDetailsOpen ? (
+                <View style={{ gap: 10, paddingHorizontal: 2, paddingTop: 2 }}>
+                  {brief.bullets.length > 0 ? (
+                    <View style={{ gap: 7 }}>
+                      {brief.bullets.slice(0, 4).map((b, i) => (
+                        <Text
+                          key={i}
+                          style={{
+                            color: theme.colors.foregroundMuted,
+                            fontSize: compact ? 14 : 15,
+                            lineHeight: compact ? 20.5 : 22,
+                          }}
+                        >
+                          • {renderScannableBoldText(b, theme.colors.foreground)}
+                        </Text>
+                      ))}
+                    </View>
+                  ) : null}
+
+                  {brief.narrative ? (
+                    <Text
+                      style={{
+                        color: theme.colors.foregroundMuted,
+                        fontSize: compact ? 14 : 15,
+                        lineHeight: compact ? 21 : 22.5,
+                        paddingTop: brief.bullets.length > 0 ? 6 : 0,
+                        borderTopWidth: brief.bullets.length > 0 ? 1 : 0,
+                        borderColor: theme.colors.border,
+                      }}
+                    >
+                      {renderScannableBoldText(brief.narrative, theme.colors.foreground)}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -1349,6 +2816,10 @@ export function BriefSummaryCard({
 }) {
   const canRenderMarkdown = typeof Markdown === "function";
   const markdownBody = brief.bullets.map((b) => `- ${b}`).join("\n");
+
+  if (brief.condition || brief.narrative || (brief.horizons && brief.horizons.length > 0)) {
+    return <DayForecastCard brief={brief} expanded theme={theme} />;
+  }
 
   return (
     <View
@@ -1825,6 +3296,9 @@ export function RelaySheetModal({
                   draftId: target.draftId ?? undefined,
                   agentId: target.agentId ?? undefined,
                   channel: target.channel ?? undefined,
+                  relatedIds: target.relatedIds,
+                  loopId: target.loopId ?? undefined,
+                  trackedKey: target.trackedKey ?? undefined,
                 });
               }}
             />

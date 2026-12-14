@@ -594,22 +594,22 @@ export function CustomizeViewModal({
   }
 
   const viewModes: { id: DeskViewMode; label: string }[] = [
-    { id: "split", label: "Split" },
-    { id: "deck", label: "Triage Deck" },
+    { id: "split", label: "List / Split" },
+    { id: "deck", label: "Deck" },
     { id: "kanban", label: "Kanban" },
-    { id: "grid", label: "Bento Grid" },
+    { id: "grid", label: "Grid" },
     { id: "canvas", label: "Canvas" },
   ];
 
   const chatPlacements: { id: ChatPlacement; label: string }[] = [
     { id: "inline", label: "Inline in card" },
-    { id: "modal", label: "Focused modal" },
-    { id: "column", label: "3-Column dock" },
+    { id: "modal", label: "Floating sheet" },
+    { id: "column", label: "3-Col dock" },
   ];
 
   const badgeModes: { id: SidebarBadgeMode; label: string }[] = [
     { id: "needs-you", label: "Needs you" },
-    { id: "drafts-only", label: "Staged drafts" },
+    { id: "drafts-only", label: "Ready drafts" },
     { id: "needs-and-inbox", label: "Needs + Inbox" },
     { id: "off", label: "Off" },
   ];
@@ -621,84 +621,74 @@ export function CustomizeViewModal({
   ];
 
   const chatFooterModes: { id: ChatFooterMode; label: string }[] = [
-    { id: "actionable-only", label: "Contextual (auto)" },
+    { id: "actionable-only", label: "Auto (actionable)" },
     { id: "off", label: "Off" },
     { id: "all", label: "All threads" },
   ];
 
   const chatModes: { id: DefaultChatMode; label: string }[] = [
     { id: "closed", label: "Closed" },
-    { id: "peek", label: "Read-only peek" },
-    { id: "live", label: "Live chat open" },
+    { id: "peek", label: "Peek" },
+    { id: "live", label: "Live open" },
   ];
 
-  const toggles: { key: keyof DeskDeviceSettingsValues; label: string; hint: string }[] = [
-    {
-      key: "chatModalWide",
-      label: "Wide floating chat overlay",
-      hint: "Expands pop-out chat across the screen with a light backdrop and minimize pill.",
-    },
-    {
-      key: "enableKeyboardShortcuts",
-      label: "Keyboard shortcuts in Decision Desk",
-      hint: "Single-key navigation (J/K, A, E, C, M, 1-5). Rebind keys in Settings > Shortcuts.",
-    },
-    {
-      key: "showInboxSidebarRow",
-      label: "Separate Inbox row in sidebar",
-      hint: "Turn off to keep a single Decision Desk row in the sidebar.",
-    },
-    {
-      key: "showListTimes",
-      label: "List times, ages & overdue labels",
-      hint: "Shows 4h, 2d late, and due dates on the right of each list row.",
-    },
-    {
-      key: "showListOriginIcons",
-      label: "List origin & draft icons",
-      hint: "Shows Gmail, WhatsApp, Slack, Paseo, Open loop, and Draft badges on list rows.",
-    },
-    {
-      key: "showListClientName",
-      label: "List client & sender subtitle",
-      hint: "Shows the client or sender name under each thread title in the list.",
-    },
-    {
-      key: "showListTags",
-      label: "List metadata tags (OL IDs, source, provider)",
-      hint: "Shows extra loop IDs, source labels, and tags inline in the queue list.",
-    },
-    {
-      key: "showThreadTags",
-      label: "Detail card tags",
-      hint: "Displays extra channel, source, loop ID, and provider pills on the thread card.",
-    },
-    {
-      key: "showRefresher",
-      label: "1-line refresher",
-      hint: "Plain-English context above the decision question.",
-    },
-    {
-      key: "showDraftInline",
-      label: "Word-for-word outgoing draft",
-      hint: "Shows the full staged email or message draft right on the card.",
-    },
-    {
-      key: "showPreviewLinks",
-      label: "Preview links",
-      hint: "Clickable share, doc, and meeting URLs below the draft.",
-    },
-    {
-      key: "autoShowHtml",
-      label: "Auto-expand email HTML preview",
-      hint: "Opens incoming email body inline automatically.",
-    },
-    {
-      key: "showSourceDetailsByDefault",
-      label: "Expand source & thread metadata",
-      hint: "Keeps thread ID, source account, and open-loop info open.",
-    },
-  ];
+  const renderToggle = (t: {
+    key: keyof DeskDeviceSettingsValues;
+    label: string;
+    hint: string;
+  }) => {
+    const on = Boolean(values[t.key]);
+    return (
+      <Pressable
+        key={t.key}
+        accessibilityRole="switch"
+        accessibilityState={{ checked: on }}
+        onPress={() => void patch({ [t.key]: !on })}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          minHeight: 50,
+          paddingHorizontal: 12,
+          paddingVertical: 8,
+          borderRadius: 11,
+          backgroundColor: theme.colors.surface1,
+          borderWidth: 1,
+          borderColor: theme.colors.border,
+        }}
+      >
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ color: theme.colors.foreground, fontSize: 13.5, fontWeight: "600" }}>
+            {t.label}
+          </Text>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 16 }}>
+            {t.hint}
+          </Text>
+        </View>
+        <View
+          style={{
+            minWidth: 46,
+            paddingHorizontal: 10,
+            paddingVertical: 5,
+            borderRadius: 999,
+            alignItems: "center",
+            backgroundColor: on ? theme.colors.accent : theme.colors.surface2,
+          }}
+        >
+          <Text
+            style={{
+              color: on ? "#FFFFFF" : theme.colors.foregroundMuted,
+              fontSize: 12,
+              fontWeight: "600",
+            }}
+          >
+            {on ? "On" : "Off"}
+          </Text>
+        </View>
+      </Pressable>
+    );
+  };
 
   return (
     <DeskSheetModal
@@ -709,11 +699,27 @@ export function CustomizeViewModal({
       theme={theme}
       maxWidth={740}
     >
-        <View style={{ gap: 18 }}>
-          {/* Default View Mode */}
-          <View style={{ gap: 8 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
-              Workspace view mode
+      <View style={{ gap: 18 }}>
+        {/* Live Interactive Preview */}
+        <DeskSettingsLivePreview values={values} theme={theme} />
+
+        {/* Section 1: Layout & Daily Forecast */}
+        <View
+          style={{
+            gap: 10,
+            padding: 12,
+            borderRadius: 13,
+            backgroundColor: theme.colors.surface0,
+            borderWidth: 1,
+            borderColor: theme.colors.border,
+          }}
+        >
+          <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "700" }}>
+            1. Layout & Daily Forecast
+          </Text>
+          <View style={{ gap: 6 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, fontWeight: "600" }}>
+              Workspace view
             </Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
               {viewModes.map((m) => {
@@ -748,13 +754,15 @@ export function CustomizeViewModal({
             </View>
           </View>
 
-          {/* Chat Placement */}
-          <View style={{ gap: 8 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
+          {renderToggle({
+            key: "showBriefUpFront",
+            label: "Show day forecast up front",
+            hint: "Shows your weather-style morning forecast expanded at the top of Needs you.",
+          })}
+
+          <View style={{ gap: 6 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, fontWeight: "600" }}>
               Live agent chat layout
-            </Text>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 18 }}>
-              Open live Paseo threads inside the card, in a large modal, or docked as a resizable 3rd column.
             </Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
               {chatPlacements.map((p) => {
@@ -789,13 +797,147 @@ export function CustomizeViewModal({
             </View>
           </View>
 
-          {/* Sidebar counter meaning */}
-          <View style={{ gap: 8 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
-              Sidebar counter badge
+          <View style={{ gap: 6 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, fontWeight: "600" }}>
+              Embedded thread chat default
             </Text>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 18 }}>
-              Choose what the number next to Decision Desk counts (or turn it off).
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {chatModes.map((m) => {
+                const active = values.defaultChatMode === m.id;
+                return (
+                  <Pressable
+                    key={m.id}
+                    accessibilityRole="button"
+                    onPress={() => void patch({ defaultChatMode: m.id })}
+                    style={{
+                      minHeight: 38,
+                      paddingHorizontal: 11,
+                      borderRadius: 9,
+                      justifyContent: "center",
+                      backgroundColor: active ? theme.colors.accent : theme.colors.surface2,
+                      borderWidth: 1,
+                      borderColor: active ? theme.colors.accent : theme.colors.border,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: active ? "#FFFFFF" : theme.colors.foreground,
+                        fontSize: 13,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {m.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+
+        {/* Section 2: List Row Density */}
+        <View
+          style={{
+            gap: 8,
+            padding: 12,
+            borderRadius: 13,
+            backgroundColor: theme.colors.surface0,
+            borderWidth: 1,
+            borderColor: theme.colors.border,
+          }}
+        >
+          <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "700" }}>
+            2. List Row Density
+          </Text>
+          {[
+            {
+              key: "showListOriginIcons" as const,
+              label: "Origin & draft icons",
+              hint: "Gmail, WhatsApp, Slack, Follow-up, and Draft icons on each row.",
+            },
+            {
+              key: "showListClientName" as const,
+              label: "Client & sender subtitle",
+              hint: "Shows who sent it and which client it belongs to beneath the title.",
+            },
+            {
+              key: "showListTimes" as const,
+              label: "Ages & due dates",
+              hint: "Shows 4h, 2d late, or due dates on the right edge of each row.",
+            },
+            {
+              key: "showListTags" as const,
+              label: "Extra metadata tags",
+              hint: "Shows internal follow-up IDs and source labels inline on rows.",
+            },
+          ].map(renderToggle)}
+        </View>
+
+        {/* Section 3: Inside Each Card */}
+        <View
+          style={{
+            gap: 8,
+            padding: 12,
+            borderRadius: 13,
+            backgroundColor: theme.colors.surface0,
+            borderWidth: 1,
+            borderColor: theme.colors.border,
+          }}
+        >
+          <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "700" }}>
+            3. Inside Each Card
+          </Text>
+          {[
+            {
+              key: "showRefresher" as const,
+              label: "1-line plain summary",
+              hint: "Shows what they asked directly below the card headline.",
+            },
+            {
+              key: "showPreviewLinks" as const,
+              label: "Visual proof links & attachments",
+              hint: "2-column cards for share previews, PDFs, docs, and Figma links with Copy & Share.",
+            },
+            {
+              key: "showDraftInline" as const,
+              label: "Staged outgoing draft",
+              hint: "Includes the ready-to-send reply draft on the card.",
+            },
+            {
+              key: "autoShowHtml" as const,
+              label: "Auto-expand HTML emails",
+              hint: "Renders rich incoming email bodies inline automatically.",
+            },
+            {
+              key: "showThreadTags" as const,
+              label: "Extra card tags",
+              hint: "Shows source and provider pills on desktop detail cards.",
+            },
+            {
+              key: "showSourceDetailsByDefault" as const,
+              label: "Expand technical metadata",
+              hint: "Keeps thread ID, account, and follow-up ID open by default.",
+            },
+          ].map(renderToggle)}
+        </View>
+
+        {/* Section 4: Sidebar & Noise Filters */}
+        <View
+          style={{
+            gap: 10,
+            padding: 12,
+            borderRadius: 13,
+            backgroundColor: theme.colors.surface0,
+            borderWidth: 1,
+            borderColor: theme.colors.border,
+          }}
+        >
+          <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "700" }}>
+            4. Sidebar & Noise Filters
+          </Text>
+          <View style={{ gap: 6 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, fontWeight: "600" }}>
+              Sidebar counter badge
             </Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
               {badgeModes.map((m) => {
@@ -830,13 +972,9 @@ export function CustomizeViewModal({
             </View>
           </View>
 
-          {/* Workspace row badges in Paseo sidebar */}
-          <View style={{ gap: 8 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
+          <View style={{ gap: 6 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, fontWeight: "600" }}>
               Workspace row badges
-            </Text>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 18 }}>
-              Keep Paseo's workspace sidebar calm by showing only ready drafts and overdue alerts, or turn off completely.
             </Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
               {workspaceBadgeModes.map((m) => {
@@ -846,85 +984,6 @@ export function CustomizeViewModal({
                     key={m.id}
                     accessibilityRole="button"
                     onPress={() => void patch({ workspaceBadgeMode: m.id })}
-                    style={{
-                      minHeight: 40,
-                      paddingHorizontal: 11,
-                      borderRadius: 9,
-                      justifyContent: "center",
-                      backgroundColor: active ? theme.colors.accent : theme.colors.surface2,
-                      borderWidth: 1,
-                      borderColor: active ? theme.colors.accent : theme.colors.border,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: active ? "#FFFFFF" : theme.colors.foreground,
-                        fontSize: 13,
-                        fontWeight: "600",
-                      }}
-                    >
-                      {m.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* In-chat Decision Desk footer */}
-          <View style={{ gap: 8 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
-              In-chat Decision Desk banner
-            </Text>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 18 }}>
-              Show the footer bar inside Paseo chats only when a draft or decision is ready (never while working).
-            </Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              {chatFooterModes.map((m) => {
-                const active = values.chatFooterMode === m.id;
-                return (
-                  <Pressable
-                    key={m.id}
-                    accessibilityRole="button"
-                    onPress={() => void patch({ chatFooterMode: m.id })}
-                    style={{
-                      minHeight: 40,
-                      paddingHorizontal: 11,
-                      borderRadius: 9,
-                      justifyContent: "center",
-                      backgroundColor: active ? theme.colors.accent : theme.colors.surface2,
-                      borderWidth: 1,
-                      borderColor: active ? theme.colors.accent : theme.colors.border,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: active ? "#FFFFFF" : theme.colors.foreground,
-                        fontSize: 13,
-                        fontWeight: "600",
-                      }}
-                    >
-                      {m.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* Default embedded chat state */}
-          <View style={{ gap: 8 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
-              Embedded thread conversation
-            </Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              {chatModes.map((m) => {
-                const active = values.defaultChatMode === m.id;
-                return (
-                  <Pressable
-                    key={m.id}
-                    accessibilityRole="button"
-                    onPress={() => void patch({ defaultChatMode: m.id })}
                     style={{
                       minHeight: 38,
                       paddingHorizontal: 11,
@@ -950,64 +1009,444 @@ export function CustomizeViewModal({
             </View>
           </View>
 
-          {/* Per-thread visibility toggles */}
-          <View style={{ gap: 8 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
-              What appears in each thread
+          <View style={{ gap: 6 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, fontWeight: "600" }}>
+              In-chat Decision Desk banner
             </Text>
-            {toggles.map((t) => {
-              const on = Boolean(values[t.key]);
-              return (
-                <Pressable
-                  key={t.key}
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: on }}
-                  onPress={() => void patch({ [t.key]: !on })}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 12,
-                    minHeight: 52,
-                    paddingHorizontal: 12,
-                    paddingVertical: 8,
-                    borderRadius: 11,
-                    backgroundColor: theme.colors.surface1,
-                    borderWidth: 1,
-                    borderColor: theme.colors.border,
-                  }}
-                >
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>
-                      {t.label}
-                    </Text>
-                    <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 16 }}>
-                      {t.hint}
-                    </Text>
-                  </View>
-                  <View
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {chatFooterModes.map((m) => {
+                const active = values.chatFooterMode === m.id;
+                return (
+                  <Pressable
+                    key={m.id}
+                    accessibilityRole="button"
+                    onPress={() => void patch({ chatFooterMode: m.id })}
                     style={{
-                      paddingHorizontal: 10,
-                      paddingVertical: 5,
-                      borderRadius: 999,
-                      backgroundColor: on ? theme.colors.accent : theme.colors.surface2,
+                      minHeight: 38,
+                      paddingHorizontal: 11,
+                      borderRadius: 9,
+                      justifyContent: "center",
+                      backgroundColor: active ? theme.colors.accent : theme.colors.surface2,
+                      borderWidth: 1,
+                      borderColor: active ? theme.colors.accent : theme.colors.border,
                     }}
                   >
                     <Text
                       style={{
-                        color: on ? "#FFFFFF" : theme.colors.foregroundMuted,
-                        fontSize: 12,
+                        color: active ? "#FFFFFF" : theme.colors.foreground,
+                        fontSize: 13,
                         fontWeight: "600",
                       }}
                     >
-                      {on ? "On" : "Off"}
+                      {m.label}
                     </Text>
-                  </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {[
+            {
+              key: "hideFyiInbox" as const,
+              label: "Hide FYI noise in Inbox",
+              hint: "Focuses Inbox on client requests, replies needed, and ready drafts.",
+            },
+            {
+              key: "showInboxSidebarRow" as const,
+              label: "Separate Inbox row in sidebar",
+              hint: "Turn off to keep a single clean Decision Desk row in Paseo's sidebar.",
+            },
+            {
+              key: "chatModalWide" as const,
+              label: "Wide floating chat overlay",
+              hint: "Expands pop-out agent chat with a light backdrop and minimize pill.",
+            },
+            {
+              key: "enableKeyboardShortcuts" as const,
+              label: "Keyboard shortcuts (J/K, A, E, 1-5)",
+              hint: "Single-key triage navigation on desktop.",
+            },
+          ].map(renderToggle)}
+        </View>
+      </View>
+    </DeskSheetModal>
+  );
+}
+
+export function DeskSettingsLivePreview({
+  values,
+  theme,
+}: {
+  values: DeskDeviceSettingsValues;
+  theme: PluginHostProps["theme"];
+}) {
+  return (
+    <View
+      style={{
+        padding: 12,
+        borderRadius: 13,
+        backgroundColor: theme.colors.surface0,
+        borderWidth: 1,
+        borderColor: theme.colors.accent,
+        gap: 8,
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        <Text style={{ color: theme.colors.accent, fontSize: 11.5, fontWeight: "700" }}>
+          LIVE PREVIEW
+        </Text>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
+          View: {values.viewMode === "split" ? "List / Split" : values.viewMode} · Chat: {values.chatPlacement}
+        </Text>
+      </View>
+
+      {values.showBriefUpFront !== false ? (
+        <View
+          style={{
+            paddingHorizontal: 9,
+            paddingVertical: 6,
+            borderRadius: 8,
+            backgroundColor: theme.colors.surface1,
+            borderWidth: 1,
+            borderColor: theme.colors.border,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+          }}
+        >
+          <Icon name="CloudSun" size={13} color={theme.colors.accent} />
+          <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600", flex: 1 }}>
+            Clear after noon · 2 quick client calls, light tomorrow
+          </Text>
+        </View>
+      ) : null}
+
+      {/* Mini List Row Preview */}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingHorizontal: 9,
+          paddingVertical: 7,
+          borderRadius: 9,
+          backgroundColor: theme.colors.surface2,
+        }}
+      >
+        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: theme.colors.statusWarning }} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
+            Confirm donor flyer v3 before blast
+          </Text>
+          {values.showListOriginIcons || values.showListClientName || values.showListTags ? (
+            <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
+              {[
+                values.showListOriginIcons ? "WhatsApp" : null,
+                values.showListClientName ? "Tarbiyah Academy" : null,
+                values.showListTags ? "Follow-up · needs-me" : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </Text>
+          ) : null}
+        </View>
+        {values.showListTimes ? (
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "600" }}>
+            1d
+          </Text>
+        ) : null}
+      </View>
+
+      {/* Mini Card Preview */}
+      <View
+        style={{
+          padding: 9,
+          borderRadius: 10,
+          backgroundColor: theme.colors.surface1,
+          borderWidth: 1,
+          borderColor: theme.colors.border,
+          gap: 5,
+        }}
+      >
+        {values.showRefresher ? (
+          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
+            Rasha asked if the donor flyer v3 is ready for today's email blast.
+          </Text>
+        ) : null}
+        {values.showPreviewLinks ? (
+          <View style={{ flexDirection: "row", gap: 6 }}>
+            <View
+              style={{
+                flex: 1,
+                paddingHorizontal: 7,
+                paddingVertical: 4,
+                borderRadius: 6,
+                backgroundColor: "#173d2c",
+              }}
+            >
+              <Text numberOfLines={1} style={{ color: "#a8f0c8", fontSize: 10.5, fontWeight: "700" }}>
+                PREVIEW · Open · Copy
+              </Text>
+            </View>
+            <View
+              style={{
+                flex: 1,
+                paddingHorizontal: 7,
+                paddingVertical: 4,
+                borderRadius: 6,
+                backgroundColor: "#4e221b",
+              }}
+            >
+              <Text numberOfLines={1} style={{ color: "#fbc8be", fontSize: 10.5, fontWeight: "700" }}>
+                PDF · 2.4 MB
+              </Text>
+            </View>
+          </View>
+        ) : null}
+        {values.showDraftInline ? (
+          <View
+            style={{
+              paddingHorizontal: 7,
+              paddingVertical: 4,
+              borderRadius: 6,
+              backgroundColor: theme.colors.surface0,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+            }}
+          >
+            <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 11, fontWeight: "600" }}>
+              Draft ready · Tap to review & send
+            </Text>
+          </View>
+        ) : null}
+        {values.showThreadTags ? (
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 10.5 }}>
+            Tags: whatsapp · follow-up · client_request
+          </Text>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+function localYmdOffset(days: number): string {
+  const now = new Date();
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
+  const y = target.getFullYear();
+  const m = String(target.getMonth() + 1).padStart(2, "0");
+  const d = String(target.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function nextFridayYmd(): string {
+  const now = new Date();
+  const dow = now.getDay(); // 0=Sun .. 6=Sat
+  const delta = dow < 5 ? 5 - dow : 7 - (dow - 5);
+  return localYmdOffset(delta);
+}
+
+/**
+ * 3-second "Park for later" capture sheet so mid-morning infra, tool, or research ideas
+ * drop cleanly into open-loops (parked-until) without breaking deep work or spawning a thread.
+ */
+export function ParkIdeaModal({
+  open,
+  clients,
+  theme,
+  saving,
+  onClose,
+  onSubmit,
+}: {
+  open: boolean;
+  clients: readonly ClientSummary[];
+  theme: PluginHostProps["theme"];
+  saving: boolean;
+  onClose: () => void;
+  onSubmit: (input: { summary: string; owner: string; dueDate: string; windowLabel: string }) => Promise<void>;
+}) {
+  const isBeforeAfternoonWindow = new Date().getHours() < 16;
+  const presets = useMemo(
+    () => [
+      {
+        id: "today-4pm",
+        label: isBeforeAfternoonWindow ? "Today 4 PM" : "Tonight",
+        dueDate: localYmdOffset(0),
+      },
+      {
+        id: "tomorrow-am",
+        label: "Tomorrow 9 AM",
+        dueDate: localYmdOffset(1),
+      },
+      {
+        id: "friday",
+        label: "Friday",
+        dueDate: nextFridayYmd(),
+      },
+    ],
+    [isBeforeAfternoonWindow],
+  );
+
+  const [summary, setSummary] = useState("");
+  const [owner, setOwner] = useState("wavedepth");
+  const [presetId, setPresetId] = useState<string>(isBeforeAfternoonWindow ? "today-4pm" : "tomorrow-am");
+
+  useEffect(() => {
+    if (!open) return;
+    setSummary("");
+    setOwner("wavedepth");
+    setPresetId(new Date().getHours() < 16 ? "today-4pm" : "tomorrow-am");
+  }, [open]);
+
+  const ownerOptions = useMemo(() => {
+    const base = [
+      { slug: "wavedepth", label: "wavedepth" },
+      { slug: "infra", label: "Infra" },
+      { slug: "personal", label: "Personal" },
+    ];
+    const seen = new Set(base.map((b) => b.slug));
+    for (const c of clients) {
+      if (base.length >= 6) break;
+      const slug = c.slug.toLowerCase();
+      if (seen.has(slug) || slug === "general") continue;
+      seen.add(slug);
+      base.push({ slug, label: c.name });
+    }
+    return base;
+  }, [clients]);
+
+  const selectedPreset = presets.find((p) => p.id === presetId) ?? presets[0]!;
+
+  async function handleSave() {
+    const clean = summary.trim();
+    if (!clean || saving) return;
+    await onSubmit({
+      summary: clean,
+      owner,
+      dueDate: selectedPreset.dueDate,
+      windowLabel: selectedPreset.label,
+    });
+  }
+
+  return (
+    <DeskSheetModal
+      open={open}
+      onClose={onClose}
+      title="Park for later"
+      icon="Bookmark"
+      theme={theme}
+      maxWidth={480}
+    >
+      <View style={{ gap: 14 }}>
+        <TextInput
+          value={summary}
+          onChangeText={setSummary}
+          placeholder="Drop the idea (infra, tool, research)..."
+          autoFocus
+          returnKeyType="done"
+          onSubmitEditing={() => void handleSave()}
+        />
+
+        <View style={{ gap: 6 }}>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "700" }}>
+            Revisit at
+          </Text>
+          <View style={{ flexDirection: "row", flexWrap: "nowrap", gap: 6 }}>
+            {presets.map((p) => {
+              const active = presetId === p.id;
+              return (
+                <Pressable
+                  key={p.id}
+                  accessibilityRole="button"
+                  onPress={() => setPresetId(p.id)}
+                  style={{
+                    flex: 1,
+                    minHeight: 40,
+                    paddingHorizontal: 8,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: active ? theme.colors.accent : theme.colors.border,
+                    backgroundColor: active ? theme.colors.accent : theme.colors.surface0,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: active ? "#FFFFFF" : theme.colors.foreground,
+                      fontSize: 12.5,
+                      fontWeight: "600",
+                    }}
+                  >
+                    {p.label}
+                  </Text>
                 </Pressable>
               );
             })}
           </View>
         </View>
+
+        <View style={{ gap: 6 }}>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "700" }}>
+            Bucket
+          </Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {ownerOptions.map((opt) => {
+              const active = owner === opt.slug;
+              return (
+                <Pressable
+                  key={opt.slug}
+                  accessibilityRole="button"
+                  onPress={() => setOwner(opt.slug)}
+                  style={{
+                    minHeight: 34,
+                    paddingHorizontal: 11,
+                    borderRadius: 999,
+                    borderWidth: 1,
+                    borderColor: active ? theme.colors.accent : theme.colors.border,
+                    backgroundColor: active ? theme.colors.surface2 : theme.colors.surface0,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: active ? theme.colors.accent : theme.colors.foreground,
+                      fontSize: 12.5,
+                      fontWeight: "600",
+                    }}
+                  >
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={{ flexDirection: "row", gap: 8, paddingTop: 2 }}>
+          <View style={{ flex: 1 }}>
+            <DeskButton
+              label="Cancel"
+              fullWidth
+              theme={theme}
+              onPress={onClose}
+            />
+          </View>
+          <View style={{ flex: 1.5 }}>
+            <DeskButton
+              label={saving ? "Parking..." : "Park it"}
+              icon="Bookmark"
+              primary
+              fullWidth
+              disabled={!summary.trim() || saving}
+              theme={theme}
+              onPress={() => void handleSave()}
+            />
+          </View>
+        </View>
+      </View>
     </DeskSheetModal>
   );
 }

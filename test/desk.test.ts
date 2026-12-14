@@ -4,24 +4,34 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { buildDeskSnapshot } from "../server/aggregator";
+import { buildDeskSnapshot, classifyFlow, isRiverExpired } from "../server/aggregator";
+import type { DeskItem } from "../shared/contracts";
 import type { DeskRuntimeConfig } from "../server/config";
 import { checkDraftHygiene, sanitizeEmailHtml } from "../server/html-sanitize";
-import { saveClientOverride, updateCanvasState } from "../server/overrides";
+import {
+  loadDismissedKeys,
+  removeDismissedKeys,
+  saveClientOverride,
+  saveDismissedKeys,
+  updateCanvasState,
+} from "../server/overrides";
 import {
   parseBriefsJsonOrMarkdown,
   parseExplicitDecisionsJson,
   parseGmailTriageLogJson,
   parseInboxFeedJson,
+  parseLoopSummary,
   parseOpenLoopsMarkdown,
   parseQueueItemsJson,
   parseRoutesYaml,
+  parseThreadContextJson,
   parseTrackedStateJson,
 } from "../server/parsers";
 import { buildPwaAppScript, buildServiceWorkerScript } from "../server/pwa/pwa-html";
 import { createPwaCompanionServer } from "../server/pwa/pwa-server";
-import { formatRelayMessage, relayDecisionToOrchestrator } from "../server/relay";
+import { findOrchestratorAgent, formatRelayMessage, relayDecisionToOrchestrator } from "../server/relay";
 import { ORIGIN_VISUALS, resolveOriginBadges } from "../shared/origin-svg";
+import { itemNeedsApproval } from "../shared/thread-actions";
 
 const SAMPLE_CONFIG: DeskRuntimeConfig = {
   configLoaded: true,
@@ -725,7 +735,7 @@ test("origin SVGs pass Paseo validator, multi-place badges deduplicate cleanly, 
   assert.deepEqual(multi.places, ["gmail", "whatsapp", "paseo", "open-loop"]);
   assert.equal(multi.isMultiPlace, true);
   assert.equal(multi.hasDraft, true);
-  assert.equal(multi.summary, "Gmail + WhatsApp + Paseo agent + Open loop + Draft ready");
+  assert.equal(multi.summary, "Gmail + WhatsApp + Paseo agent + Follow-up + Draft ready");
 
   const snap = buildDeskSnapshot({
     config: SAMPLE_CONFIG,
@@ -840,4 +850,1031 @@ test("origin SVGs pass Paseo validator, multi-place badges deduplicate cleanly, 
   const futureImsg = snap.items.find((i) => i.id === "loop:OL-0102");
   assert.equal(futureImsg?.bucket, "backlog");
   assert.deepEqual(futureImsg?.origins, ["imessage", "open-loop"]);
+});
+
+test("state cards use threadContext, suppress automated/opaque noise, dedupe loop+proactive, flag stale, and persist dismissals", async () => {
+  const parsedSummary = parseLoopSummary(
+    "Sean Blevins: Asks what to do when a meeting is canceled. Action: Reply with your advice",
+  );
+  assert.deepEqual(parsedSummary, {
+    who: "Sean Blevins",
+    ask: "Asks what to do when a meeting is canceled",
+    action: "Reply with your advice",
+  });
+
+  const threadContext = parseThreadContextJson(
+    JSON.stringify({
+      messages: [],
+      threadContext: {
+        "gmail:maya@example.com:thr-auto-stale": {
+          channel: "gmail",
+          who: "App Store Connect",
+          address: "no_reply@email.apple.com",
+          subject: "SquadPad is now Pending Developer Release",
+          receivedAt: "2026-11-12T10:00:00Z",
+          ask: "Automated notification",
+          automated: true,
+          agentId: "539fb3e4-0000-0000-0000-000000000000",
+          agentTitle: "SquadPad: iOS release",
+          agentArchived: true,
+        },
+        "gmail:maya@example.com:thr-human-old": {
+          channel: "gmail",
+          who: "Priya Patel",
+          address: "priya@northwind.example",
+          subject: "Annual report photos",
+          receivedAt: "2026-11-15T10:00:00Z",
+          ask: "Waiting on updated photo picks",
+          automated: false,
+          client: "nw",
+          agentId: "aa11bb22-0000-0000-0000-000000000000",
+          agentTitle: "Northwind: Annual report photos",
+          agentArchived: true,
+        },
+      },
+    }),
+  );
+
+  const trackedStates = parseTrackedStateJson(
+    JSON.stringify({
+      "gmail:maya@example.com:thr-auto-stale": { state: "waiting", since: Date.parse("2026-11-12T10:00:00Z") / 1000 },
+      "gmail:maya@example.com:thr-human-old": { state: "client", since: Date.parse("2026-11-15T10:00:00Z") / 1000 },
+      "gmail:maya@example.com:thr-opaque": { state: "waiting", since: Date.parse("2026-12-10T10:00:00Z") / 1000 },
+    }),
+  );
+  assert.equal(trackedStates[0].account, "maya@example.com");
+
+  const snap = buildDeskSnapshot({
+    config: SAMPLE_CONFIG,
+    agents: [],
+    workspaces: [],
+    openLoops: [
+      {
+        id: "OL-0041",
+        state: "done",
+        owner: "nw",
+        due: null,
+        paseoId: null,
+        source: "wa",
+        summary: "Shaza: Can you provide the flyer for tonight's webinar. Action: Send the flyer",
+      },
+      {
+        id: "OL-0050",
+        state: "needs-me",
+        owner: "nw",
+        due: null,
+        paseoId: null,
+        source: "wa",
+        summary: "Samad: Did we decide 630 or 930 for the call?. Action: Reply with your answer",
+      },
+    ],
+    trackedStates,
+    threadContext,
+    explicitDecisions: [],
+    inboxMessages: [],
+    proactiveItems: [
+      {
+        key: "hash-closed-loop",
+        owner: "nw",
+        who: "Shaza",
+        kind: "client_request",
+        summary: "@shaza Can you provide the flyer for tonight's webinar?",
+        urgency: "normal",
+        dueIso: null,
+        proposedCalTime: null,
+        source: "wa",
+        createdAt: "2026-12-11T08:00:00Z",
+      },
+      {
+        key: "hash-active-dup",
+        owner: "nw",
+        who: "Samad",
+        kind: "client_request",
+        summary: "Samad: Did we decide 630 or 930 for the call?",
+        ask: "Asks: Did we decide 630 or 930 for the call?",
+        action: "Reply with your answer",
+        original: "Assalaam alaykum! Did we decide 630 or 930 for the call?",
+        chatRef: "wa:samad-chat",
+        receivedAt: "2026-12-11T09:00:00Z",
+        urgency: "high",
+        dueIso: null,
+        proposedCalTime: null,
+        source: "wa",
+        createdAt: "2026-12-11T09:00:00Z",
+      },
+    ],
+    calendarProposals: [],
+    campaignAlerts: [],
+    fileBriefs: [],
+    collectorWarnings: [],
+    routes: [],
+    sources: {
+      configLoaded: true,
+      paseoAgentsCount: 0,
+      openLoopsLoaded: true,
+      stateJsonLoaded: true,
+      inboxLoaded: true,
+      calendarLoaded: false,
+      proactiveLoaded: true,
+      decisionsLoaded: false,
+      briefsLoaded: false,
+      canRefreshNow: false,
+    },
+    options: { now: new Date("2026-12-12T12:00:00Z") },
+  });
+
+  // 1. Automated stale notification & opaque bare-ID thread are suppressed
+  assert.equal(snap.items.some((i) => i.id.includes("thr-auto-stale")), false);
+  assert.equal(snap.items.some((i) => i.id.includes("thr-opaque")), false);
+
+  // 2. Human tracked thread has full clarity + linked agent + stale=true (>14d)
+  const humanState = snap.items.find((i) => i.id === "state:gmail:maya@example.com:thr-human-old");
+  assert.ok(humanState);
+  assert.equal(humanState.title, "Annual report photos");
+  assert.equal(humanState.who, "Priya Patel");
+  assert.equal(humanState.sourceAccount, "maya@example.com");
+  assert.equal(humanState.linkedAgentTitle, "Northwind: Annual report photos");
+  assert.ok(humanState.stateLabel?.includes("Waiting on Priya Patel since Nov 15"));
+  assert.equal(humanState.stale, true);
+
+  // 3. Closed loop suppresses its proactive duplicate; active loop merges proactive duplicate into 1 card
+  assert.equal(snap.items.some((i) => i.id === "proactive:hash-closed-loop"), false);
+  assert.equal(snap.items.some((i) => i.id === "proactive:hash-active-dup"), false);
+  const mergedLoop = snap.items.find((i) => i.id === "loop:OL-0050");
+  assert.ok(mergedLoop);
+  assert.equal(mergedLoop.bucket, "needs-you");
+  assert.equal(mergedLoop.who, "Samad");
+  assert.equal(mergedLoop.suggestedAction, "Reply with your answer");
+  assert.ok(mergedLoop.sourceBodyText?.includes("Assalaam alaykum"));
+  assert.ok(mergedLoop.dedupeKeys?.includes("proactive:hash-active-dup"));
+
+  // 4. Persistent dismissals in overrides.json filter both loop and merged proactive keys
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "dd-dismiss-test-"));
+  const prevEnv = process.env.DECISION_DESK_OVERRIDES_PATH;
+  process.env.DECISION_DESK_OVERRIDES_PATH = path.join(tmpDir, "overrides.json");
+  try {
+    await saveDismissedKeys({
+      keys: mergedLoop.dedupeKeys ?? [mergedLoop.id],
+      action: "dismiss",
+      title: mergedLoop.title,
+    });
+    const dismissed = await loadDismissedKeys();
+    const afterDismiss = buildDeskSnapshot({
+      config: SAMPLE_CONFIG,
+      agents: [],
+      workspaces: [],
+      openLoops: [
+        {
+          id: "OL-0050",
+          state: "needs-me",
+          owner: "nw",
+          due: null,
+          paseoId: null,
+          source: "wa",
+          summary: "Samad: Did we decide 630 or 930 for the call?. Action: Reply with your answer",
+        },
+      ],
+      trackedStates: [],
+      explicitDecisions: [],
+      inboxMessages: [],
+      proactiveItems: [
+        {
+          key: "hash-active-dup",
+          owner: "nw",
+          who: "Samad",
+          kind: "client_request",
+          summary: "Samad: Did we decide 630 or 930 for the call?",
+          receivedAt: "2026-12-11T09:00:00Z",
+          urgency: "high",
+          dueIso: null,
+          proposedCalTime: null,
+          source: "wa",
+          createdAt: "2026-12-11T09:00:00Z",
+        },
+      ],
+      calendarProposals: [],
+      campaignAlerts: [],
+      fileBriefs: [],
+      collectorWarnings: [],
+      routes: [],
+      dismissedKeys: dismissed,
+      sources: {
+        configLoaded: true,
+        paseoAgentsCount: 0,
+        openLoopsLoaded: true,
+        stateJsonLoaded: false,
+        inboxLoaded: false,
+        calendarLoaded: false,
+        proactiveLoaded: true,
+        decisionsLoaded: false,
+        briefsLoaded: false,
+        canRefreshNow: false,
+      },
+      options: { now: new Date("2026-12-12T12:00:00Z") },
+    });
+    assert.equal(afterDismiss.items.length, 0);
+
+    const removed = await removeDismissedKeys(["loop:OL-0050"]);
+    assert.ok(removed >= 2);
+  } finally {
+    if (prevEnv === undefined) delete process.env.DECISION_DESK_OVERRIDES_PATH;
+    else process.env.DECISION_DESK_OVERRIDES_PATH = prevEnv;
+    await fsp.rm(tmpDir, { recursive: true, force: true });
+  }
+
+  // 5. findOrchestratorAgent prefers live idle orchestrator over closed orchestrator
+  const picked = findOrchestratorAgent(
+    [
+      {
+        id: "closed-orch",
+        workspaceId: null,
+        title: "Old Boss",
+        status: "closed",
+        cwd: null,
+        provider: null,
+        createdAt: null,
+        updatedAt: null,
+        lastActivityAt: null,
+        archivedAt: null,
+        background: false,
+        requiresAttention: false,
+        attentionReason: null,
+        labels: { role: "orchestrator" },
+      },
+      {
+        id: "live-orch",
+        workspaceId: null,
+        title: "Main Boss",
+        status: "idle",
+        cwd: null,
+        provider: null,
+        createdAt: null,
+        updatedAt: null,
+        lastActivityAt: null,
+        archivedAt: null,
+        background: false,
+        requiresAttention: false,
+        attentionReason: null,
+        labels: { role: "orchestrator" },
+      },
+    ],
+    SAMPLE_CONFIG,
+  );
+  assert.equal(picked?.id, "live-orch");
+});
+
+test("evidence-first enrichment attaches previewLinks, attachments, lastDecision, crossChannelNotes, silentRisk, and snoozed overrides", () => {
+  const now = new Date("2026-12-13T12:00:00.000Z");
+  const snap = buildDeskSnapshot({
+    config: SAMPLE_CONFIG,
+    agents: [],
+    workspaces: [],
+    openLoops: [
+      {
+        id: "OL-0100",
+        state: "done",
+        owner: "isla",
+        due: "2026-12-09",
+        paseoId: null,
+        source: "wa",
+        summary: "ISLA Team: Approved v2 donor flyer copy",
+      },
+    ],
+    trackedStates: [],
+    explicitDecisions: [],
+    inboxMessages: [
+      {
+        id: "wa:isla-1",
+        channel: "whatsapp",
+        account: null,
+        threadId: "120363@g.us",
+        client: "isla",
+        fromName: "Shaza",
+        fromAddress: null,
+        originLabel: "WhatsApp group · ISLA Team",
+        sourceUrl: "whatsapp://",
+        subject: "ISLA donor flyer v3 check",
+        ask: "Can you confirm the v3 donor flyer?",
+        action: "Review flyer v3",
+        snippet: "See https://share.wavedepth.com/isla-flyer-v3/",
+        bodyText: "See https://share.wavedepth.com/isla-flyer-v3/ before blast",
+        bodyHtml: null,
+        receivedAt: "2026-12-10T10:00:00.000Z",
+        bucket: "client_request",
+        urgency: "normal",
+        unread: true,
+        starred: false,
+        linkedAgentId: null,
+        draft: null,
+        previewUrls: ["https://share.wavedepth.com/isla-flyer-v3/"],
+        attachments: [{ name: "ISLA-Flyer-v3.pdf", mimeType: "application/pdf", sizeBytes: 2400000 }],
+      },
+      {
+        id: "gmail:isla-2",
+        channel: "gmail",
+        account: "info@wavedepth.com",
+        threadId: "thr-isla-flyer",
+        client: "isla",
+        fromName: "Shaza",
+        fromAddress: "info@theisla.org",
+        originLabel: "Gmail · info@wavedepth.com",
+        sourceUrl: "https://mail.google.com/mail/?authuser=info%40wavedepth.com#all/thr-isla-flyer",
+        subject: "Donor flyer v3 email copy",
+        ask: "Sent flyer v3 edits by email too",
+        action: "Review email copy",
+        snippet: "Donor flyer v3 email copy",
+        bodyText: "Donor flyer v3 email copy",
+        bodyHtml: null,
+        receivedAt: "2026-12-10T12:00:00.000Z",
+        bucket: "client_request",
+        urgency: "normal",
+        unread: true,
+        starred: false,
+        linkedAgentId: null,
+        draft: null,
+        previewUrls: [],
+        attachments: [],
+      },
+    ],
+    proactiveItems: [
+      {
+        key: "p-isla-flyer",
+        owner: "isla",
+        who: "Shaza",
+        kind: "client_request",
+        title: "Confirm ISLA donor flyer v3",
+        summary: "Shaza: Confirm ISLA donor flyer v3",
+        ask: "Confirm ISLA donor flyer v3 before sending",
+        action: "Review and approve flyer v3",
+        original: "See https://share.wavedepth.com/isla-flyer-v3/",
+        chatRef: "120363@g.us",
+        receivedAt: "2026-12-10T10:00:00.000Z",
+        urgency: "normal",
+        dueIso: null,
+        proposedCalTime: null,
+        source: "wa",
+        createdAt: "2026-12-10T10:00:00.000Z",
+      },
+      {
+        key: "p-snoozed-1",
+        owner: "tarbiyah",
+        who: "Rasha",
+        kind: "client_request",
+        title: "Tarbiyah gala banner sizing",
+        summary: "Rasha: Check gala banner sizing",
+        ask: "Check gala banner sizing",
+        action: "Send dimensions",
+        receivedAt: "2026-12-12T10:00:00.000Z",
+        urgency: "normal",
+        dueIso: null,
+        proposedCalTime: null,
+        source: "wa",
+        createdAt: "2026-12-12T10:00:00.000Z",
+      },
+    ],
+    calendarProposals: [],
+    campaignAlerts: [],
+    fileBriefs: [],
+    collectorWarnings: [],
+    routes: [{ client: "isla" }, { client: "tarbiyah" }],
+    lifecycleStats: { globalDays: { default: 3 }, byClientDays: { isla: 2 } },
+    snoozedKeys: {
+      "proactive:p-snoozed-1": {
+        untilIso: "2026-12-15T14:00:00.000Z",
+        at: "2026-12-13T10:00:00.000Z",
+      },
+    },
+    sources: {
+      configLoaded: true,
+      paseoAgentsCount: 0,
+      openLoopsLoaded: true,
+      stateJsonLoaded: false,
+      inboxLoaded: true,
+      calendarLoaded: false,
+      proactiveLoaded: true,
+      decisionsLoaded: false,
+      briefsLoaded: false,
+      canRefreshNow: false,
+    },
+    options: { includeDone: false, now },
+  });
+
+  const flyer = snap.items.find((i) => i.id === "proactive:p-isla-flyer");
+  assert.ok(flyer, "expected ISLA flyer card");
+  assert.equal(flyer.previewLinks?.[0]?.kind, "preview");
+  assert.equal(flyer.attachments?.[0]?.name, "ISLA-Flyer-v3.pdf");
+  assert.ok(flyer.lastDecision?.includes("Approved v2 donor flyer copy"));
+  assert.ok(flyer.crossChannelNotes?.some((n) => n.channel === "gmail"));
+  assert.ok(flyer.silentRisk?.includes("waiting 3d"));
+  assert.equal(flyer.estimatedDueDate, "2026-12-12");
+
+  const snoozed = snap.items.find((i) => i.id === "proactive:p-snoozed-1");
+  assert.ok(snoozed, "expected snoozed card in waiting");
+  assert.equal(snoozed.bucket, "waiting");
+  assert.equal(snoozed.dueDate, "2026-12-15");
+  assert.ok(snoozed.stateLabel?.startsWith("Snoozed until"));
+});
+
+test("proposed-task findings (draft: null) require approval and relay APPROVE / DISMISS", () => {
+  const snap = buildDeskSnapshot({
+    config: SAMPLE_CONFIG,
+    agents: [],
+    workspaces: [],
+    openLoops: [],
+    trackedStates: [],
+    explicitDecisions: [
+      {
+        id: "finding-abc123",
+        title: "[Finding] Align Tarbiyah flyer copy with email campaign",
+        client: "tarbiyah",
+        who: "Rasha",
+        ask: "Cross-channel mismatch between Gmail draft and WhatsApp flyer notes",
+        action: "Approve creating a task to align the flyer copy",
+        refresher: "Gmail and WhatsApp mention different dates for the Friday campaign.",
+        question: "Approve starting a task to align both copies?",
+        draft: null,
+        draftId: null,
+        draftHtml: null,
+        draftChannel: "proposed-task",
+        draftRecipient: null,
+        sourceAccount: "info@wavedepth.com",
+        sourceThreadId: "19abc123def456",
+        sourceBodyText: "- Gmail thread says Dec 18\n- WhatsApp says Dec 15",
+        sourceBodyHtml: null,
+        previewUrls: ["https://share.wavedepth.com/tarbiyah-flyer/"],
+        dueDate: null,
+        urgency: "normal",
+        agentId: null,
+        createdAt: "2026-12-13T08:00:00Z",
+      },
+    ],
+    inboxMessages: [],
+    proactiveItems: [],
+    calendarProposals: [],
+    campaignAlerts: [],
+    fileBriefs: [],
+    collectorWarnings: [],
+    routes: [{ client: "tarbiyah" }],
+    sources: {
+      configLoaded: true,
+      paseoAgentsCount: 0,
+      openLoopsLoaded: false,
+      stateJsonLoaded: false,
+      inboxLoaded: false,
+      calendarLoaded: false,
+      proactiveLoaded: false,
+      decisionsLoaded: true,
+      briefsLoaded: false,
+      canRefreshNow: false,
+    },
+    options: { includeDone: false, now: new Date("2026-12-13T12:00:00Z") },
+  });
+
+  const finding = snap.items.find((i) => i.id === "dec:finding-abc123");
+  assert.ok(finding, "expected finding card in snapshot");
+  assert.equal(finding.bucket, "needs-you");
+  assert.equal(finding.draft, null);
+  assert.equal(finding.draftChannel, "proposed-task");
+  assert.equal(itemNeedsApproval(finding), true);
+
+  const approveMsg = formatRelayMessage({
+    action: "approve",
+    itemId: finding.id,
+    title: finding.title,
+    clientName: finding.clientName,
+    channel: finding.draftChannel ?? undefined,
+    account: finding.sourceAccount ?? undefined,
+    threadId: finding.sourceThreadId ?? undefined,
+  });
+  assert.match(approveMsg, /^\[Decision Desk\] APPROVE \|/);
+  assert.doesNotMatch(approveMsg, /APPROVE_CLOSE/);
+
+  const dismissMsg = formatRelayMessage({
+    action: "dismiss",
+    itemId: finding.id,
+    title: finding.title,
+    clientName: finding.clientName,
+    channel: finding.draftChannel ?? undefined,
+  });
+  assert.match(dismissMsg, /^\[Decision Desk\] DISMISS \|/);
+});
+
+test("finished child helper subagents stay out of Needs you unless they hit error or permission", () => {
+  const snap = buildDeskSnapshot({
+    config: SAMPLE_CONFIG,
+    agents: [
+      {
+        id: "child-qa-finished",
+        workspaceId: "wks-wd",
+        title: "QA Auditor: Mobile Tap & Pixel Shift",
+        status: "closed",
+        cwd: "/workspace/wavedepth",
+        provider: "antigravity/gemini-4-hydrogen",
+        createdAt: "2026-12-13T09:00:00Z",
+        updatedAt: "2026-12-13T09:10:00Z",
+        lastActivityAt: "2026-12-13T09:10:00Z",
+        archivedAt: null,
+        background: false,
+        requiresAttention: true,
+        attentionReason: "finished",
+        labels: { "paseo.parent-agent-id": "parent-123" },
+      },
+      {
+        id: "child-qa-perm",
+        workspaceId: "wks-wd",
+        title: "QA Auditor: Needs Permission",
+        status: "idle",
+        cwd: "/workspace/wavedepth",
+        provider: "antigravity/gemini-4-hydrogen",
+        createdAt: "2026-12-13T09:00:00Z",
+        updatedAt: "2026-12-13T09:12:00Z",
+        lastActivityAt: "2026-12-13T09:12:00Z",
+        archivedAt: null,
+        background: false,
+        requiresAttention: true,
+        attentionReason: "permission",
+        labels: { "paseo.parent-agent-id": "parent-123" },
+      },
+    ],
+    workspaces: [],
+    openLoops: [],
+    trackedStates: [],
+    explicitDecisions: [],
+    inboxMessages: [],
+    proactiveItems: [],
+    calendarProposals: [],
+    campaignAlerts: [],
+    fileBriefs: [],
+    collectorWarnings: [],
+    routes: [],
+    sources: {
+      configLoaded: true,
+      paseoAgentsCount: 2,
+      openLoopsLoaded: false,
+      stateJsonLoaded: false,
+      inboxLoaded: false,
+      calendarLoaded: false,
+      proactiveLoaded: false,
+      decisionsLoaded: false,
+      briefsLoaded: false,
+      canRefreshNow: false,
+    },
+    options: { includeDone: false, now: new Date("2026-12-13T10:00:00Z") },
+  });
+
+  const finishedChild = snap.items.find((i) => i.id === "paseo:child-qa-finished");
+  assert.equal(finishedChild?.bucket, "backlog");
+  const permChild = snap.items.find((i) => i.id === "paseo:child-qa-perm");
+  assert.equal(permChild?.bucket, "needs-you");
+});
+
+test("Working only shows live running agents and Waiting excludes closed agents and >7d stale client rows", () => {
+  const now = new Date("2026-12-13T15:00:00Z");
+  const snap = buildDeskSnapshot({
+    config: SAMPLE_CONFIG,
+    agents: [
+      {
+        id: "ag-live",
+        workspaceId: "wks-wd",
+        title: "Actually running agent",
+        status: "running",
+        cwd: "/workspace/wavedepth",
+        provider: "pi/demo",
+        createdAt: "2026-12-13T14:00:00Z",
+        updatedAt: "2026-12-13T14:55:00Z",
+        lastActivityAt: "2026-12-13T14:55:00Z",
+        archivedAt: null,
+        background: false,
+        requiresAttention: false,
+        attentionReason: null,
+        labels: {},
+      },
+      {
+        id: "ag-closed",
+        workspaceId: "wks-wd",
+        title: "Old closed thread",
+        status: "closed",
+        cwd: "/workspace/wavedepth",
+        provider: "pi/demo",
+        createdAt: "2026-12-01T14:00:00Z",
+        updatedAt: "2026-12-02T14:00:00Z",
+        lastActivityAt: "2026-12-02T14:00:00Z",
+        archivedAt: null,
+        background: false,
+        requiresAttention: false,
+        attentionReason: null,
+        labels: {},
+      },
+    ],
+    workspaces: [],
+    openLoops: [
+      {
+        id: "OL-0005",
+        state: "waiting-other",
+        owner: "isla",
+        due: "2026-12-08",
+        paseoId: null,
+        source: "gmail",
+        summary: "ISLA: EMPOWER Grant 2026",
+      },
+    ],
+    trackedStates: [
+      {
+        key: "wa:120363410785745446@g.us",
+        channel: "wa",
+        account: null,
+        threadId: "120363410785745446@g.us",
+        state: "working",
+        sinceIso: "2026-12-10T10:00:00Z",
+      },
+      {
+        key: "gmail:info@wavedepth.com:oldclient111",
+        channel: "gmail",
+        account: "info@wavedepth.com",
+        threadId: "oldclient111",
+        state: "client",
+        sinceIso: "2026-12-01T10:00:00Z",
+      },
+      {
+        key: "gmail:info@wavedepth.com:freshclient222",
+        channel: "gmail",
+        account: "info@wavedepth.com",
+        threadId: "freshclient222",
+        state: "client",
+        sinceIso: "2026-12-11T10:00:00Z",
+      },
+    ],
+    threadContext: {
+      "wa:120363410785745446@g.us": {
+        key: "wa:120363410785745446@g.us",
+        channel: "wa",
+        who: "ISLA Comms",
+        address: null,
+        subject: "its there",
+        ask: "its there",
+        receivedAt: "2026-12-10T10:00:00Z",
+        automated: false,
+        lastFromMe: false,
+        client: "isla",
+        agentId: null,
+        agentTitle: null,
+        agentArchived: false,
+      },
+      "gmail:info@wavedepth.com:oldclient111": {
+        key: "gmail:info@wavedepth.com:oldclient111",
+        channel: "gmail",
+        who: "Old Client",
+        address: "old@isla.org",
+        subject: "Bayan spotlight",
+        ask: "Waiting on copy",
+        receivedAt: "2026-12-01T10:00:00Z",
+        automated: false,
+        lastFromMe: true,
+        client: "isla",
+        agentId: null,
+        agentTitle: null,
+        agentArchived: false,
+      },
+      "gmail:info@wavedepth.com:freshclient222": {
+        key: "gmail:info@wavedepth.com:freshclient222",
+        channel: "gmail",
+        who: "Kareem",
+        address: "kareem@isla.org",
+        subject: "Retreat photos",
+        ask: "Waiting on link",
+        receivedAt: "2026-12-11T10:00:00Z",
+        automated: false,
+        lastFromMe: true,
+        client: "isla",
+        agentId: null,
+        agentTitle: null,
+        agentArchived: false,
+      },
+    },
+    explicitDecisions: [],
+    inboxMessages: [],
+    proactiveItems: [],
+    calendarProposals: [],
+    calendarEvents: [
+      {
+        id: "ev-1",
+        summary: "Datstra Standup",
+        startIso: "2026-12-14T06:30:00-05:00",
+        endIso: "2026-12-14T07:00:00-05:00",
+        allDay: false,
+        account: "ashraf@datstraanalytics.com",
+        attendeesCount: 4,
+      },
+    ],
+    campaignAlerts: [],
+    fileBriefs: [],
+    collectorWarnings: [],
+    routes: [],
+    sources: {
+      configLoaded: true,
+      paseoAgentsCount: 2,
+      openLoopsLoaded: true,
+      stateJsonLoaded: true,
+      inboxLoaded: false,
+      calendarLoaded: false,
+      proactiveLoaded: false,
+      decisionsLoaded: false,
+      briefsLoaded: false,
+      canRefreshNow: false,
+    },
+    options: { includeDone: false, now },
+  });
+
+  // Only the live running Paseo agent is in Working
+  assert.deepEqual(
+    snap.items.filter((i) => i.bucket === "working").map((i) => i.id),
+    ["paseo:ag-live"],
+  );
+  // Closed Paseo agent and 12-day-old state.json client row are NOT in Waiting
+  assert.equal(snap.items.find((i) => i.id === "paseo:ag-closed")?.bucket, "backlog");
+  assert.equal(snap.items.find((i) => i.id === "state:gmail:info@wavedepth.com:oldclient111")?.bucket, "backlog");
+  // Explicit waiting-other loop + fresh 2-day client row ARE in Waiting
+  assert.equal(snap.items.find((i) => i.id === "loop:OL-0005")?.bucket, "waiting");
+  assert.equal(snap.items.find((i) => i.id === "state:gmail:info@wavedepth.com:freshclient222")?.bucket, "waiting");
+  // Calendar events pass through cleanly
+  assert.equal(snap.calendarEvents.length, 1);
+  assert.equal(snap.calendarEvents[0]?.summary, "Datstra Standup");
+});
+
+test("dismissing any prefix (proactive/loop/raw feed) suppresses all forms and drops >48h join-now pings", () => {
+  const now = new Date("2026-12-13T15:00:00Z");
+  const snap = buildDeskSnapshot({
+    config: SAMPLE_CONFIG,
+    agents: [],
+    workspaces: [],
+    openLoops: [],
+    trackedStates: [],
+    explicitDecisions: [],
+    inboxMessages: [
+      {
+        id: "whatsapp:0d62c99983aaaec6",
+        channel: "whatsapp",
+        account: null,
+        threadId: "120363@g.us",
+        client: "tarbiyah",
+        fromName: "Rasha",
+        fromAddress: null,
+        subject: "Rasha says join Zoom now",
+        ask: "Join Zoom now",
+        snippet: "Rasha says join Zoom now",
+        bodyText: "Join Zoom now",
+        bodyHtml: null,
+        receivedAt: "2026-12-13T10:00:00Z",
+        bucket: "client_request",
+        urgency: "high",
+        unread: true,
+        starred: false,
+        linkedAgentId: null,
+        draft: null,
+        previewUrls: [],
+        attachments: [],
+      },
+      {
+        id: "imessage:caf5002682ccc82b",
+        channel: "imessage",
+        account: null,
+        threadId: "+15551234567",
+        client: "isla",
+        fromName: "Noor",
+        fromAddress: null,
+        subject: "Flyer wording says Quran Center",
+        ask: "Flyer wording says Quran Center",
+        snippet: "Flyer wording says Quran Center",
+        bodyText: "Flyer wording says Quran Center",
+        bodyHtml: null,
+        receivedAt: "2026-12-13T09:00:00Z",
+        bucket: "client_request",
+        urgency: "normal",
+        unread: true,
+        starred: false,
+        linkedAgentId: null,
+        draft: null,
+        previewUrls: [],
+        attachments: [],
+      },
+      {
+        id: "whatsapp:expiredjoin111111",
+        channel: "whatsapp",
+        account: null,
+        threadId: "120363@g.us",
+        client: "tarbiyah",
+        fromName: "Rasha",
+        fromAddress: null,
+        subject: "Join Zoom now please",
+        ask: "Join Zoom now",
+        snippet: "Join Zoom now please",
+        bodyText: "Join Zoom now please",
+        bodyHtml: null,
+        receivedAt: "2026-12-10T10:00:00Z",
+        bucket: "client_request",
+        urgency: "high",
+        unread: true,
+        starred: false,
+        linkedAgentId: null,
+        draft: null,
+        previewUrls: [],
+        attachments: [],
+      },
+    ],
+    proactiveItems: [],
+    calendarProposals: [],
+    campaignAlerts: [],
+    fileBriefs: [],
+    collectorWarnings: [],
+    routes: [],
+    dismissedKeys: {
+      "proactive:0d62c99983aaaec6": {
+        at: "2026-12-13T12:00:00Z",
+        action: "dismiss",
+        keys: ["proactive:0d62c99983aaaec6"],
+      },
+      "caf5002682ccc82b": {
+        at: "2026-12-13T12:00:00Z",
+        action: "dismiss",
+        keys: ["caf5002682ccc82b"],
+      },
+    },
+    sources: {
+      configLoaded: true,
+      paseoAgentsCount: 0,
+      openLoopsLoaded: false,
+      stateJsonLoaded: false,
+      inboxLoaded: true,
+      calendarLoaded: false,
+      proactiveLoaded: false,
+      decisionsLoaded: false,
+      briefsLoaded: false,
+      canRefreshNow: false,
+    },
+    options: { includeDone: false, now },
+  });
+
+  assert.equal(snap.inboxMessages.some((m) => m.id === "whatsapp:0d62c99983aaaec6"), false);
+  assert.equal(snap.inboxMessages.some((m) => m.id === "imessage:caf5002682ccc82b"), false);
+  assert.equal(snap.inboxMessages.some((m) => m.id === "whatsapp:expiredjoin111111"), false);
+});
+
+test("stale wip-* proposed tasks are suppressed, sacred-link-press resolves from routes, and parked ideas stay out of Decide now", () => {
+  const now = new Date("2026-12-14T15:00:00Z");
+  const snap = buildDeskSnapshot({
+    config: SAMPLE_CONFIG,
+    agents: [
+      {
+        id: "ag-slp-1",
+        workspaceId: "wks-slp",
+        title: "Book landing page polish",
+        status: "running",
+        cwd: "/Users/nerveband/src/personal/heart-breath",
+        provider: "pi/demo",
+        createdAt: "2026-12-14T14:00:00Z",
+        updatedAt: "2026-12-14T14:55:00Z",
+        lastActivityAt: "2026-12-14T14:55:00Z",
+        archivedAt: null,
+        background: false,
+        requiresAttention: false,
+        attentionReason: null,
+        labels: {},
+      },
+    ],
+    workspaces: [],
+    openLoops: [
+      {
+        id: "OL-0999",
+        state: "parked-until",
+        owner: "wavedepth",
+        due: "2026-12-15",
+        paseoId: null,
+        source: "manual",
+        summary: "[Parked] Evaluate local transcription CLI benchmark",
+      },
+    ],
+    trackedStates: [],
+    explicitDecisions: [
+      {
+        id: "wip-1a274dc37f",
+        title: "[Proposed Task] ISLA: old WIP cap queue item",
+        client: "isla",
+        who: "Proposed Task",
+        ask: "Held by old per-client WIP cap",
+        action: "Approve starting",
+        refresher: "Held by old per-client WIP cap",
+        question: "Approve?",
+        draft: null,
+        draftId: null,
+        draftHtml: null,
+        draftChannel: "proposed-task",
+        draftRecipient: null,
+        sourceAccount: null,
+        sourceThreadId: null,
+        sourceBodyText: null,
+        sourceBodyHtml: null,
+        previewUrls: [],
+        dueDate: null,
+        urgency: "normal",
+        agentId: null,
+        createdAt: "2026-12-14T10:00:00Z",
+      },
+      {
+        id: "finding-d37682b0f9",
+        title: "[Finding] ISLA cross-channel overlap",
+        client: "isla",
+        who: "Finding (gmail + whatsapp)",
+        ask: "Cross-channel security note",
+        action: "Review overlap",
+        refresher: "Cross-channel security note",
+        question: "Approve?",
+        draft: null,
+        draftId: null,
+        draftHtml: null,
+        draftChannel: "proposed-task",
+        draftRecipient: null,
+        sourceAccount: null,
+        sourceThreadId: null,
+        sourceBodyText: null,
+        sourceBodyHtml: null,
+        previewUrls: [],
+        dueDate: null,
+        urgency: "normal",
+        agentId: null,
+        createdAt: "2026-12-14T10:00:00Z",
+      },
+    ],
+    inboxMessages: [],
+    proactiveItems: [],
+    calendarProposals: [],
+    campaignAlerts: [],
+    fileBriefs: [],
+    collectorWarnings: [],
+    routes: [
+      { client: "sacred-link-press", project: "/Users/nerveband/src/personal/heart-breath" },
+      { client: "isla" },
+    ],
+    sources: {
+      configLoaded: true,
+      paseoAgentsCount: 1,
+      openLoopsLoaded: true,
+      stateJsonLoaded: false,
+      inboxLoaded: false,
+      calendarLoaded: false,
+      proactiveLoaded: false,
+      decisionsLoaded: true,
+      briefsLoaded: false,
+      canRefreshNow: false,
+    },
+    options: { includeDone: false, now },
+  });
+
+  // Stale wip-* is suppressed; genuine finding-* stays in Decide now
+  assert.equal(snap.items.some((i) => i.id === "dec:wip-1a274dc37f"), false);
+  assert.equal(snap.items.find((i) => i.id === "dec:finding-d37682b0f9")?.bucket, "needs-you");
+
+  // Sacred Link Press resolves cleanly from routes.yaml project path
+  const slp = snap.items.find((i) => i.id === "paseo:ag-slp-1");
+  assert.equal(slp?.clientSlug, "sacred-link-press");
+  assert.equal(slp?.clientName, "Sacred Link Press");
+  assert.equal(slp?.bucket, "working");
+
+  // Parked idea stays in parked (quiet), never in Decide now
+  const parked = snap.items.find((i) => i.id === "loop:OL-0999");
+  assert.equal(parked?.bucket, "parked");
+});
+
+test("River items (radar, FYI, parked) expire after ~72h while True Commitments never auto-expire", () => {
+  const nowMs = Date.parse("2026-12-14T12:00:00Z");
+  const base = {
+    draft: null,
+    dueDate: null,
+    overdue: false,
+    silentRisk: null,
+    urgency: "normal",
+    bucket: "needs-you",
+    loopState: null,
+    origins: ["proactive"],
+    tags: [],
+    snoozedUntil: null,
+    timestamp: "2026-12-10T12:00:00Z",
+  } as unknown as DeskItem;
+  const radar = { ...base, flow: classifyFlow(base) } as DeskItem;
+  assert.equal(radar.flow, "river");
+  assert.equal(isRiverExpired(radar, nowMs), true);
+  assert.equal(isRiverExpired({ ...radar, timestamp: "2026-12-13T12:00:00Z" }, nowMs), false);
+
+  for (const promise of [
+    { ...base, draft: "Hi Kareem" },
+    { ...base, dueDate: "2026-12-20" },
+    { ...base, urgency: "high" },
+    { ...base, origins: ["gmail"] },
+  ] as DeskItem[]) {
+    const item = { ...promise, flow: classifyFlow(promise) } as DeskItem;
+    assert.equal(item.flow, "commitment");
+    assert.equal(isRiverExpired(item, nowMs), false);
+  }
+
+  const parked = { ...base, origins: ["open-loop"], bucket: "parked" } as DeskItem;
+  assert.equal(classifyFlow(parked), "river");
 });

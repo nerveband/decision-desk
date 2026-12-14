@@ -55,6 +55,35 @@ export const InboxAttachmentSchema = z.object({
 });
 export type InboxAttachment = z.infer<typeof InboxAttachmentSchema>;
 
+export const PreviewLinkSchema = z.object({
+  url: z.string(),
+  domain: z.string(),
+  label: z.string(),
+  kind: z.enum(["preview", "figma", "doc", "design", "image", "pdf", "meeting", "web"]),
+  thumbUrl: z.string().nullable().optional(),
+});
+export type PreviewLink = z.infer<typeof PreviewLinkSchema>;
+
+export const QuickOptionSchema = z.object({
+  label: z.string(),
+  instruction: z.string(),
+});
+export type QuickOption = z.infer<typeof QuickOptionSchema>;
+
+export const CrossChannelNoteSchema = z.object({
+  channel: z.string(),
+  label: z.string(),
+  ageLabel: z.string(),
+  sourceUrl: z.string().nullable().optional(),
+});
+export type CrossChannelNote = z.infer<typeof CrossChannelNoteSchema>;
+
+export const AgentDeliverableSchema = z.object({
+  summary: z.string(),
+  urls: z.array(z.string()).default([]),
+});
+export type AgentDeliverable = z.infer<typeof AgentDeliverableSchema>;
+
 export const InboxDraftSchema = z.object({
   id: z.string(),
   to: z.string().nullable(),
@@ -75,7 +104,11 @@ export const InboxMessageSchema = z.object({
   clientMonogram: z.string(),
   fromName: z.string(),
   fromAddress: z.string().nullable(),
+  originLabel: z.string().nullable().optional(),
+  sourceUrl: z.string().nullable().optional(),
   subject: z.string(),
+  ask: z.string().nullable().optional(),
+  suggestedAction: z.string().nullable().optional(),
   snippet: z.string(),
   bodyText: z.string(),
   bodyHtml: z.string().nullable(),
@@ -87,6 +120,10 @@ export const InboxMessageSchema = z.object({
   linkedAgentId: z.string().nullable(),
   draft: InboxDraftSchema.nullable(),
   previewUrls: z.array(z.string()),
+  previewLinks: z.array(PreviewLinkSchema).optional(),
+  diffSummary: z.string().nullable().optional(),
+  confidence: z.number().nullable().optional(),
+  quickOptions: z.array(QuickOptionSchema).optional(),
   attachments: z.array(InboxAttachmentSchema),
   hygieneIssues: z.array(z.string()),
   tags: z.array(z.string()),
@@ -96,6 +133,30 @@ export type InboxMessage = z.infer<typeof InboxMessageSchema>;
 export const DeskItemSchema = z.object({
   id: z.string(),
   title: z.string(),
+  /** Person or sender context (never a raw JID or phone number). */
+  who: z.string().nullable().optional(),
+  /** One-sentence summary of what they said/asked, skipping greetings. */
+  ask: z.string().nullable().optional(),
+  /** Clear verb phrase telling the user what to do next. */
+  suggestedAction: z.string().nullable().optional(),
+  /** Plain-English tracked state (e.g. "Waiting on Apple since Nov 12"). */
+  stateLabel: z.string().nullable().optional(),
+  /** Where the message lives (e.g. "WhatsApp group · ISLA Team", "Gmail · nerveband@gmail.com"). */
+  originLabel: z.string().nullable().optional(),
+  /** Direct deep link to jump to Gmail, WhatsApp, Messages, or Slack. */
+  sourceUrl: z.string().nullable().optional(),
+  /** Estimated due date (YYYY-MM-DD) when no explicit due date was given, based on task lifecycle. */
+  estimatedDueDate: z.string().nullable().optional(),
+  /** Short explanation of the due estimate (e.g. "3d client cycle", "24h urgent"). */
+  lifecycleLabel: z.string().nullable().optional(),
+  /** Title of the linked Paseo agent, even if archived or closed. */
+  linkedAgentTitle: z.string().nullable().optional(),
+  /** All underlying IDs/keys merged into this card so dismissing one closes all. */
+  dedupeKeys: z.array(z.string()).optional(),
+  /** True for waiting/needs-you rows older than ~14 days with no new activity. */
+  stale: z.boolean().optional(),
+  /** "commitment" never auto-expires; "river" (radar, FYI, parked ideas) drifts out after ~72h. */
+  flow: z.enum(["commitment", "river"]).optional(),
   /** One-line refresher (who, what project, what just happened). */
   refresher: z.string(),
   /** Clear decision prompt for Needs-you items. */
@@ -111,6 +172,16 @@ export const DeskItemSchema = z.object({
   sourceAccount: z.string().nullable(),
   sourceThreadId: z.string().nullable(),
   previewUrls: z.array(z.string()),
+  previewLinks: z.array(PreviewLinkSchema).optional(),
+  attachments: z.array(InboxAttachmentSchema).optional(),
+  lastDecision: z.string().nullable().optional(),
+  diffSummary: z.string().nullable().optional(),
+  agentDeliverable: AgentDeliverableSchema.nullable().optional(),
+  quickOptions: z.array(QuickOptionSchema).optional(),
+  crossChannelNotes: z.array(CrossChannelNoteSchema).optional(),
+  silentRisk: z.string().nullable().optional(),
+  confidence: z.number().nullable().optional(),
+  snoozedUntil: z.string().nullable().optional(),
   hygieneIssues: z.array(z.string()),
   tags: z.array(z.string()),
   bucket: DeskBucketSchema,
@@ -144,6 +215,17 @@ export const DeskItemSchema = z.object({
 
 export type DeskItem = z.infer<typeof DeskItemSchema>;
 
+export const CalendarEventSchema = z.object({
+  id: z.string(),
+  summary: z.string(),
+  startIso: z.string(),
+  endIso: z.string().nullable().optional(),
+  allDay: z.boolean().default(false),
+  account: z.string().nullable().optional(),
+  attendeesCount: z.number().default(0),
+});
+export type CalendarEventItem = z.infer<typeof CalendarEventSchema>;
+
 export const CalendarProposalSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -161,12 +243,23 @@ export const CalendarProposalSchema = z.object({
 
 export type CalendarProposal = z.infer<typeof CalendarProposalSchema>;
 
+export const BriefHorizonSchema = z.object({
+  label: z.string(),
+  outlook: z.string(),
+  tone: z.enum(["clear", "warn", "alert"]).default("clear"),
+});
+export type BriefHorizon = z.infer<typeof BriefHorizonSchema>;
+
 export const BriefCardSchema = z.object({
   id: z.string(),
   period: z.enum(["morning", "afternoon", "weekend", "live"]),
   title: z.string(),
   generatedAt: z.string(),
   headline: z.string(),
+  condition: z.string().nullable().optional(),
+  mood: z.enum(["clear", "partly", "busy", "storm"]).nullable().optional(),
+  narrative: z.string().nullable().optional(),
+  horizons: z.array(BriefHorizonSchema).optional(),
   bullets: z.array(z.string()),
   bodyHtml: z.string().nullable().optional(),
   source: z.enum(["file", "synthesized"]),
@@ -246,6 +339,7 @@ export const DeskSnapshotSchema = z.object({
   items: z.array(DeskItemSchema),
   inboxMessages: z.array(InboxMessageSchema),
   calendarProposals: z.array(CalendarProposalSchema),
+  calendarEvents: z.array(CalendarEventSchema).default([]),
   briefs: z.array(BriefCardSchema),
   clients: z.array(ClientSummarySchema),
   runningList: RunningListSchema,
@@ -370,6 +464,9 @@ export const DeskRelayDecisionInputSchema = z.object({
   channel: z.string().optional(),
   modelHint: z.string().optional(),
   disposition: ArchiveDispositionSchema.optional(),
+  relatedIds: z.array(z.string()).optional(),
+  loopId: z.string().optional(),
+  trackedKey: z.string().optional(),
 });
 
 export const deskRelayDecisionRpc = defineRpc({
@@ -382,6 +479,17 @@ export const deskRelayDecisionRpc = defineRpc({
     relayedAt: z.string(),
     messageSent: z.string(),
     error: z.string().optional(),
+  }),
+});
+
+export const deskUndismissRpc = defineRpc({
+  name: "desk.undismiss",
+  input: z.object({
+    keys: z.array(z.string().min(1)).min(1),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    removed: z.number(),
   }),
 });
 
@@ -481,6 +589,36 @@ export const deskSyncRpc = defineRpc({
   }),
 });
 
+export const deskSnoozeRpc = defineRpc({
+  name: "desk.snooze",
+  input: z.object({
+    keys: z.array(z.string().min(1)).min(1),
+    untilIso: z.string().nullable(),
+    title: z.string().optional(),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    count: z.number(),
+    untilIso: z.string().nullable(),
+  }),
+});
+
+export const deskParkIdeaRpc = defineRpc({
+  name: "desk.park_idea",
+  input: z.object({
+    summary: z.string().min(1).max(240),
+    owner: z.string().min(1).max(40).default("wavedepth"),
+    dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    windowLabel: z.string().max(40).optional(),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    id: z.string().nullable(),
+    dueDate: z.string(),
+    message: z.string(),
+  }),
+});
+
 export const deskPwaStatusRpc = defineRpc({
   name: "desk.pwa_status",
   input: z.object({
@@ -567,7 +705,7 @@ export type WorkspaceBadgeMode = z.infer<typeof WorkspaceBadgeModeSchema>;
 export const deskDeviceSettings = defineSettings({
   id: "preferences",
   scope: "device",
-  version: 8,
+  version: 10,
   migrate: (prev) => (prev && typeof prev === "object" && !Array.isArray(prev) ? prev : {}),
   schema: z.object({
     defaultSection: DeskSectionSchema.default("needs-you"),
@@ -596,6 +734,21 @@ export const deskDeviceSettings = defineSettings({
     defaultChatMode: DefaultChatModeSchema.default("closed"),
     hideFyiInbox: z.boolean().default(true),
     showDoneLoops: z.boolean().default(false),
+    showBriefUpFront: z.boolean().default(true),
+    lastSection: DeskSectionSchema.optional(),
+    lastSelectedBySection: z.record(z.string(), z.string()).default({}),
+    lastExpandedBySection: z.record(z.string(), z.string().nullable()).default({}),
+    lastSelectedInboxId: z.string().nullable().default(null),
+    lastDeckSkippedBySection: z.record(z.string(), z.array(z.string())).default({}),
+    lastClientFilter: z.string().default("all"),
+    lastCalendarGroupMode: z.enum(["due", "arrived"]).default("due"),
+    lastBriefExpanded: z.boolean().default(true),
+    lastBriefDetailsOpen: z.boolean().default(false),
+    lastOldExpanded: z.boolean().default(false),
+    lastMediumListOpen: z.boolean().default(false),
+    lastShowAllRows: z.boolean().default(false),
+    lastMovingQuietlyExpanded: z.boolean().default(false),
+    lastCollapsedBursts: z.record(z.string(), z.boolean()).default({}),
   }),
 });
 

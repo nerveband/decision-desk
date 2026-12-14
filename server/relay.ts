@@ -19,9 +19,19 @@ export function formatRelayMessage(input: RpcInput<typeof deskRelayDecisionRpc>)
   if (input.threadId) headerParts.push(`Thread: ${input.threadId}`);
   if (input.draftId) headerParts.push(`Draft: ${input.draftId}`);
   if (input.agentId) headerParts.push(`Agent: ${input.agentId}`);
+  if (input.loopId && !input.itemId.includes(input.loopId)) headerParts.push(`Loop: ${input.loopId}`);
+  if (input.trackedKey && !input.itemId.includes(input.trackedKey)) {
+    headerParts.push(`Tracked: ${input.trackedKey}`);
+  }
   if (input.disposition) headerParts.push(`Disposition: ${input.disposition}`);
 
   const lines = [headerParts.join(" | "), `Item: ${input.title}`];
+  const extraRefs = (input.relatedIds ?? []).filter(
+    (id) => id && id !== input.itemId && id !== input.threadId && id !== input.draftId,
+  );
+  if (extraRefs.length > 0) {
+    lines.push(`Also close: ${extraRefs.join(", ")}`);
+  }
 
   if (input.action === "approve_close") {
     lines.push(
@@ -79,13 +89,17 @@ export function findOrchestratorAgent(
   agents: readonly RawPaseoAgent[],
   config: Pick<DeskRuntimeConfig, "orchestratorLabelKey" | "orchestratorLabelValue">,
 ): RawPaseoAgent | null {
+  const matches = agents.filter(
+    (a) =>
+      !a.archivedAt &&
+      a.labels[config.orchestratorLabelKey]?.toLowerCase() ===
+        config.orchestratorLabelValue.toLowerCase(),
+  );
+  if (matches.length === 0) return null;
   return (
-    agents.find(
-      (a) =>
-        !a.archivedAt &&
-        a.labels[config.orchestratorLabelKey]?.toLowerCase() ===
-          config.orchestratorLabelValue.toLowerCase(),
-    ) ?? null
+    matches.find((a) => a.status === "idle" || a.status === "running" || a.status === "initializing") ??
+    matches.find((a) => a.status !== "closed") ??
+    matches[0]
   );
 }
 

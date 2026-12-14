@@ -144,8 +144,8 @@ export const ORIGIN_VISUALS: Record<OriginBadgeKind, OriginVisualMeta> = {
   },
   "open-loop": {
     kind: "open-loop",
-    label: "Open loop",
-    shortLabel: "Loop",
+    label: "Follow-up",
+    shortLabel: "Follow-up",
     accentLight: "#8A5A19",
     accentDark: "#FBBF24",
     tintLight: "rgba(180, 120, 30, 0.12)",

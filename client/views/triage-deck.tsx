@@ -110,6 +110,7 @@ export function TriageDeckView({
   onResetSkipped,
   hideInlineActionBar = false,
   onRelay,
+  onQuickDismiss,
   onArchiveEmail,
   onRetag,
   onStartTask,
@@ -132,6 +133,7 @@ export function TriageDeckView({
   onResetSkipped?: () => void;
   hideInlineActionBar?: boolean;
   onRelay: (target: RelayTarget) => void;
+  onQuickDismiss?: (target: RelayTarget) => void;
   onArchiveEmail: (target: ArchiveEmailTarget) => void;
   onRetag: (target: RetagTarget) => void;
   onStartTask: (seed: StartTaskSeed) => void;
@@ -256,6 +258,9 @@ export function TriageDeckView({
         agentId: it.agentId,
         channel: it.draftChannel ?? it.trackedChannel,
         hasDraft: Boolean(it.draft),
+        relatedIds: it.dedupeKeys,
+        loopId: it.loopId,
+        trackedKey: it.trackedKey,
       });
     } else {
       const m = entry.message;
@@ -303,7 +308,7 @@ export function TriageDeckView({
           agentId: it.agentId,
         });
       } else {
-        onRelay({
+        const dismissTarget: RelayTarget = {
           action: "dismiss",
           itemId: it.id,
           clientName: it.clientName,
@@ -311,7 +316,14 @@ export function TriageDeckView({
           title: it.title,
           draft: null,
           agentId: it.agentId,
-        });
+          threadId: it.sourceThreadId,
+          channel: it.draftChannel ?? it.trackedChannel,
+          relatedIds: it.dedupeKeys,
+          loopId: it.loopId,
+          trackedKey: it.trackedKey,
+        };
+        if (onQuickDismiss) onQuickDismiss(dismissTarget);
+        else onRelay(dismissTarget);
       }
     } else {
       const m = entry.message;
@@ -326,7 +338,7 @@ export function TriageDeckView({
           agentId: m.linkedAgentId,
         });
       } else {
-        onRelay({
+        const dismissTarget: RelayTarget = {
           action: "dismiss",
           itemId: m.id,
           clientName: m.clientName,
@@ -336,7 +348,9 @@ export function TriageDeckView({
           account: m.account,
           threadId: m.threadId,
           channel: m.channel,
-        });
+        };
+        if (onQuickDismiss) onQuickDismiss(dismissTarget);
+        else onRelay(dismissTarget);
       }
     }
   }
@@ -1059,18 +1073,17 @@ export function TriageDeckView({
                     <StatePill label={pillText} color={pillColor} working={isWorking} theme={theme} />
                   ) : null}
 
-                  {effectiveChatAgentId ? (
+                  {!isMobile && effectiveChatAgentId ? (
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel="Voice reply and live chat"
+                      accessibilityLabel={isWorking ? "Steer live chat" : "Voice and live chat"}
                       onPress={() => triggerChatOrEdit(current)}
                       style={({ pressed }) => ({
-                        minHeight: isMobile ? 34 : 40,
-                        paddingHorizontal: isMobile ? 9 : 11,
+                        width: 40,
+                        height: 40,
                         borderRadius: 9,
-                        flexDirection: "row",
                         alignItems: "center",
-                        gap: 5,
+                        justifyContent: "center",
                         backgroundColor: isWorking ? theme.colors.accent : theme.colors.surface1,
                         borderWidth: 1,
                         borderColor: isWorking ? theme.colors.accent : theme.colors.border,
@@ -1079,18 +1092,9 @@ export function TriageDeckView({
                     >
                       <Icon
                         name="Mic"
-                        size={isMobile ? 13 : 15}
+                        size={16}
                         color={isWorking ? "#FFFFFF" : theme.colors.accent}
                       />
-                      <Text
-                        style={{
-                          color: isWorking ? "#FFFFFF" : theme.colors.foreground,
-                          fontSize: isMobile ? 12 : 13,
-                          fontWeight: "600",
-                        }}
-                      >
-                        {isWorking ? "Steer" : "Voice"}
-                      </Text>
                     </Pressable>
                   ) : null}
 
@@ -1151,11 +1155,25 @@ export function TriageDeckView({
                     {title}
                   </Text>
 
+                  {isItem && (current.item.who || current.item.stateLabel) ? (
+                    <Text
+                      numberOfLines={2}
+                      style={{
+                        color: theme.colors.foregroundMuted,
+                        fontSize: isMobile ? 12 : 13,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {[current.item.who, current.item.stateLabel].filter(Boolean).join(" · ")}
+                    </Text>
+                  ) : null}
+
                   {prefs.showThreadTags && tags.length > 0 ? (
                     <TagPillRow tags={tags} theme={theme} />
                   ) : null}
 
-                  {prefs.showRefresher && refresher.trim() !== title.trim() ? (
+                  {prefs.showRefresher &&
+                  ((isItem ? current.item.ask || refresher : refresher).trim() !== title.trim()) ? (
                     <Text
                       numberOfLines={isMobile ? 3 : 4}
                       style={{
@@ -1164,11 +1182,11 @@ export function TriageDeckView({
                         lineHeight: isMobile ? 18 : 22,
                       }}
                     >
-                      {refresher}
+                      {isItem ? current.item.ask || refresher : refresher}
                     </Text>
                   ) : null}
 
-                  {question ? (
+                  {(isItem ? current.item.suggestedAction || question : question) ? (
                     <Text
                       style={{
                         color: theme.colors.foreground,
@@ -1177,7 +1195,7 @@ export function TriageDeckView({
                         lineHeight: isMobile ? 18 : 22,
                       }}
                     >
-                      {question}
+                      {isItem ? current.item.suggestedAction || question : question}
                     </Text>
                   ) : null}
                 </Pressable>

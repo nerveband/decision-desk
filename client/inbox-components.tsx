@@ -13,8 +13,12 @@ import type { DeskDeviceSettingsValues, InboxMessage } from "../shared/contracts
 import {
   ClientMonogram,
   DeskButton,
+  ProofAndAttachmentsGrid,
   StatePill,
+  SwipeRowWrapper,
   TagPillRow,
+  deepLinkLabel,
+  openSourceDeepLink,
   type RelayTarget,
   type StartTaskSeed,
 } from "./components";
@@ -78,6 +82,14 @@ export function InboxQueueRow({
   showOriginIcons = true,
   showClientName = true,
   compact = false,
+  selectionMode = false,
+  checked = false,
+  onToggleCheck,
+  accordionMode = false,
+  expanded = false,
+  onSwipeDismiss,
+  onSwipeSnooze,
+  onRowVoicePress,
   theme,
   onPress,
   onOpenContextMenu,
@@ -90,6 +102,14 @@ export function InboxQueueRow({
   showOriginIcons?: boolean;
   showClientName?: boolean;
   compact?: boolean;
+  selectionMode?: boolean;
+  checked?: boolean;
+  onToggleCheck?: () => void;
+  accordionMode?: boolean;
+  expanded?: boolean;
+  onSwipeDismiss?: () => void;
+  onSwipeSnooze?: () => void;
+  onRowVoicePress?: () => void;
   theme: PluginHostProps["theme"];
   onPress: () => void;
   onOpenContextMenu?: () => void;
@@ -103,82 +123,153 @@ export function InboxQueueRow({
     const cleanTags = filterNonOriginTags(message.tags).slice(0, 2);
     if (cleanTags.length > 0) subParts.push(...cleanTags);
   }
+  if (message.attachments.length > 0) {
+    subParts.push(`${message.attachments.length} file${message.attachments.length === 1 ? "" : "s"}`);
+  }
   const subText = subParts.join(" · ");
   const hasSubRow = showOriginIcons || subText.length > 0;
 
   return (
-    <ContextTriggerBox onOpenMenu={onOpenContextMenu}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${message.clientName}: ${message.subject}`}
-        onPress={onPress}
-        onLongPress={onOpenContextMenu}
-        style={({ pressed }) => ({
-          flexDirection: "row",
-          alignItems: "center",
-          gap: compact ? 8 : 10,
-          minHeight: compact ? (hasSubRow ? 44 : 38) : hasSubRow ? 54 : 46,
-          paddingHorizontal: compact ? 10 : 12,
-          paddingVertical: compact ? 6 : hasSubRow ? 9 : 7,
-          borderRadius: compact ? 10 : 12,
-          backgroundColor: selected
-            ? theme.colors.surface2
-            : pressed
-              ? theme.colors.surface1
-              : "transparent",
-          borderWidth: 1,
-          borderColor: selected ? theme.colors.border : "transparent",
-        })}
-      >
-      <View
-        style={{
-          width: compact ? 7 : 8,
-          height: compact ? 7 : 8,
-          borderRadius: 4,
-          backgroundColor: dotColor,
-        }}
-      />
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text
-          numberOfLines={1}
-          style={{
-            color: theme.colors.foreground,
-            fontSize: compact ? 13.5 : 14.5,
-            fontWeight: message.unread || selected ? "600" : "500",
-            lineHeight: compact ? 18 : 20,
-          }}
+    <SwipeRowWrapper
+      enabled={compact && !selectionMode && !expanded}
+      onSwipeDismiss={onSwipeDismiss}
+      onSwipeSnooze={onSwipeSnooze}
+      theme={theme}
+    >
+      <ContextTriggerBox onOpenMenu={onOpenContextMenu}>
+        <Pressable
+          accessibilityRole={selectionMode ? "checkbox" : "button"}
+          accessibilityState={selectionMode ? { checked } : undefined}
+          accessibilityLabel={`${message.clientName}: ${message.subject}`}
+          onPress={selectionMode && onToggleCheck ? onToggleCheck : onPress}
+          onLongPress={onOpenContextMenu}
+          style={({ pressed }) => ({
+            flexDirection: "row",
+            alignItems: "center",
+            gap: compact ? 8 : 10,
+            minHeight: compact ? (hasSubRow ? 48 : 44) : hasSubRow ? 54 : 46,
+            paddingHorizontal: compact ? 10 : 12,
+            paddingVertical: compact ? 7 : hasSubRow ? 9 : 7,
+            borderRadius: compact ? 10 : 12,
+            backgroundColor:
+              checked || selected || expanded
+                ? theme.colors.surface2
+                : pressed
+                  ? theme.colors.surface1
+                  : "transparent",
+          })}
         >
-          {message.subject}
-        </Text>
-        {hasSubRow ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginTop: 1 }}>
-            {showOriginIcons ? (
-              <OriginBadgeStrip input={originInputForInbox(message)} theme={theme} mode="compact" />
-            ) : null}
-            {subText ? (
-              <Text
-                numberOfLines={1}
-                style={{
-                  color: theme.colors.foregroundMuted,
-                  fontSize: compact ? 11.5 : 12.5,
-                  lineHeight: compact ? 15 : 17,
-                  flex: 1,
-                  minWidth: 0,
-                }}
-              >
-                {subText}
-              </Text>
-            ) : null}
+        {selectionMode ? (
+          <View
+            style={{
+              width: 22,
+              height: 22,
+              borderRadius: 6,
+              borderWidth: 1.5,
+              borderColor: checked ? theme.colors.accent : theme.colors.border,
+              backgroundColor: checked ? theme.colors.accent : theme.colors.surface0,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            {checked ? <Icon name="Check" size={13} color="#FFFFFF" /> : null}
           </View>
-        ) : null}
-      </View>
-      {age ? (
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: compact ? 11 : 12 }}>
-          {age}
-        </Text>
-      ) : null}
-      </Pressable>
-    </ContextTriggerBox>
+        ) : (
+          <View
+            style={{
+              width: compact ? 7 : 8,
+              height: compact ? 7 : 8,
+              borderRadius: 4,
+              backgroundColor: dotColor,
+            }}
+          />
+        )}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text
+            numberOfLines={1}
+            style={{
+              color: theme.colors.foreground,
+              fontSize: compact ? 13.5 : 14.5,
+              fontWeight: message.unread ? "700" : "600",
+              lineHeight: compact ? 18 : 20,
+            }}
+          >
+            {message.subject}
+          </Text>
+          {hasSubRow ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginTop: 1 }}>
+              {showOriginIcons ? (
+                <OriginBadgeStrip input={originInputForInbox(message)} theme={theme} mode="compact" />
+              ) : null}
+              {subText ? (
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    color: theme.colors.foregroundMuted,
+                    fontSize: compact ? 11.5 : 12.5,
+                    lineHeight: compact ? 15 : 17,
+                    flex: 1,
+                    minWidth: 0,
+                  }}
+                >
+                  {subText}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
+          {!selectionMode && onRowVoicePress && compact ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Voice note for ${message.subject}`}
+              onPress={(e) => {
+                e.stopPropagation?.();
+                onRowVoicePress();
+              }}
+              style={({ pressed }) => ({
+                width: 30,
+                height: 30,
+                borderRadius: 8,
+                backgroundColor: theme.colors.surface2,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.75 : 1,
+              })}
+            >
+              <Icon name="Mic" size={13} color={theme.colors.accent} />
+            </Pressable>
+          ) : null}
+          {selectionMode ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Inspect ${message.subject}`}
+              onPress={(e) => {
+                e.stopPropagation?.();
+                onPress();
+              }}
+              style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
+            >
+              <Icon name="Eye" size={14} color={theme.colors.foregroundMuted} />
+            </Pressable>
+          ) : accordionMode ? (
+            <Icon
+              name={expanded ? "ChevronUp" : "ChevronDown"}
+              size={15}
+              color={expanded ? theme.colors.accent : theme.colors.foregroundMuted}
+            />
+          ) : null}
+          {age ? (
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: compact ? 11 : 12 }}>
+              {age}
+            </Text>
+          ) : null}
+        </View>
+        </Pressable>
+      </ContextTriggerBox>
+    </SwipeRowWrapper>
   );
 }
 
@@ -197,10 +288,12 @@ export function InboxMessageCard({
   prefs = DEFAULT_DEVICE_PREFS,
   onStartTask,
   onRelay,
+  onQuickDismiss,
   onArchiveEmail,
   onRetag,
   onOpenClient,
   onOpenChatModal,
+  onVoicePress,
   chatDocked = false,
 }: {
   message: InboxMessage;
@@ -213,10 +306,12 @@ export function InboxMessageCard({
   prefs?: DeskDeviceSettingsValues;
   onStartTask: (seed: StartTaskSeed) => void;
   onRelay: (target: RelayTarget) => void;
+  onQuickDismiss?: (target: RelayTarget) => void;
   onArchiveEmail?: (target: ArchiveEmailTarget) => void;
   onRetag?: (target: RetagTarget) => void;
   onOpenClient?: (slug: string) => void;
   onOpenChatModal?: (chat: ChatModalTarget) => void;
+  onVoicePress?: () => void;
   chatDocked?: boolean;
 }) {
   const toast = useToast();
@@ -475,21 +570,67 @@ export function InboxMessageCard({
           />
         </View>
 
-        {prefs.showPreviewLinks && message.previewUrls.length > 0 ? (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-            {message.previewUrls.slice(0, 3).map((url) => {
-              const label = url.replace(/^https?:\/\/(www\.)?/i, "").slice(0, 34);
-              if (canExternalLink) {
-                return (
-                  <ExternalLink key={url} href={url} accessibilityLabel={`Open ${label}`}>
-                    <Text style={{ color: theme.colors.accent, fontSize: 14, fontWeight: "600" }}>
-                      {label}
-                    </Text>
-                  </ExternalLink>
-                );
-              }
-              return null;
-            })}
+        {prefs.showPreviewLinks ? (
+          <ProofAndAttachmentsGrid
+            previewLinks={message.previewLinks}
+            previewUrls={message.previewUrls}
+            attachments={message.attachments}
+            compact={layout.compact}
+            theme={theme}
+          />
+        ) : null}
+
+        {message.sourceUrl ? (
+          <View style={{ flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 6 }}>
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel={deepLinkLabel(message.sourceUrl, message.channel)}
+              onPress={() => openSourceDeepLink(message.sourceUrl!)}
+              style={({ pressed }) => ({
+                flex: 1,
+                minHeight: 38,
+                paddingHorizontal: 10,
+                borderRadius: 9,
+                backgroundColor: theme.colors.surface2,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 5,
+                opacity: pressed ? 0.78 : 1,
+              })}
+            >
+              <Icon name="ExternalLink" size={13} color={theme.colors.accent} />
+              <Text
+                numberOfLines={1}
+                style={{ color: theme.colors.accent, fontSize: 12.5, fontWeight: "600" }}
+              >
+                {deepLinkLabel(message.sourceUrl, message.channel)}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Copy source link"
+              onPress={() => {
+                void copyText(message.sourceUrl!)
+                  .then(() => toast.show("Copied link", { variant: "success" }))
+                  .catch(() => {});
+              }}
+              style={({ pressed }) => ({
+                width: 40,
+                minHeight: 38,
+                borderRadius: 9,
+                backgroundColor: theme.colors.surface2,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.75 : 1,
+              })}
+            >
+              <Icon name="Copy" size={13} color={theme.colors.foregroundMuted} />
+            </Pressable>
           </View>
         ) : null}
 
@@ -539,23 +680,91 @@ export function InboxMessageCard({
         ) : null}
 
         {showInlineActionBar ? (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              flexWrap: "nowrap",
+              alignItems: "center",
+              gap: 6,
+              paddingTop: 4,
+              borderTopWidth: 1,
+              borderColor: theme.colors.border,
+            }}
+          >
             {isWorkingLive ? (
-              <DeskTooltip
-                text="Linked agent is currently working. Steer in live chat or wait until it finishes."
-                theme={theme}
-              >
-                <DeskButton label="Working..." icon="Loader" disabled theme={theme} onPress={() => {}} />
-              </DeskTooltip>
+              <View style={{ flex: 1.15, minWidth: 0 }}>
+                <DeskButton
+                  label="Working..."
+                  icon="Loader"
+                  compact={layout.compact}
+                  fullWidth
+                  disabled
+                  theme={theme}
+                  onPress={() => {}}
+                />
+              </View>
             ) : message.draft ? (
+              <View style={{ flex: 1.2, minWidth: 0 }}>
+                <DeskButton
+                  label={layout.compact ? "Approve" : "Approve & send"}
+                  icon="Check"
+                  primary
+                  compact={layout.compact}
+                  fullWidth
+                  theme={theme}
+                  onPress={() =>
+                    onRelay({
+                      action: "approve_wait",
+                      itemId: message.id,
+                      clientName: message.clientName,
+                      clientSlug: message.clientSlug,
+                      title: message.subject,
+                      draft: message.draft?.bodyText ?? null,
+                      account: message.account,
+                      threadId: message.threadId,
+                      draftId: message.draft?.id,
+                      agentId: message.linkedAgentId,
+                      channel: message.channel,
+                      hasDraft: true,
+                    })
+                  }
+                />
+              </View>
+            ) : (
+              <View style={{ flex: 1.15, minWidth: 0 }}>
+                <DeskButton
+                  label={layout.compact ? "Start" : "Start task"}
+                  icon="Sparkles"
+                  primary
+                  compact={layout.compact}
+                  fullWidth
+                  theme={theme}
+                  onPress={() =>
+                    onStartTask({
+                      itemId: message.id,
+                      clientName: message.clientName,
+                      clientSlug: message.clientSlug,
+                      title: message.subject,
+                      note: `Handle incoming ${channelLabel(message.channel)} from ${message.fromName}: ${message.snippet}`,
+                      account: message.account,
+                      threadId: message.threadId,
+                      channel: message.channel,
+                    })
+                  }
+                />
+              </View>
+            )}
+
+            <View style={{ flex: 1, minWidth: 0 }}>
               <DeskButton
-                label="Approve & send..."
-                icon="Check"
-                primary
+                label={message.draft ? "Edit" : "Draft"}
+                icon="Pencil"
+                compact={layout.compact}
+                fullWidth
                 theme={theme}
                 onPress={() =>
                   onRelay({
-                    action: "approve_wait",
+                    action: message.draft ? "edit" : "draft_reply",
                     itemId: message.id,
                     clientName: message.clientName,
                     clientSlug: message.clientSlug,
@@ -566,61 +775,19 @@ export function InboxMessageCard({
                     draftId: message.draft?.id,
                     agentId: message.linkedAgentId,
                     channel: message.channel,
-                    hasDraft: true,
+                    hasDraft: Boolean(message.draft),
                   })
                 }
               />
-            ) : (
-              <DeskButton
-                label="Start task"
-                icon="Sparkles"
-                primary
-                theme={theme}
-                onPress={() =>
-                  onStartTask({
-                    itemId: message.id,
-                    clientName: message.clientName,
-                    clientSlug: message.clientSlug,
-                    title: message.subject,
-                    note: `Handle incoming ${channelLabel(message.channel)} from ${message.fromName}: ${message.snippet}`,
-                    account: message.account,
-                    threadId: message.threadId,
-                    channel: message.channel,
-                  })
-                }
-              />
-            )}
-
-            <DeskButton
-              label={message.draft ? "Edit draft" : "Draft reply"}
-              icon="Pencil"
-              theme={theme}
-              onPress={() =>
-                onRelay({
-                  action: message.draft ? "edit" : "draft_reply",
-                  itemId: message.id,
-                  clientName: message.clientName,
-                  clientSlug: message.clientSlug,
-                  title: message.subject,
-                  draft: message.draft?.bodyText ?? null,
-                  account: message.account,
-                  threadId: message.threadId,
-                  draftId: message.draft?.id,
-                  agentId: message.linkedAgentId,
-                  channel: message.channel,
-                  hasDraft: Boolean(message.draft),
-                })
-              }
-            />
+            </View>
 
             {canArchiveGmail ? (
-              <DeskTooltip
-                text="Archive this Gmail thread and signal Done, Waiting on reply, or Not needed."
-                theme={theme}
-              >
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <DeskButton
-                  label="Archive email"
+                  label="Archive"
                   icon="Archive"
+                  compact={layout.compact}
+                  fullWidth
                   theme={theme}
                   onPress={() =>
                     onArchiveEmail!({
@@ -634,28 +801,82 @@ export function InboxMessageCard({
                     })
                   }
                 />
-              </DeskTooltip>
+              </View>
             ) : (
-              <DeskButton
-                label="Dismiss"
-                icon="X"
-                theme={theme}
-                onPress={() =>
-                  onRelay({
-                    action: "dismiss",
-                    itemId: message.id,
-                    clientName: message.clientName,
-                    clientSlug: message.clientSlug,
-                    title: message.subject,
-                    draft: null,
-                    account: message.account,
-                    threadId: message.threadId,
-                    agentId: message.linkedAgentId,
-                    channel: message.channel,
-                  })
-                }
-              />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <DeskButton
+                  label="Dismiss"
+                  icon="X"
+                  compact={layout.compact}
+                  fullWidth
+                  theme={theme}
+                  onPress={() => {
+                    const target: RelayTarget = {
+                      action: "dismiss",
+                      itemId: message.id,
+                      clientName: message.clientName,
+                      clientSlug: message.clientSlug,
+                      title: message.subject,
+                      draft: null,
+                      account: message.account,
+                      threadId: message.threadId,
+                      agentId: message.linkedAgentId,
+                      channel: message.channel,
+                    };
+                    if (onQuickDismiss) onQuickDismiss(target);
+                    else onRelay(target);
+                  }}
+                />
+              </View>
             )}
+
+            {onVoicePress || canEmbedChat ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={isWorkingLive ? "Steer live chat" : "Voice and live chat"}
+                onPress={() => {
+                  if (onVoicePress) {
+                    onVoicePress();
+                  } else if (
+                    onOpenChatModal &&
+                    message.linkedAgentId &&
+                    (layout.compact ||
+                      prefs.chatPlacement === "modal" ||
+                      chatDocked ||
+                      prefs.chatPlacement === "column")
+                  ) {
+                    onOpenChatModal({
+                      agentId: message.linkedAgentId,
+                      title: message.subject,
+                      clientName: message.clientName,
+                      fallbackStatus: null,
+                    });
+                  } else if (canEmbedChat) {
+                    setChatOpen((v) => !v);
+                  }
+                }}
+                style={({ pressed }) => ({
+                  width: 44,
+                  height: 44,
+                  flexShrink: 0,
+                  borderRadius: 11,
+                  backgroundColor:
+                    isWorkingLive || chatOpen ? theme.colors.accent : theme.colors.surface2,
+                  borderWidth: 1,
+                  borderColor:
+                    isWorkingLive || chatOpen ? theme.colors.accent : theme.colors.border,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: pressed ? 0.8 : 1,
+                })}
+              >
+                <Icon
+                  name="Mic"
+                  size={17}
+                  color={isWorkingLive || chatOpen ? "#FFFFFF" : theme.colors.accent}
+                />
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
 
@@ -669,27 +890,10 @@ export function InboxMessageCard({
               onPress={openLinkedAgent}
             />
           ) : null}
-          {canEmbedChat ? (
-            <DeskButton
-              label={
-                onOpenChatModal &&
-                (layout.compact ||
-                  prefs.chatPlacement === "modal" ||
-                  chatDocked ||
-                  prefs.chatPlacement === "column")
-                  ? isWorkingLive
-                    ? "Steer"
-                    : "Voice & chat"
-                  : chatOpen
-                    ? "Hide live chat"
-                    : isWorkingLive
-                      ? "Steer in live chat"
-                      : "Voice & chat"
-              }
-              icon="Mic"
-              primary={isWorkingLive && !chatOpen && !chatDocked}
-              mini={layout.compact}
-              theme={theme}
+          {!showInlineActionBar && canEmbedChat ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={isWorkingLive ? "Steer live chat" : "Voice and live chat"}
               onPress={() => {
                 if (
                   onOpenChatModal &&
@@ -709,7 +913,25 @@ export function InboxMessageCard({
                   setChatOpen((v) => !v);
                 }
               }}
-            />
+              style={({ pressed }) => ({
+                width: 40,
+                height: 40,
+                borderRadius: 10,
+                backgroundColor:
+                  isWorkingLive || chatOpen ? theme.colors.accent : theme.colors.surface2,
+                borderWidth: isWorkingLive || chatOpen ? 0 : 1,
+                borderColor: theme.colors.border,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.8 : 1,
+              })}
+            >
+              <Icon
+                name="Mic"
+                size={16}
+                color={isWorkingLive || chatOpen ? "#FFFFFF" : theme.colors.accent}
+              />
+            </Pressable>
           ) : null}
           {onOpenClient ? (
             <DeskButton

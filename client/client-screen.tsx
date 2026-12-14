@@ -130,7 +130,66 @@ export function ClientSpaceScreen({
         (!selectedItem.agentId && selectedItem.bucket === "working")),
   );
 
+  async function handleQuickDismiss(target: RelayTarget) {
+    const keys = [
+      target.itemId,
+      target.threadId,
+      target.draftId,
+      target.loopId,
+      target.loopId ? `loop:${target.loopId}` : null,
+      target.trackedKey,
+      target.trackedKey ? `state:${target.trackedKey}` : null,
+      ...(target.relatedIds ?? []),
+    ]
+      .filter((k): k is string => Boolean(k && k.trim()))
+      .map((k) => k.trim().toLowerCase());
+
+    setClearedKeys((prev) => {
+      const next = { ...prev };
+      for (const k of keys) next[k] = true;
+      return next;
+    });
+    setHandedOff((prev) => ({ ...prev, [target.itemId]: "Dismissed" }));
+    try {
+      const res = await relayDecision({
+        action: "dismiss",
+        itemId: target.itemId,
+        clientName: target.clientName,
+        clientSlug: target.clientSlug,
+        title: target.title,
+        reason: "Not needed / already handled.",
+        account: target.account ?? undefined,
+        threadId: target.threadId ?? undefined,
+        draftId: target.draftId ?? undefined,
+        agentId: target.agentId ?? undefined,
+        channel: target.channel ?? undefined,
+        relatedIds: target.relatedIds,
+        loopId: target.loopId ?? undefined,
+        trackedKey: target.trackedKey ?? undefined,
+      });
+      if (!res.ok) {
+        setClearedKeys((prev) => {
+          const next = { ...prev };
+          for (const k of keys) delete next[k];
+          return next;
+        });
+        toast.error(res.error ?? "Could not reach orchestrator agent.");
+        return;
+      }
+      toast.show("Dismissed", { variant: "success" });
+      await refresh();
+    } catch (err) {
+      setClearedKeys((prev) => {
+        const next = { ...prev };
+        for (const k of keys) delete next[k];
+        return next;
+      });
+      toast.error(err instanceof Error ? err.message : "Failed to dismiss.");
+    }
+  }
+
   async function handleRelaySend(payload: RelayPayload) {
+    if (relaying) return;
     setRelaying(true);
     try {
       const res = await relayDecision(payload);
@@ -159,7 +218,16 @@ export function ClientSpaceScreen({
         payload.action === "dismiss"
       ) {
         const nextCleared: Record<string, true> = {};
-        for (const k of [payload.itemId, payload.threadId, payload.draftId]) {
+        for (const k of [
+          payload.itemId,
+          payload.threadId,
+          payload.draftId,
+          payload.loopId,
+          payload.loopId ? `loop:${payload.loopId}` : null,
+          payload.trackedKey,
+          payload.trackedKey ? `state:${payload.trackedKey}` : null,
+          ...(payload.relatedIds ?? []),
+        ]) {
           if (k && k.trim()) nextCleared[k.trim().toLowerCase()] = true;
         }
         setClearedKeys((prev) => ({ ...prev, ...nextCleared }));
@@ -514,6 +582,7 @@ export function ClientSpaceScreen({
                   showInlineDecisionButtons={!isMobile}
                   prefs={prefs}
                   onRelay={setRelayTarget}
+                  onQuickDismiss={handleQuickDismiss}
                   onArchiveEmail={setArchiveEmailTarget}
                   onRetag={setRetagTarget}
                   onWake={handleWake}
@@ -560,6 +629,7 @@ export function ClientSpaceScreen({
                   showInlineDecisionButtons
                   prefs={prefs}
                   onRelay={setRelayTarget}
+                  onQuickDismiss={handleQuickDismiss}
                   onArchiveEmail={setArchiveEmailTarget}
                   onRetag={setRetagTarget}
                   onWake={handleWake}

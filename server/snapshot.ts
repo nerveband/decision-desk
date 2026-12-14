@@ -7,17 +7,21 @@ import {
 } from "@getpaseo/plugin/server";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type {
   DeskSnapshot,
   deskHostSettings,
+  deskParkIdeaRpc,
   deskPwaStatusRpc,
   deskRelayDecisionRpc,
   deskRetagRpc,
   deskSaveCanvasRpc,
   deskSearchRpc,
   deskSnapshotRpc,
+  deskSnoozeRpc,
   deskSyncRpc,
+  deskUndismissRpc,
 } from "../shared/contracts";
 import { buildDeskSnapshot, type RawPaseoAgent, type RawPaseoWorkspace } from "./aggregator";
 import { resolveClientIdentity } from "./clients";
@@ -25,8 +29,13 @@ import { loadRuntimeConfig, type DeskRuntimeConfig } from "./config";
 import {
   loadCanvasState,
   loadClientOverrides,
+  loadDismissedKeys,
+  loadSnoozedKeys,
+  removeDismissedKeys,
   resolveOverridesPath,
   saveClientOverride,
+  saveDismissedKeys,
+  saveSnoozedKeys,
   updateCanvasState,
 } from "./overrides";
 import {
@@ -34,10 +43,12 @@ import {
   parseCampaignRadarJson,
   parseExplicitDecisionsJson,
   parseGmailTriageLogJson,
+  parseInboxFeedExtras,
   parseInboxFeedJson,
   parseOpenLoopsMarkdown,
   parseQueueItemsJson,
   parseRoutesYaml,
+  parseThreadContextJson,
   parseTrackedStateJson,
   type InboxFeedRecord,
   type ParsedBriefRecord,
@@ -273,6 +284,8 @@ export function createDeskHandlers(
         healthFile,
         briefsRes,
         clientOverrides,
+        dismissedKeys,
+        snoozedKeys,
         canvasState,
         live,
       ] = await Promise.all([
@@ -288,6 +301,8 @@ export function createDeskHandlers(
         readTextSafe(config.collectorHealthPath),
         readBriefsSafe(config.briefsPath),
         loadClientOverrides(),
+        loadDismissedKeys(),
+        loadSnoozedKeys(),
         loadCanvasState(),
         paseoClient ? fetchLivePaseo(paseoClient) : Promise.resolve({ agents: [], workspaces: [] }),
       ]);
@@ -300,6 +315,10 @@ export function createDeskHandlers(
         : triageFile.ok
           ? parseGmailTriageLogJson(triageFile.text)
           : [];
+      const threadContext = inboxFile.ok ? parseThreadContextJson(inboxFile.text) : {};
+      const feedExtras = inboxFile.ok
+        ? parseInboxFeedExtras(inboxFile.text)
+        : { lastDecisions: {}, lifecycleStats: null, dailyForecast: null, calendarEvents: [] };
 
       const snapshot = buildDeskSnapshot({
         config,
@@ -307,6 +326,11 @@ export function createDeskHandlers(
         workspaces: live.workspaces,
         openLoops: loopsFile.ok ? parseOpenLoopsMarkdown(loopsFile.text) : [],
         trackedStates: stateFile.ok ? parseTrackedStateJson(stateFile.text) : [],
+        threadContext,
+        lastDecisions: feedExtras.lastDecisions,
+        lifecycleStats: feedExtras.lifecycleStats,
+        dailyForecast: feedExtras.dailyForecast,
+        calendarEvents: feedExtras.calendarEvents,
         routes: routesFile.ok ? parseRoutesYaml(routesFile.text) : [],
         explicitDecisions: decisionsFile.ok ? parseExplicitDecisionsJson(decisionsFile.text) : [],
         inboxMessages: mergedInbox,
@@ -318,6 +342,8 @@ export function createDeskHandlers(
         fileBriefs: briefsRes.briefs,
         collectorWarnings: healthFile.ok ? parseCollectorWarnings(healthFile.text) : [],
         clientOverrides,
+        dismissedKeys,
+        snoozedKeys,
         canvasState,
         sources: {
           configLoaded: config.configLoaded,
@@ -360,6 +386,60 @@ export function createDeskHandlers(
     return buildSnapshotCore(Boolean(input.includeDone), ctx.paseo);
   }
 
+  function collectClearedKeys(input: RpcInput<typeof deskRelayDecisionRpc>): string[] {
+    const keys = new Set<string>();
+    const addWithVariants = (val?: string | null) => {
+      const k = (val ?? "").trim();
+      if (!k) return;
+      keys.add(k);
+      const m = /^(proactive|whatsapp|imessage|slack|gmail|drafts|cal|loop|state):(.+)$/i.exec(k);
+      const bare = m?.[2]?.trim() ?? k;
+      if (bare && bare !== k) keys.add(bare);
+      if (/^[0-9a-f]{12,32}$/i.test(bare)) {
+        const low = bare.toLowerCase();
+        keys.add(low);
+        for (const pref of ["proactive", "whatsapp", "imessage", "slack", "gmail", "drafts", "cal"]) {
+          keys.add(`${pref}:${low}`);
+        }
+      }
+    };
+    addWithVariants(input.itemId);
+    if (input.itemId.startsWith("paseo:")) {
+      addWithVariants(input.agentId);
+    }
+    addWithVariants(input.threadId);
+    addWithVariants(input.draftId);
+    if (input.loopId) {
+      addWithVariants(input.loopId);
+      addWithVariants(`loop:${input.loopId}`);
+    }
+    if (input.trackedKey) {
+      addWithVariants(input.trackedKey);
+      addWithVariants(`state:${input.trackedKey}`);
+    }
+    for (const rel of input.relatedIds ?? []) addWithVariants(rel);
+    return Array.from(keys);
+  }
+
+  async function persistDismissalIfCleared(
+    input: RpcInput<typeof deskRelayDecisionRpc>,
+  ): Promise<void> {
+    const clearsQueue =
+      input.action === "dismiss" ||
+      input.action === "approve_close" ||
+      input.action === "approve_wait" ||
+      input.action === "approve" ||
+      input.action === "archive_email";
+    if (!clearsQueue) return;
+    const keys = collectClearedKeys(input);
+    if (keys.length === 0) return;
+    try {
+      await saveDismissedKeys({ keys, action: input.action, title: input.title });
+    } catch (err) {
+      console.error("[decision-desk] Failed to persist dismissal keys:", err);
+    }
+  }
+
   async function relayDecision(
     input: RpcInput<typeof deskRelayDecisionRpc>,
     ctx: PluginHandlerContext,
@@ -367,7 +447,124 @@ export function createDeskHandlers(
     latestPaseo = ctx.paseo;
     const config = await resolveCurrentConfig(settingsHandle);
     const live = await fetchLivePaseo(ctx.paseo);
-    return relayDecisionToOrchestrator(input, live.agents, config, ctx.paseo);
+    if (input.action === "dismiss") {
+      // Persist local dismissal immediately so tapping Dismiss/Done never fails or bounces back
+      // even if the orchestrator thread is busy or momentarily unreachable.
+      await persistDismissalIfCleared(input);
+      const res = await relayDecisionToOrchestrator(input, live.agents, config, ctx.paseo);
+      if (res.ok) return res;
+      return {
+        ...res,
+        ok: true,
+        orchestratorName: res.orchestratorName ?? "Decision Desk (saved locally)",
+        error: undefined,
+      };
+    }
+    const res = await relayDecisionToOrchestrator(input, live.agents, config, ctx.paseo);
+    if (res.ok) {
+      await persistDismissalIfCleared(input);
+    }
+    return res;
+  }
+
+  async function undismissItems(input: RpcInput<typeof deskUndismissRpc>) {
+    const removed = await removeDismissedKeys(input.keys);
+    return { ok: true, removed };
+  }
+
+  async function snoozeItems(input: RpcInput<typeof deskSnoozeRpc>) {
+    await saveSnoozedKeys({
+      keys: input.keys,
+      untilIso: input.untilIso,
+      title: input.title,
+    });
+    return {
+      ok: true,
+      count: input.keys.length,
+      untilIso: input.untilIso,
+    };
+  }
+
+  async function parkIdea(input: RpcInput<typeof deskParkIdeaRpc>) {
+    const config = await resolveCurrentConfig(settingsHandle);
+    const cleanSummary = input.summary.replace(/\s+/g, " ").replace(/\|/g, "/").trim().slice(0, 220);
+    const cleanOwner =
+      input.owner
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "-")
+        .slice(0, 32) || "wavedepth";
+    const dueDate = input.dueDate.trim();
+    const label = input.windowLabel?.trim() || dueDate;
+    const summaryLine = `[Parked] ${cleanSummary}`;
+
+    const cliCandidates = [
+      path.join(os.homedir(), ".local", "bin", "open-loops"),
+      "open-loops",
+    ];
+    for (const bin of cliCandidates) {
+      try {
+        const res = await execCommand(
+          bin,
+          [
+            "add",
+            "--state",
+            "parked-until",
+            "--owner",
+            cleanOwner,
+            "--due",
+            dueDate,
+            "--source",
+            "manual",
+            summaryLine,
+          ],
+          { timeout: 10_000 },
+        );
+        const match = /OL-\d+/.exec(res.stdout || "");
+        return {
+          ok: true,
+          id: match ? match[0] : null,
+          dueDate,
+          message: `Parked for ${label}. Back to deep work.`,
+        };
+      } catch {
+        // Try next candidate or file fallback
+      }
+    }
+
+    if (config.openLoopsPath) {
+      try {
+        const existing = await fsp.readFile(config.openLoopsPath, "utf8").catch(() => "");
+        let maxNum = 0;
+        for (const m of existing.matchAll(/\|\s*OL-(\d+)\s*\|/g)) {
+          const n = Number(m[1]);
+          if (Number.isFinite(n) && n > maxNum) maxNum = n;
+        }
+        const nextId = `OL-${String(maxNum + 1).padStart(4, "0")}`;
+        const row = `| ${nextId} | parked-until | ${cleanOwner} | ${dueDate} | - | manual | ${summaryLine} |\n`;
+        await fsp.appendFile(config.openLoopsPath, row, "utf8");
+        return {
+          ok: true,
+          id: nextId,
+          dueDate,
+          message: `Parked for ${label}. Back to deep work.`,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          id: null,
+          dueDate,
+          message: err instanceof Error ? err.message : "Could not write parked item.",
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      id: null,
+      dueDate,
+      message: "Open loops ledger is not configured on this host.",
+    };
   }
 
   async function retagClient(
@@ -684,12 +881,17 @@ export function createDeskHandlers(
       }
       const config = await resolveCurrentConfig(settingsHandle);
       const live = await fetchLivePaseo(latestPaseo);
-      return relayDecisionToOrchestrator(
-        rawInput as unknown as RpcInput<typeof deskRelayDecisionRpc>,
+      const typedInput = rawInput as unknown as RpcInput<typeof deskRelayDecisionRpc>;
+      const res = await relayDecisionToOrchestrator(
+        typedInput,
         live.agents,
         config,
         latestPaseo,
       );
+      if (res.ok) {
+        await persistDismissalIfCleared(typedInput);
+      }
+      return res;
     },
     syncNow: (force) => syncNow({ force }),
   });
@@ -739,6 +941,9 @@ export function createDeskHandlers(
   return {
     getSnapshot,
     relayDecision,
+    undismissItems,
+    snoozeItems,
+    parkIdea,
     retagClient,
     saveCanvas,
     syncNow,

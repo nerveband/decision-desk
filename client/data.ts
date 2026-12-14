@@ -10,11 +10,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import {
   deskDeviceSettings,
+  deskParkIdeaRpc,
   deskRelayDecisionRpc,
   deskRetagRpc,
   deskSaveCanvasRpc,
   deskSnapshotRpc,
+  deskSnoozeRpc,
   deskSyncRpc,
+  deskUndismissRpc,
   deskWatchSub,
   type ArchiveDisposition,
   type CanvasNote,
@@ -50,6 +53,20 @@ export const DEFAULT_DEVICE_PREFS: DeskDeviceSettingsValues = {
   defaultChatMode: "closed",
   hideFyiInbox: true,
   showDoneLoops: false,
+  showBriefUpFront: true,
+  lastSelectedBySection: {},
+  lastExpandedBySection: {},
+  lastSelectedInboxId: null,
+  lastDeckSkippedBySection: {},
+  lastClientFilter: "all",
+  lastCalendarGroupMode: "due",
+  lastBriefExpanded: true,
+  lastBriefDetailsOpen: false,
+  lastOldExpanded: false,
+  lastMediumListOpen: false,
+  lastShowAllRows: false,
+  lastMovingQuietlyExpanded: false,
+  lastCollapsedBursts: {},
 };
 
 export function useDeskPreferences(): DeskDeviceSettingsValues {
@@ -198,17 +215,45 @@ export interface RelayPayload {
   channel?: string;
   modelHint?: string;
   disposition?: ArchiveDisposition;
+  relatedIds?: string[];
+  loopId?: string;
+  trackedKey?: string;
 }
 
 export function useDeskActions() {
   const paseo = usePaseo();
   const relayRpc = useRpc(deskRelayDecisionRpc);
+  const undismissRpc = useRpc(deskUndismissRpc);
   const retagRpc = useRpc(deskRetagRpc);
   const canvasRpc = useRpc(deskSaveCanvasRpc);
   const syncRpc = useRpc(deskSyncRpc);
+  const snoozeRpc = useRpc(deskSnoozeRpc);
+  const parkIdeaRpc = useRpc(deskParkIdeaRpc);
 
   async function relayDecision(input: RelayPayload) {
     return relayRpc(input);
+  }
+
+  async function undismissItems(keys: string[]) {
+    return undismissRpc({ keys });
+  }
+
+  async function snoozeItems(input: { keys: string[]; untilIso: string | null; title?: string }) {
+    return snoozeRpc(input);
+  }
+
+  async function parkIdea(input: {
+    summary: string;
+    owner?: string;
+    dueDate: string;
+    windowLabel?: string;
+  }) {
+    return parkIdeaRpc({
+      summary: input.summary,
+      owner: input.owner ?? "wavedepth",
+      dueDate: input.dueDate,
+      windowLabel: input.windowLabel,
+    });
   }
 
   async function retagClient(input: {
@@ -265,7 +310,17 @@ export function useDeskActions() {
     await paseo.agents.ref(item.agentId).archive();
   }
 
-  return { relayDecision, retagClient, saveCanvasLayout, syncFeeds, wakeAgent, archiveAgentConfirmed };
+  return {
+    relayDecision,
+    undismissItems,
+    snoozeItems,
+    parkIdea,
+    retagClient,
+    saveCanvasLayout,
+    syncFeeds,
+    wakeAgent,
+    archiveAgentConfirmed,
+  };
 }
 
 export function formatRelativeAge(iso: string | null): string {

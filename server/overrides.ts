@@ -9,6 +9,19 @@ export interface ClientOverrideEntry {
   updatedAt: string;
 }
 
+export interface DismissedEntry {
+  action: string;
+  at: string;
+  title?: string;
+  keys: string[];
+}
+
+export interface SnoozedEntry {
+  untilIso: string;
+  at: string;
+  title?: string;
+}
+
 export interface CanvasPoint {
   x: number;
   y: number;
@@ -40,6 +53,8 @@ export interface CanvasStateData {
 
 export interface DeskOverridesFile {
   clients: Record<string, ClientOverrideEntry>;
+  dismissed?: Record<string, DismissedEntry>;
+  snoozed?: Record<string, SnoozedEntry>;
   canvasPositions?: Record<string, CanvasPoint>;
   canvasNotes?: CanvasNote[];
   canvasActiveLayoutId?: string | null;
@@ -73,6 +88,14 @@ async function readOverridesFile(): Promise<DeskOverridesFile> {
         parsed && typeof parsed.clients === "object" && parsed.clients !== null
           ? parsed.clients
           : {},
+      dismissed:
+        parsed && typeof parsed.dismissed === "object" && parsed.dismissed !== null
+          ? parsed.dismissed
+          : {},
+      snoozed:
+        parsed && typeof parsed.snoozed === "object" && parsed.snoozed !== null
+          ? parsed.snoozed
+          : {},
       canvasPositions:
         parsed && typeof parsed.canvasPositions === "object" && parsed.canvasPositions !== null
           ? parsed.canvasPositions
@@ -93,6 +116,8 @@ async function readOverridesFile(): Promise<DeskOverridesFile> {
   } catch {
     return {
       clients: {},
+      dismissed: {},
+      snoozed: {},
       canvasPositions: {},
       canvasNotes: [],
       canvasActiveLayoutId: null,
@@ -151,6 +176,125 @@ function toCanvasState(file: DeskOverridesFile, rejectedStale = false): CanvasSt
 export async function loadClientOverrides(): Promise<Record<string, ClientOverrideEntry>> {
   const file = await readOverridesFile();
   return file.clients;
+}
+
+export async function loadDismissedKeys(): Promise<Record<string, DismissedEntry>> {
+  const file = await readOverridesFile();
+  return file.dismissed ?? {};
+}
+
+export async function loadSnoozedKeys(): Promise<Record<string, SnoozedEntry>> {
+  const file = await readOverridesFile();
+  const now = Date.now();
+  const active: Record<string, SnoozedEntry> = {};
+  for (const [k, v] of Object.entries(file.snoozed ?? {})) {
+    if (!v || !v.untilIso) continue;
+    const ms = Date.parse(v.untilIso);
+    if (Number.isFinite(ms) && ms > now) {
+      active[k] = v;
+    }
+  }
+  return active;
+}
+
+export async function saveSnoozedKeys(input: {
+  keys: readonly string[];
+  untilIso: string | null;
+  title?: string;
+}): Promise<Record<string, SnoozedEntry>> {
+  return withOverridesLock(async () => {
+    const file = await readOverridesFile();
+    const snoozed = { ...(file.snoozed ?? {}) };
+    const now = Date.now();
+    // Prune expired snoozes
+    for (const [k, v] of Object.entries(snoozed)) {
+      const ms = v?.untilIso ? Date.parse(v.untilIso) : 0;
+      if (!Number.isFinite(ms) || ms <= now) delete snoozed[k];
+    }
+    const cleanKeys = input.keys.map((k) => k.trim().toLowerCase()).filter(Boolean);
+    if (!input.untilIso) {
+      for (const k of cleanKeys) delete snoozed[k];
+    } else {
+      const entry: SnoozedEntry = {
+        untilIso: input.untilIso,
+        at: new Date().toISOString(),
+        ...(input.title ? { title: input.title.slice(0, 120) } : {}),
+      };
+      for (const k of cleanKeys) snoozed[k] = entry;
+    }
+    file.snoozed = snoozed;
+    await writeOverridesFile(file);
+    return snoozed;
+  });
+}
+
+export async function saveDismissedKeys(input: {
+  keys: readonly string[];
+  action: string;
+  title?: string;
+}): Promise<Record<string, DismissedEntry>> {
+  return withOverridesLock(async () => {
+    const file = await readOverridesFile();
+    const now = new Date().toISOString();
+    const cutoffMs = Date.now() - 90 * 86_400_000;
+    const next: Record<string, DismissedEntry> = {};
+    for (const [k, v] of Object.entries(file.dismissed ?? {})) {
+      const ms = Date.parse(v?.at ?? "");
+      if (!Number.isFinite(ms) || ms >= cutoffMs) {
+        next[k] = v;
+      }
+    }
+    const cleanKeys = Array.from(
+      new Set(
+        input.keys
+          .map((k) => k.trim().toLowerCase())
+          .filter((k) => k.length > 0),
+      ),
+    );
+    if (cleanKeys.length > 0) {
+      const entry: DismissedEntry = {
+        action: input.action,
+        at: now,
+        ...(input.title?.trim() ? { title: input.title.trim().slice(0, 140) } : {}),
+        keys: cleanKeys,
+      };
+      for (const k of cleanKeys) {
+        next[k] = entry;
+      }
+    }
+    file.dismissed = next;
+    await writeOverridesFile(file);
+    return next;
+  });
+}
+
+export async function removeDismissedKeys(keys: readonly string[]): Promise<number> {
+  return withOverridesLock(async () => {
+    const file = await readOverridesFile();
+    const dismissed = { ...(file.dismissed ?? {}) };
+    const toRemove = new Set<string>();
+    for (const raw of keys) {
+      const k = raw.trim().toLowerCase();
+      if (!k) continue;
+      toRemove.add(k);
+      const entry = dismissed[k];
+      if (entry?.keys) {
+        for (const sibling of entry.keys) toRemove.add(sibling.toLowerCase());
+      }
+    }
+    let removed = 0;
+    for (const k of toRemove) {
+      if (k in dismissed) {
+        delete dismissed[k];
+        removed += 1;
+      }
+    }
+    if (removed > 0) {
+      file.dismissed = dismissed;
+      await writeOverridesFile(file);
+    }
+    return removed;
+  });
 }
 
 export async function loadCanvasState(): Promise<CanvasStateData> {

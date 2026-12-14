@@ -1209,7 +1209,15 @@ export function ItemActionMenuModal({
       ? target.item.draftChannel ?? target.item.trackedChannel
       : target.message.channel,
     hasDraft,
+    relatedIds: isItem ? target.item.dedupeKeys : undefined,
+    loopId: isItem ? target.item.loopId : null,
+    trackedKey: isItem ? target.item.trackedKey : null,
   });
+
+  const closeThen = (fn: () => void) => {
+    onClose();
+    setTimeout(fn, 60);
+  };
 
   type MenuRow = {
     id: string;
@@ -1229,8 +1237,7 @@ export function ItemActionMenuModal({
       label: isWorking ? "Steer in live chat modal" : "Open live chat modal",
       icon: "MessageSquare",
       onPress: () => {
-        onClose();
-        onOpenChatModal({ agentId, title, clientName, fallbackStatus });
+        closeThen(() => onOpenChatModal({ agentId, title, clientName, fallbackStatus }));
       },
     });
   }
@@ -1246,8 +1253,7 @@ export function ItemActionMenuModal({
       icon: isWorking ? "Loader" : "Check",
       disabled: isWorking,
       onPress: () => {
-        onClose();
-        onApprove(makeRelay(hasDraft ? "approve_wait" : "approve"));
+        closeThen(() => onApprove(makeRelay(hasDraft ? "approve_wait" : "approve")));
       },
     });
   } else {
@@ -1256,17 +1262,18 @@ export function ItemActionMenuModal({
       label: "Start task in Paseo...",
       icon: "Sparkles",
       onPress: () => {
-        onClose();
-        onStartTask({
-          itemId: target.message.id,
-          clientName,
-          clientSlug,
-          title,
-          note: `Handle incoming ${target.message.channel} from ${target.message.fromName}: ${target.message.snippet}`,
-          account,
-          threadId,
-          channel: target.message.channel,
-        });
+        closeThen(() =>
+          onStartTask({
+            itemId: target.message.id,
+            clientName,
+            clientSlug,
+            title,
+            note: `Handle incoming ${target.message.channel} from ${target.message.fromName}: ${target.message.snippet}`,
+            account,
+            threadId,
+            channel: target.message.channel,
+          }),
+        );
       },
     });
   }
@@ -1276,8 +1283,7 @@ export function ItemActionMenuModal({
     label: hasDraft ? "Edit draft / instructions..." : isItem ? "Edit / queue note..." : "Draft reply...",
     icon: "Pencil",
     onPress: () => {
-      onClose();
-      onEdit(makeRelay(hasDraft || isItem ? "edit" : "draft_reply"));
+      closeThen(() => onEdit(makeRelay(hasDraft || isItem ? "edit" : "draft_reply")));
     },
   });
 
@@ -1288,16 +1294,17 @@ export function ItemActionMenuModal({
       hint: "Choose Track reply (Waiting), Close (Done), or Dismiss",
       icon: "Archive",
       onPress: () => {
-        onClose();
-        onArchiveEmail({
-          itemId: isItem ? target.item.id : target.message.id,
-          clientName,
-          clientSlug,
-          title,
-          account,
-          threadId,
-          agentId,
-        });
+        closeThen(() =>
+          onArchiveEmail({
+            itemId: isItem ? target.item.id : target.message.id,
+            clientName,
+            clientSlug,
+            title,
+            account,
+            threadId,
+            agentId,
+          }),
+        );
       },
     });
   }
@@ -1307,15 +1314,16 @@ export function ItemActionMenuModal({
     label: `Change client tag (${clientName})`,
     icon: "Tag",
     onPress: () => {
-      onClose();
-      onRetag({
-        itemId: isItem ? target.item.id : target.message.id,
-        title,
-        currentSlug: clientSlug,
-        currentName: clientName,
-        agentId,
-        threadId,
-      });
+      closeThen(() =>
+        onRetag({
+          itemId: isItem ? target.item.id : target.message.id,
+          title,
+          currentSlug: clientSlug,
+          currentName: clientName,
+          agentId,
+          threadId,
+        }),
+      );
     },
   });
 
@@ -1379,20 +1387,18 @@ export function ItemActionMenuModal({
       icon: "ArchiveX",
       danger: true,
       onPress: () => {
-        onClose();
-        onArchiveAgent(target.item);
+        closeThen(() => onArchiveAgent(target.item));
       },
     });
   }
 
   rows.push({
     id: "dismiss",
-    label: "Dismiss from queue...",
+    label: "Dismiss from queue",
     icon: "X",
     danger: true,
     onPress: () => {
-      onClose();
-      onDismiss(makeRelay("dismiss"));
+      closeThen(() => onDismiss(makeRelay("dismiss")));
     },
   });
 
@@ -1486,6 +1492,7 @@ export function DetailFocusModal({
   waking,
   onClose,
   onRelay,
+  onQuickDismiss,
   onArchiveEmail,
   onRetag,
   onOpenClient,
@@ -1504,6 +1511,7 @@ export function DetailFocusModal({
   waking: boolean;
   onClose: () => void;
   onRelay: (relay: RelayTarget) => void;
+  onQuickDismiss?: (relay: RelayTarget) => void;
   onArchiveEmail: (arch: ArchiveEmailTarget) => void;
   onRetag: (retag: RetagTarget) => void;
   onOpenClient: (slug: string) => void;
@@ -1512,6 +1520,10 @@ export function DetailFocusModal({
   onRequestArchive: (item: DeskItem) => void;
   onOpenChatModal: (chat: ChatModalTarget) => void;
 }) {
+  const closeThen = (fn: () => void) => {
+    onClose();
+    setTimeout(fn, 60);
+  };
   return (
     <Modal
       open={Boolean(target)}
@@ -1539,16 +1551,21 @@ export function DetailFocusModal({
             showInlineDecisionButtons
             prefs={prefs}
             onRelay={(r) => {
-              onClose();
-              onRelay(r);
+              closeThen(() => onRelay(r));
             }}
+            onQuickDismiss={
+              onQuickDismiss
+                ? (r) => {
+                    onClose();
+                    onQuickDismiss(r);
+                  }
+                : undefined
+            }
             onArchiveEmail={(a) => {
-              onClose();
-              onArchiveEmail(a);
+              closeThen(() => onArchiveEmail(a));
             }}
             onRetag={(r) => {
-              onClose();
-              onRetag(r);
+              closeThen(() => onRetag(r));
             }}
             onOpenClient={(slug) => {
               onClose();
@@ -1556,12 +1573,10 @@ export function DetailFocusModal({
             }}
             onWake={onWake}
             onRequestArchive={(it) => {
-              onClose();
-              onRequestArchive(it);
+              closeThen(() => onRequestArchive(it));
             }}
             onOpenChatModal={(chat) => {
-              onClose();
-              onOpenChatModal(chat);
+              closeThen(() => onOpenChatModal(chat));
             }}
             waking={waking}
           />
@@ -1576,28 +1591,23 @@ export function DetailFocusModal({
             showInlineActionBar
             prefs={prefs}
             onStartTask={(s) => {
-              onClose();
-              onStartTask(s);
+              closeThen(() => onStartTask(s));
             }}
             onRelay={(r) => {
-              onClose();
-              onRelay(r);
+              closeThen(() => onRelay(r));
             }}
             onArchiveEmail={(a) => {
-              onClose();
-              onArchiveEmail(a);
+              closeThen(() => onArchiveEmail(a));
             }}
             onRetag={(r) => {
-              onClose();
-              onRetag(r);
+              closeThen(() => onRetag(r));
             }}
             onOpenClient={(slug) => {
               onClose();
               onOpenClient(slug);
             }}
             onOpenChatModal={(chat) => {
-              onClose();
-              onOpenChatModal(chat);
+              closeThen(() => onOpenChatModal(chat));
             }}
           />
         ) : null}

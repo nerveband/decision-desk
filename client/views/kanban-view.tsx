@@ -437,11 +437,7 @@ export function KanbanBoardView({
       >
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 4 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            {col.id === "working" && col.count > 0 ? (
-              <WorkingPulseIndicator color={col.color} size={14} />
-            ) : (
-              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: col.color }} />
-            )}
+            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: col.color }} />
             <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
               {col.title}
             </Text>
@@ -594,7 +590,7 @@ export function KanbanBoardView({
                 onWake={onWake}
                 onDragStateChange={onDragStateChange}
                 onDragMove={(dx, isWorkingLive) => {
-                  if (dx > 60) setDragHint("Release to archive / transition ->");
+                  if (dx > 60) setDragHint("Release to move or archive");
                   else if (dx < -60) {
                     setDragHint(
                       isWorkingLive ? "<- Release to steer running agent" : "<- Release to approve",

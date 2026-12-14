@@ -71,6 +71,9 @@ export type ThreadFooterIntent =
 
 export function hasExplicitDecision(item: DeskItem | null | undefined): boolean {
   if (!item) return false;
+  if (item.draftChannel === "proposed-task" || /^dec:(finding|wip)-/i.test(item.id)) {
+    return true;
+  }
   const fromDecisionSource =
     item.origins.includes("decisions") || item.origins.includes("proactive");
   if (fromDecisionSource && Boolean(item.question?.trim())) return true;

@@ -1,4 +1,11 @@
-import type { InboxAttachment, InboxBucket, InboxChannel, InboxDraft } from "../shared/contracts";
+import type {
+  InboxAttachment,
+  InboxBucket,
+  InboxChannel,
+  InboxDraft,
+  PreviewLink,
+  QuickOption,
+} from "../shared/contracts";
 import { extractPreviewUrls, sanitizeEmailHtml } from "./html-sanitize";
 
 export interface RouteEntry {
@@ -19,15 +26,38 @@ export interface OpenLoopRecord {
 export interface TrackedStateRecord {
   key: string;
   channel: "gmail" | "wa";
+  account: string | null;
   threadId: string;
   state: string;
   sinceIso: string | null;
+}
+
+export interface ThreadContextRecord {
+  key: string;
+  channel: "gmail" | "wa";
+  who: string | null;
+  address: string | null;
+  subject: string | null;
+  receivedAt: string | null;
+  ask: string | null;
+  bodyText?: string | null;
+  originLabel?: string | null;
+  sourceUrl?: string | null;
+  automated: boolean;
+  lastFromMe: boolean;
+  client: string | null;
+  agentId: string | null;
+  agentTitle: string | null;
+  agentArchived: boolean;
 }
 
 export interface ExplicitDecisionRecord {
   id: string;
   client: string | null;
   title: string;
+  who?: string | null;
+  ask?: string | null;
+  action?: string | null;
   refresher: string;
   question: string;
   draft: string | null;
@@ -54,7 +84,11 @@ export interface InboxFeedRecord {
   client: string | null;
   fromName: string;
   fromAddress: string | null;
+  originLabel?: string | null;
+  sourceUrl?: string | null;
   subject: string;
+  ask?: string | null;
+  action?: string | null;
   snippet: string;
   bodyText: string;
   bodyHtml: string | null;
@@ -66,7 +100,42 @@ export interface InboxFeedRecord {
   linkedAgentId: string | null;
   draft: InboxDraft | null;
   previewUrls: string[];
+  previewLinks?: PreviewLink[];
+  diffSummary?: string | null;
+  confidence?: number | null;
+  quickOptions?: QuickOption[];
   attachments: InboxAttachment[];
+}
+
+export interface ClientLastDecisionRecord {
+  id: string;
+  date: string | null;
+  summary: string;
+}
+
+export interface LifecycleStatsRecord {
+  globalDays: Record<string, number>;
+  byClientDays: Record<string, number>;
+}
+
+export interface CalendarEventRecord {
+  id: string;
+  summary: string;
+  startIso: string;
+  endIso: string | null;
+  allDay: boolean;
+  account: string | null;
+  attendeesCount: number;
+}
+
+export interface DailyForecastRecord {
+  generatedAt: string;
+  condition: string;
+  mood: "clear" | "partly" | "busy" | "storm";
+  headline: string;
+  narrative: string;
+  horizons: Array<{ label: string; outlook: string; tone: "clear" | "warn" | "alert" }>;
+  bullets: string[];
 }
 
 export interface ProactiveQueueRecord {
@@ -74,7 +143,15 @@ export interface ProactiveQueueRecord {
   owner: string | null;
   who: string | null;
   kind: string;
+  title?: string | null;
   summary: string;
+  ask?: string | null;
+  action?: string | null;
+  original?: string | null;
+  chatRef?: string | null;
+  originLabel?: string | null;
+  sourceUrl?: string | null;
+  receivedAt?: string | null;
   urgency: "high" | "normal" | "low";
   dueIso: string | null;
   proposedCalTime: string | null;
@@ -110,6 +187,20 @@ export function cleanMessageText(raw: string): string {
     .replace(/\u2014/g, ", ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+const LOOP_SUMMARY_RE = /^([^:]{2,90}): (.+?)\.? Action: (.+?)\.?$/;
+
+export function parseLoopSummary(
+  summary: string,
+): { who: string; ask: string; action: string } | null {
+  const m = summary.trim().match(LOOP_SUMMARY_RE);
+  if (!m) return null;
+  return {
+    who: m[1].trim(),
+    ask: m[2].trim(),
+    action: m[3].trim(),
+  };
 }
 
 function normalizeUrgency(value: unknown): "high" | "normal" | "low" {
@@ -201,11 +292,13 @@ export function parseTrackedStateJson(rawText: string): TrackedStateRecord[] {
     if (!state) continue;
 
     let channel: "gmail" | "wa";
+    let account: string | null = null;
     let threadId = "";
     if (key.startsWith("gmail:")) {
       channel = "gmail";
       const parts = key.split(":");
-      threadId = parts[parts.length - 1] ?? "";
+      account = parts.length >= 3 && parts[1].trim() ? parts[1].trim() : null;
+      threadId = parts.length >= 3 ? parts.slice(2).join(":") : (parts[parts.length - 1] ?? "");
     } else if (key.startsWith("wa:")) {
       channel = "wa";
       threadId = key.slice(3);
@@ -220,7 +313,7 @@ export function parseTrackedStateJson(rawText: string): TrackedStateRecord[] {
       sinceIso = new Date(ms).toISOString();
     }
 
-    records.push({ key, channel, threadId, state, sinceIso });
+    records.push({ key, channel, account, threadId, state, sinceIso });
   }
   return records;
 }
@@ -287,6 +380,10 @@ export function parseExplicitDecisionsJson(rawText: string): ExplicitDecisionRec
       id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : `dec-${i + 1}`,
       client: typeof item.client === "string" ? item.client.trim() : null,
       title: title || question,
+      who: typeof item.who === "string" && item.who.trim() ? cleanMessageText(item.who) : null,
+      ask: typeof item.ask === "string" && item.ask.trim() ? cleanMessageText(item.ask) : null,
+      action:
+        typeof item.action === "string" && item.action.trim() ? cleanMessageText(item.action) : null,
       refresher: refresher || title,
       question: question || "Ready to proceed?",
       draft,
@@ -354,11 +451,22 @@ export function parseInboxFeedJson(rawText: string): InboxFeedRecord[] {
     for (const a of rawAttachments) {
       if (!a || typeof a !== "object") continue;
       const rec = a as Record<string, unknown>;
-      if (typeof rec.name !== "string" || !rec.name.trim()) continue;
+      const rawName =
+        typeof rec.name === "string" && rec.name.trim()
+          ? rec.name.trim()
+          : typeof rec.filename === "string" && rec.filename.trim()
+            ? rec.filename.trim()
+            : "";
+      if (!rawName) continue;
       attachments.push({
-        name: rec.name.trim(),
+        name: rawName,
         mimeType: typeof rec.mimeType === "string" ? rec.mimeType : null,
-        sizeBytes: typeof rec.sizeBytes === "number" ? rec.sizeBytes : null,
+        sizeBytes:
+          typeof rec.sizeBytes === "number"
+            ? rec.sizeBytes
+            : typeof rec.size === "number"
+              ? rec.size
+              : null,
       });
     }
 
@@ -371,6 +479,46 @@ export function parseInboxFeedJson(rawText: string): InboxFeedRecord[] {
         ...extractPreviewUrls(`${bodyText} ${draft?.bodyText ?? ""}`),
       ]),
     ).slice(0, 6);
+
+    const previewLinks: PreviewLink[] = Array.isArray(row.previewLinks)
+      ? row.previewLinks
+          .filter((l): l is Record<string, unknown> => Boolean(l && typeof l === "object"))
+          .map((l): PreviewLink | null => {
+            const url = typeof l.url === "string" ? l.url.trim() : "";
+            const domain = typeof l.domain === "string" ? l.domain.trim() : "";
+            const label = typeof l.label === "string" ? l.label.trim() : domain || url;
+            const rawKind = typeof l.kind === "string" ? l.kind : "web";
+            const kind = (
+              ["preview", "figma", "doc", "design", "image", "pdf", "meeting", "web"].includes(
+                rawKind,
+              )
+                ? rawKind
+                : "web"
+            ) as PreviewLink["kind"];
+            if (!url) return null;
+            return {
+              url,
+              domain: domain || url,
+              label,
+              kind,
+              thumbUrl: typeof l.thumbUrl === "string" && l.thumbUrl.trim() ? l.thumbUrl.trim() : null,
+            };
+          })
+          .filter((x): x is PreviewLink => x !== null)
+      : classifyPreviewUrls(previewUrls);
+
+    const quickOptions: QuickOption[] = Array.isArray(row.quickOptions)
+      ? row.quickOptions
+          .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === "object"))
+          .map((o): QuickOption | null => {
+            const label = typeof o.label === "string" ? cleanMessageText(o.label) : "";
+            const instruction =
+              typeof o.instruction === "string" ? cleanMessageText(o.instruction) : "";
+            return label && instruction ? { label, instruction } : null;
+          })
+          .filter((x): x is QuickOption => x !== null)
+          .slice(0, 3)
+      : [];
 
     const fallbackFrom = parseFromDisplay(typeof row.from === "string" ? row.from : "");
     out.push({
@@ -387,7 +535,16 @@ export function parseInboxFeedJson(rawText: string): InboxFeedRecord[] {
         typeof row.fromAddress === "string" && row.fromAddress.trim()
           ? row.fromAddress.trim()
           : fallbackFrom.address,
+      originLabel:
+        typeof row.originLabel === "string" && row.originLabel.trim()
+          ? cleanMessageText(row.originLabel)
+          : null,
+      sourceUrl:
+        typeof row.sourceUrl === "string" && row.sourceUrl.trim() ? row.sourceUrl.trim() : null,
       subject: subject || "(No subject)",
+      ask: typeof row.ask === "string" && row.ask.trim() ? cleanMessageText(row.ask) : null,
+      action:
+        typeof row.action === "string" && row.action.trim() ? cleanMessageText(row.action) : null,
       snippet: snippet || bodyText.slice(0, 180),
       bodyText,
       bodyHtml: sanitizeEmailHtml(typeof row.bodyHtml === "string" ? row.bodyHtml : null),
@@ -402,8 +559,266 @@ export function parseInboxFeedJson(rawText: string): InboxFeedRecord[] {
           : null,
       draft,
       previewUrls,
+      previewLinks,
+      diffSummary:
+        typeof row.diffSummary === "string" && row.diffSummary.trim()
+          ? cleanMessageText(row.diffSummary)
+          : null,
+      confidence: typeof row.confidence === "number" ? row.confidence : null,
+      quickOptions,
       attachments,
     });
+  }
+  return out;
+}
+
+const NOISY_LINK_RE =
+  /(unsubscribe|optout|click\.|track\.|mailchi\.mp|list-manage|doubleclick|facebook\.com\/tr|w3\.org\/2000)/i;
+
+export function classifyPreviewUrls(urls: readonly string[], limit = 4): PreviewLink[] {
+  const out: PreviewLink[] = [];
+  const seen = new Set<string>();
+  for (const raw of urls) {
+    const u = (raw ?? "").trim().replace(/[.,;)>\]}]+$/, "");
+    if (!u || seen.has(u) || NOISY_LINK_RE.test(u)) continue;
+    let host = "";
+    let pathname = "";
+    try {
+      const parsed = new URL(u);
+      host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+      pathname = parsed.pathname.replace(/^\/+|\/+$/g, "");
+    } catch {
+      continue;
+    }
+    if (!host) continue;
+    seen.add(u);
+    const lowPath = pathname.toLowerCase();
+    let kind: PreviewLink["kind"] = "web";
+    let label = host;
+    let thumbUrl: string | null = null;
+    if (
+      host.includes("share.wavedepth.com") ||
+      host.endsWith(".here.now") ||
+      host.includes("share.datstraanalytics.com")
+    ) {
+      kind = "preview";
+      const slug = pathname.split("/")[0] || host.split(".")[0] || "preview";
+      label = `Preview: ${slug.replace(/-/g, " ").slice(0, 32)}`;
+    } else if (host.includes("figma.com")) {
+      kind = "figma";
+      const parts = pathname.split("/").filter((x) => x && !["file", "design", "proto", "board"].includes(x));
+      label = parts.length > 0 ? `Figma: ${parts[parts.length - 1].replace(/-/g, " ").slice(0, 30)}` : "Figma file";
+    } else if (host.includes("docs.google.com") || host.includes("drive.google.com")) {
+      kind = "doc";
+      const sub = lowPath.includes("/presentation/")
+        ? "Slides"
+        : lowPath.includes("/spreadsheets/")
+          ? "Sheet"
+          : lowPath.includes("/document/")
+            ? "Doc"
+            : "Drive";
+      label = `Google ${sub}`;
+    } else if (host.includes("canva.com")) {
+      kind = "design";
+      label = "Canva design";
+    } else if (/\.(png|jpe?g|webp|gif)$/i.test(lowPath)) {
+      kind = "image";
+      label = pathname.split("/").pop()?.slice(0, 32) || "Image";
+      thumbUrl = u;
+    } else if (/\.pdf$/i.test(lowPath)) {
+      kind = "pdf";
+      label = pathname.split("/").pop()?.slice(0, 32) || "PDF document";
+    } else if (
+      host.includes("zoom.us") ||
+      host.includes("meet.google.com") ||
+      host.includes("calendly.com") ||
+      host.includes("cal.com")
+    ) {
+      kind = "meeting";
+      label = host.includes("zoom") || host.includes("meet.google") ? "Meeting link" : "Booking link";
+    } else {
+      const tail = pathname.split("/").pop()?.replace(/[-_]/g, " ").slice(0, 26) ?? "";
+      label = tail.length > 2 ? `${host} / ${tail}` : host;
+    }
+    out.push({ url: u, domain: host, label, kind, thumbUrl });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+export function parseInboxFeedExtras(rawText: string): {
+  lastDecisions: Record<string, ClientLastDecisionRecord[]>;
+  lifecycleStats: LifecycleStatsRecord | null;
+  dailyForecast: DailyForecastRecord | null;
+  calendarEvents: CalendarEventRecord[];
+} {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { lastDecisions: {}, lifecycleStats: null, dailyForecast: null, calendarEvents: [] };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { lastDecisions: {}, lifecycleStats: null, dailyForecast: null, calendarEvents: [] };
+  }
+  const obj = parsed as Record<string, unknown>;
+  const lastDecisions: Record<string, ClientLastDecisionRecord[]> = {};
+  if (obj.lastDecisions && typeof obj.lastDecisions === "object" && !Array.isArray(obj.lastDecisions)) {
+    for (const [slug, rows] of Object.entries(obj.lastDecisions as Record<string, unknown>)) {
+      if (!Array.isArray(rows)) continue;
+      const cleanRows: ClientLastDecisionRecord[] = [];
+      for (const r of rows) {
+        if (!r || typeof r !== "object") continue;
+        const rec = r as Record<string, unknown>;
+        const summary = typeof rec.summary === "string" ? cleanMessageText(rec.summary) : "";
+        if (!summary) continue;
+        cleanRows.push({
+          id: typeof rec.id === "string" ? rec.id : "",
+          date: typeof rec.date === "string" ? rec.date : null,
+          summary,
+        });
+      }
+      if (cleanRows.length > 0) lastDecisions[slug.toLowerCase()] = cleanRows;
+    }
+  }
+  let lifecycleStats: LifecycleStatsRecord | null = null;
+  if (obj.lifecycleStats && typeof obj.lifecycleStats === "object") {
+    const ls = obj.lifecycleStats as Record<string, unknown>;
+    const globalDays: Record<string, number> = {};
+    const byClientDays: Record<string, number> = {};
+    if (ls.globalDays && typeof ls.globalDays === "object") {
+      for (const [k, v] of Object.entries(ls.globalDays as Record<string, unknown>)) {
+        if (typeof v === "number" && Number.isFinite(v)) globalDays[k] = v;
+      }
+    }
+    if (ls.byClientDays && typeof ls.byClientDays === "object") {
+      for (const [k, v] of Object.entries(ls.byClientDays as Record<string, unknown>)) {
+        if (typeof v === "number" && Number.isFinite(v)) byClientDays[k.toLowerCase()] = v;
+      }
+    }
+    lifecycleStats = { globalDays, byClientDays };
+  }
+  let dailyForecast: DailyForecastRecord | null = null;
+  if (obj.dailyForecast && typeof obj.dailyForecast === "object") {
+    const df = obj.dailyForecast as Record<string, unknown>;
+    const headline = typeof df.headline === "string" ? cleanMessageText(df.headline) : "";
+    if (headline) {
+      const rawMood = typeof df.mood === "string" ? df.mood.toLowerCase() : "partly";
+      const mood = (
+        ["clear", "partly", "busy", "storm"].includes(rawMood) ? rawMood : "partly"
+      ) as DailyForecastRecord["mood"];
+      const horizons = Array.isArray(df.horizons)
+        ? df.horizons
+            .filter((h): h is Record<string, unknown> => Boolean(h && typeof h === "object"))
+            .map((h) => {
+              const toneRaw = typeof h.tone === "string" ? h.tone.toLowerCase() : "clear";
+              const tone = (
+                ["clear", "warn", "alert"].includes(toneRaw) ? toneRaw : "clear"
+              ) as "clear" | "warn" | "alert";
+              return {
+                label: typeof h.label === "string" ? cleanMessageText(h.label) : "",
+                outlook: typeof h.outlook === "string" ? cleanMessageText(h.outlook) : "",
+                tone,
+              };
+            })
+            .filter((h) => h.label && h.outlook)
+            .slice(0, 4)
+        : [];
+      const bullets = Array.isArray(df.bullets)
+        ? df.bullets
+            .filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+            .map((b) => cleanMessageText(b))
+            .slice(0, 6)
+        : [];
+      dailyForecast = {
+        generatedAt:
+          typeof df.generatedAt === "string" && df.generatedAt.trim()
+            ? df.generatedAt
+            : new Date().toISOString(),
+        condition:
+          typeof df.condition === "string" && df.condition.trim()
+            ? cleanMessageText(df.condition)
+            : "Day outlook",
+        mood,
+        headline,
+        narrative: typeof df.narrative === "string" ? cleanMessageText(df.narrative) : "",
+        horizons,
+        bullets,
+      };
+    }
+  }
+  const calendarEvents: CalendarEventRecord[] = [];
+  if (Array.isArray(obj.calendarEvents)) {
+    for (const rawEv of obj.calendarEvents) {
+      if (!rawEv || typeof rawEv !== "object") continue;
+      const ev = rawEv as Record<string, unknown>;
+      const summary = typeof ev.summary === "string" ? cleanMessageText(ev.summary) : "";
+      const startIso = typeof ev.startIso === "string" ? ev.startIso.trim() : "";
+      if (!summary || !startIso) continue;
+      calendarEvents.push({
+        id: typeof ev.id === "string" && ev.id.trim() ? ev.id.trim() : `ev-${calendarEvents.length}`,
+        summary,
+        startIso,
+        endIso: typeof ev.endIso === "string" && ev.endIso.trim() ? ev.endIso.trim() : null,
+        allDay: Boolean(ev.allDay) || !startIso.includes("T"),
+        account: typeof ev.account === "string" && ev.account.trim() ? ev.account.trim() : null,
+        attendeesCount: typeof ev.attendeesCount === "number" && Number.isFinite(ev.attendeesCount) ? ev.attendeesCount : 0,
+      });
+    }
+  }
+  return { lastDecisions, lifecycleStats, dailyForecast, calendarEvents };
+}
+
+export function parseThreadContextJson(rawText: string): Record<string, ThreadContextRecord> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return {};
+  }
+  const rawCtx =
+    parsed &&
+    typeof parsed === "object" &&
+    !Array.isArray(parsed) &&
+    (parsed as { threadContext?: unknown }).threadContext &&
+    typeof (parsed as { threadContext?: unknown }).threadContext === "object"
+      ? ((parsed as { threadContext: Record<string, unknown> }).threadContext)
+      : null;
+  if (!rawCtx) return {};
+
+  const out: Record<string, ThreadContextRecord> = {};
+  for (const [key, val] of Object.entries(rawCtx)) {
+    if (!val || typeof val !== "object") continue;
+    const rec = val as Record<string, unknown>;
+    const ch = rec.channel === "wa" || key.startsWith("wa:") ? "wa" : "gmail";
+    out[key] = {
+      key,
+      channel: ch,
+      who: typeof rec.who === "string" && rec.who.trim() ? cleanMessageText(rec.who) : null,
+      address: typeof rec.address === "string" && rec.address.trim() ? rec.address.trim() : null,
+      subject:
+        typeof rec.subject === "string" && rec.subject.trim() ? cleanMessageText(rec.subject) : null,
+      receivedAt:
+        typeof rec.receivedAt === "string" && rec.receivedAt.trim() ? rec.receivedAt.trim() : null,
+      ask: typeof rec.ask === "string" && rec.ask.trim() ? cleanMessageText(rec.ask) : null,
+      bodyText:
+        typeof rec.bodyText === "string" && rec.bodyText.trim() ? rec.bodyText.trim() : null,
+      originLabel:
+        typeof rec.originLabel === "string" && rec.originLabel.trim()
+          ? cleanMessageText(rec.originLabel)
+          : null,
+      sourceUrl:
+        typeof rec.sourceUrl === "string" && rec.sourceUrl.trim() ? rec.sourceUrl.trim() : null,
+      automated: Boolean(rec.automated),
+      lastFromMe: Boolean(rec.lastFromMe),
+      client: typeof rec.client === "string" && rec.client.trim() ? rec.client.trim() : null,
+      agentId: typeof rec.agentId === "string" && rec.agentId.trim() ? rec.agentId.trim() : null,
+      agentTitle:
+        typeof rec.agentTitle === "string" && rec.agentTitle.trim()
+          ? cleanMessageText(rec.agentTitle)
+          : null,
+      agentArchived: Boolean(rec.agentArchived),
+    };
   }
   return out;
 }
@@ -491,7 +906,27 @@ export function parseQueueItemsJson(
       owner: typeof row.owner === "string" && row.owner.trim() ? row.owner.trim() : null,
       who: typeof row.who === "string" && row.who.trim() ? cleanMessageText(row.who) : null,
       kind: typeof row.kind === "string" ? row.kind.trim() : arrayKey,
+      title: typeof row.title === "string" && row.title.trim() ? cleanMessageText(row.title) : null,
       summary,
+      ask: typeof row.ask === "string" && row.ask.trim() ? cleanMessageText(row.ask) : null,
+      action:
+        typeof row.action === "string" && row.action.trim() ? cleanMessageText(row.action) : null,
+      original:
+        typeof row.original === "string" && row.original.trim() ? row.original.trim() : null,
+      chatRef:
+        typeof row.chat_ref === "string" && row.chat_ref.trim() ? row.chat_ref.trim() : null,
+      originLabel:
+        typeof row.origin_label === "string" && row.origin_label.trim()
+          ? cleanMessageText(row.origin_label)
+          : null,
+      sourceUrl:
+        typeof row.source_url === "string" && row.source_url.trim()
+          ? row.source_url.trim()
+          : null,
+      receivedAt:
+        typeof row.received_at === "string" && row.received_at.trim()
+          ? row.received_at.trim()
+          : null,
       urgency: normalizeUrgency(row.urgency),
       dueIso: typeof row.due_iso === "string" && row.due_iso.trim() ? row.due_iso.trim() : null,
       proposedCalTime:

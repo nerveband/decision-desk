@@ -1161,6 +1161,9 @@ export function buildPwaAppScript(): string {
         agentId: cfg.agentId || undefined,
         channel: cfg.channel || undefined,
         disposition: cfg.disposition || undefined,
+        relatedIds: cfg.relatedIds || undefined,
+        loopId: cfg.loopId || undefined,
+        trackedKey: cfg.trackedKey || undefined,
       };
       const res = await fetch("/api/relay", {
         method: "POST",
@@ -1249,11 +1252,29 @@ export function buildPwaAppScript(): string {
       const originsEl = makeOriginStrip(entry, true);
       if (originsEl) card.appendChild(originsEl);
 
-      if (it.refresher && it.refresher !== it.title) {
+      const metaBits = [it.who, it.stateLabel, it.linkedAgentTitle ? "Agent: " + it.linkedAgentTitle : null].filter(Boolean);
+      if (metaBits.length > 0) {
+        const meta = document.createElement("p");
+        meta.className = "muted";
+        meta.style.fontWeight = "600";
+        meta.textContent = metaBits.join(" · ");
+        card.appendChild(meta);
+      }
+
+      const bodyAsk = it.ask || it.refresher;
+      if (bodyAsk && bodyAsk !== it.title) {
         const p = document.createElement("p");
         p.className = "muted";
-        p.textContent = it.refresher;
+        p.textContent = bodyAsk;
         card.appendChild(p);
+      }
+
+      const nextAction = it.suggestedAction || it.question;
+      if (!isWorking && nextAction) {
+        const act = document.createElement("p");
+        act.style.fontWeight = "600";
+        act.textContent = "Next: " + nextAction;
+        card.appendChild(act);
       }
 
       if (it.draft) {
@@ -1280,6 +1301,9 @@ export function buildPwaAppScript(): string {
           draftId: it.draftId,
           agentId: it.agentId,
           channel: it.draftChannel || it.trackedChannel,
+          relatedIds: it.dedupeKeys,
+          loopId: it.loopId,
+          trackedKey: it.trackedKey,
           versionSig: versionSigForItem(it),
           timestamp: it.timestamp,
           showDraft: false,
@@ -1321,6 +1345,9 @@ export function buildPwaAppScript(): string {
           account: it.sourceAccount,
           threadId: it.sourceThreadId,
           agentId: it.agentId,
+          relatedIds: it.dedupeKeys,
+          loopId: it.loopId,
+          trackedKey: it.trackedKey,
           versionSig: versionSigForItem(it),
           timestamp: it.timestamp,
           showDraft: false,

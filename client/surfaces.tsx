@@ -99,6 +99,7 @@ export function DeskChatFooterItem({
   }
 
   async function handleRelay(payload: RelayPayload) {
+    if (sending) return;
     setSending(true);
     try {
       const res = await relayDecision(payload);
@@ -914,6 +915,7 @@ export function DeskAgentContextPanel({
   }, [linkedItem?.clientName, linkedInbox?.clientName, setTitle]);
 
   async function handleRelay(payload: RelayPayload) {
+    if (sending) return;
     setSending(true);
     try {
       const res = await relayDecision(payload);
@@ -1167,6 +1169,7 @@ export function DeskWorkspacePanel({
   }, [snapshot, clientSlug]);
 
   async function handleRelay(payload: RelayPayload) {
+    if (sending) return;
     setSending(true);
     try {
       const res = await relayDecision(payload);
