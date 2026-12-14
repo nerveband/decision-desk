@@ -158,10 +158,11 @@ export function TagPillRow({
   tags: readonly string[];
   theme: PluginHostProps["theme"];
 }) {
-  if (!tags || tags.length === 0) return null;
+  const shown = filterNonOriginTags(tags ?? []);
+  if (shown.length === 0) return null;
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      {tags.slice(0, 5).map((tag) => (
+      {shown.slice(0, 5).map((tag) => (
         <View
           key={tag}
           style={{
@@ -943,6 +944,135 @@ const cardDisclosureMemory = new Map<
   { sourceOpen: boolean; emailPreviewOpen: boolean; draftOpen: boolean }
 >();
 
+function shortLinkLabel(url: string): string {
+  return url.replace(/^https?:\/\/(www\.)?/i, "").split(/[/?#]/)[0] || "Link";
+}
+
+/**
+ * Pinned at the top of the detail pane: one tap to the draft, a link, or a file,
+ * without scrolling past metadata. Links open directly; draft and files open a quick look.
+ */
+function QuickRefRow({
+  item,
+  theme,
+  onQuickLook,
+}: {
+  item: DeskItem;
+  theme: PluginHostProps["theme"];
+  onQuickLook: () => void;
+}) {
+  const links =
+    item.previewLinks && item.previewLinks.length > 0
+      ? item.previewLinks.map((l) => ({ url: l.url, label: l.label || l.domain }))
+      : (item.previewUrls ?? []).map((u) => ({ url: u, label: shortLinkLabel(u) }));
+  const files = item.attachments ?? [];
+  const hasSource = Boolean(item.sourceBodyHtml || item.sourceBodyText);
+  if (!item.draft && links.length === 0 && files.length === 0) return null;
+
+  const chip = (key: string, icon: string, label: string, a11y: string, onPress: () => void, strong = false) => (
+    <Pressable
+      key={key}
+      accessibilityRole={icon === "ExternalLink" ? "link" : "button"}
+      accessibilityLabel={a11y}
+      onPress={onPress}
+      hitSlop={{ top: 6, bottom: 6 }}
+      style={({ pressed }) => ({
+        minHeight: 34,
+        maxWidth: 240,
+        paddingHorizontal: 11,
+        borderRadius: 9,
+        backgroundColor: strong ? theme.colors.accent : theme.colors.surface2,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        opacity: pressed ? 0.8 : 1,
+        transform: [{ scale: pressed ? 0.97 : 1 }],
+      })}
+    >
+      <Icon
+        name={icon as never}
+        size={13}
+        color={strong ? "#FFFFFF" : theme.colors.foregroundMuted}
+      />
+      <Text
+        numberOfLines={1}
+        style={{
+          color: strong ? "#FFFFFF" : theme.colors.foreground,
+          fontSize: 13,
+          fontWeight: "600",
+          flexShrink: 1,
+        }}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      {item.draft ? chip("draft", "MailCheck", "Draft", "Quick look at the draft", onQuickLook, true) : null}
+      {links.slice(0, 3).map((l) =>
+        chip(`l:${l.url}`, "ExternalLink", l.label, `Open ${l.label}`, () => openSourceDeepLink(l.url)),
+      )}
+      {files.slice(0, 2).map((f) => chip(`f:${f.name}`, "Paperclip", f.name, `Quick look at ${f.name}`, onQuickLook))}
+      {!item.draft && hasSource ? chip("src", "Mail", "Email", "Quick look at the source email", onQuickLook) : null}
+    </View>
+  );
+}
+
+function QuickLookSheet({
+  item,
+  open,
+  theme,
+  onClose,
+}: {
+  item: DeskItem;
+  open: boolean;
+  theme: PluginHostProps["theme"];
+  onClose: () => void;
+}) {
+  const hasRefs =
+    (item.previewLinks?.length ?? 0) + (item.previewUrls?.length ?? 0) + (item.attachments?.length ?? 0) > 0;
+  const label = (t: string) => (
+    <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{t}</Text>
+  );
+  return (
+    <DeskSheetModal open={open} title={item.title} theme={theme} maxWidth={640} onClose={onClose}>
+      <View style={{ gap: 16 }}>
+        {item.draft ? (
+          <View style={{ gap: 6 }}>
+            {label("Draft")}
+            <DeskHtmlView html={item.draftHtml} fallbackText={item.draft} theme={theme} maxHeight={320} />
+          </View>
+        ) : null}
+        {hasRefs ? (
+          <View style={{ gap: 6 }}>
+            {label("Links & files")}
+            <ProofAndAttachmentsGrid
+              previewLinks={item.previewLinks}
+              previewUrls={item.previewUrls}
+              attachments={item.attachments}
+              compact
+              theme={theme}
+            />
+          </View>
+        ) : null}
+        {item.sourceBodyHtml || item.sourceBodyText ? (
+          <View style={{ gap: 6 }}>
+            {label("Source message")}
+            <DeskHtmlView
+              html={item.sourceBodyHtml}
+              fallbackText={item.sourceBodyText ?? item.refresher}
+              theme={theme}
+              maxHeight={320}
+            />
+          </View>
+        ) : null}
+      </View>
+    </DeskSheetModal>
+  );
+}
+
 export function DecisionCard({
   item,
   handedOffLabel,
@@ -1002,6 +1132,7 @@ export function DecisionCard({
   const [draftAsHtml, setDraftAsHtml] = useState(false);
   const [chatMode, setChatMode] = useState<"closed" | "peek" | "live">(prefs.defaultChatMode);
   const [wakeInfoOpen, setWakeInfoOpen] = useState(false);
+  const [quickLookOpen, setQuickLookOpen] = useState(false);
 
   const persistCardDisc = (patch: Partial<{ sourceOpen: boolean; emailPreviewOpen: boolean; draftOpen: boolean }>) => {
     const prev = cardDisclosureMemory.get(item.id) ?? {
@@ -1260,6 +1391,7 @@ export function DecisionCard({
           >
             {item.title}
           </Text>
+          <QuickRefRow item={item} theme={theme} onQuickLook={() => setQuickLookOpen(true)} />
           <OriginBadgeStrip input={originInputForItem(item)} theme={theme} mode="labeled" />
           {whoMetaParts.length > 0 || item.stateLabel || (item.linkedAgentTitle && item.linkedAgentTitle !== item.title) ? (
             <View style={{ gap: 4 }}>
@@ -2304,6 +2436,7 @@ export function DecisionCard({
           ) : null}
         </View>
       </View>
+      <QuickLookSheet item={item} open={quickLookOpen} theme={theme} onClose={() => setQuickLookOpen(false)} />
     </View>
   );
 }

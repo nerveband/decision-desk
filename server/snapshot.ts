@@ -659,11 +659,11 @@ export function createDeskHandlers(
         };
       }
       try {
-        // decision-desk-sync --fast: parallel channel sync (~3.5s). "full" also rebuilds the brief.
+        // decision-desk-sync --fast: parallel channel sync (~3.5s). "full" also rebuilds the brief (~3 min).
         const isDeskSync = path.basename(config.refreshCommand) === "decision-desk-sync";
         const args = isDeskSync ? (mode === "full" ? ["--refresh-brief"] : ["--fast"]) : [];
         const res = await execCommand(config.refreshCommand, args, {
-          timeout: mode === "full" ? 90_000 : 30_000,
+          timeout: mode === "full" ? 240_000 : 30_000,
         });
         return {
           ok: true,

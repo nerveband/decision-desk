@@ -263,7 +263,26 @@ const REDUNDANT_ORIGIN_TAGS = new Set([
   "open loop",
 ]);
 
-/** Removes text tags already conveyed by the SVG origin & draft icons. */
+/** Agent provider ids are plumbing, not something a person decides on. */
+/** Bucket slugs repeat the state pill ("Needs you"). */
+const BUCKET_TAGS = new Set(["needs-me", "needs-you", "waiting", "working", "parked", "backlog", "done"]);
+const PROVIDER_TAGS = new Set(["pi", "claude", "codex", "opencode", "gemini", "cursor", "amp", "aider", "copilot"]);
+
+/**
+ * Removes text tags already conveyed by the SVG origin & draft icons, plus internal
+ * key:value tags (source:gmail), snake_case slugs, ids like OL-0029, and provider ids (pi)
+ * so headers stay human-first.
+ */
 export function filterNonOriginTags(tags: readonly string[]): string[] {
-  return tags.filter((t) => !REDUNDANT_ORIGIN_TAGS.has(t.trim().toLowerCase()));
+  return tags.filter((t) => {
+    const k = t.trim().toLowerCase();
+    return (
+      !REDUNDANT_ORIGIN_TAGS.has(k) &&
+      !PROVIDER_TAGS.has(k) &&
+      !BUCKET_TAGS.has(k) &&
+      !k.includes(":") &&
+      !k.includes("_") &&
+      !/^[a-z]{1,4}-\d+$/.test(k)
+    );
+  });
 }
