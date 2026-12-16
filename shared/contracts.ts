@@ -64,6 +64,30 @@ export const PreviewLinkSchema = z.object({
 });
 export type PreviewLink = z.infer<typeof PreviewLinkSchema>;
 
+function mergeUniqueBy<T>(key: (v: T) => string, lists: ReadonlyArray<ReadonlyArray<T> | null | undefined>): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const list of lists) {
+    for (const v of list ?? []) {
+      const k = key(v);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(v);
+    }
+  }
+  return out;
+}
+
+/** Merge preview links from several sources (decision item, linked inbox message), first source wins on duplicates. */
+export function mergePreviewLinks(...lists: ReadonlyArray<ReadonlyArray<PreviewLink> | null | undefined>): PreviewLink[] {
+  return mergeUniqueBy((l) => l.url.replace(/\/+$/, ""), lists);
+}
+
+/** Merge attachments from several sources, deduped by file name. */
+export function mergeAttachments(...lists: ReadonlyArray<ReadonlyArray<InboxAttachment> | null | undefined>): InboxAttachment[] {
+  return mergeUniqueBy((a) => a.name.trim().toLowerCase(), lists);
+}
+
 export const QuickOptionSchema = z.object({
   label: z.string(),
   instruction: z.string(),

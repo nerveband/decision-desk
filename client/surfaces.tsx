@@ -8,7 +8,7 @@ import type {
 import { ComposerPill, Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import type { DeskItem } from "../shared/contracts";
+import { mergeAttachments, mergePreviewLinks, type DeskItem } from "../shared/contracts";
 import { itemNeedsApproval, resolveThreadFooterIntent } from "../shared/thread-actions";
 import {
   ArchiveConfirmModal,
@@ -798,8 +798,8 @@ export function DeskComposerPill({
   const hasDraft = Boolean(linkedItem?.draft || linkedInbox?.draft);
   const hasEmail = Boolean(linkedItem?.sourceBodyHtml || linkedInbox?.bodyHtml || linkedInbox);
   const refCount =
-    (linkedItem?.previewLinks?.length ?? linkedInbox?.previewLinks?.length ?? 0) +
-    (linkedItem?.attachments?.length ?? linkedInbox?.attachments?.length ?? 0);
+    mergePreviewLinks(linkedItem?.previewLinks, linkedInbox?.previewLinks).length +
+    mergeAttachments(linkedItem?.attachments, linkedInbox?.attachments).length;
 
   if (isOrchestrator) {
     if (snapshot.counts.needsYou === 0 && snapshot.counts.inboxActionable === 0) return null;
@@ -839,9 +839,9 @@ function DeskPillPopover({
   const draftText = linkedItem?.draft ?? linkedInbox?.draft?.bodyText ?? null;
   const emailHtml = linkedItem?.sourceBodyHtml ?? linkedInbox?.bodyHtml ?? null;
   const emailText = linkedItem?.sourceBodyText ?? linkedInbox?.bodyText ?? "";
-  const previewLinks = linkedItem?.previewLinks ?? linkedInbox?.previewLinks;
-  const attachments = linkedItem?.attachments ?? linkedInbox?.attachments;
-  const hasRefs = (previewLinks?.length ?? 0) + (attachments?.length ?? 0) > 0;
+  const previewLinks = mergePreviewLinks(linkedItem?.previewLinks, linkedInbox?.previewLinks);
+  const attachments = mergeAttachments(linkedItem?.attachments, linkedInbox?.attachments);
+  const hasRefs = previewLinks.length + attachments.length > 0;
 
   return (
     <ScrollView style={{ maxHeight: 620 }} contentContainerStyle={{ padding: 14, gap: 12, maxWidth: 460 }}>

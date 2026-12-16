@@ -2007,3 +2007,20 @@ test("a due date about a year before the message arrived is treated as a year sl
   assert.equal(fixDueYear("2026-12-10", "2026-12-14T20:00:00.000Z"), "2026-12-10");
   assert.equal(fixDueYear(null, "2026-12-14T20:00:00.000Z"), null);
 });
+
+test("composer pill merges links and files from the decision item and the linked inbox message", async () => {
+  const { mergeAttachments, mergePreviewLinks } = await import("../shared/contracts");
+  const share = {
+    url: "https://share.wavedepth.com/slp-heart-breath-bd9cff0a/listen/6b81ea3015d5/",
+    domain: "share.wavedepth.com",
+    label: "Preview: slp heart breath bd9cff0a",
+    kind: "preview" as const,
+  };
+  // An empty array on the decision item must not hide the inbox message's links.
+  assert.deepEqual(mergePreviewLinks([], [share]), [share]);
+  assert.deepEqual(mergePreviewLinks(undefined, [share]), [share]);
+  assert.deepEqual(mergePreviewLinks([share], [{ ...share, url: share.url.replace(/\/$/, "") }]), [share]);
+  const docx = { name: "HB Page-Accolades.docx", mimeType: null, sizeBytes: 17178 };
+  assert.deepEqual(mergeAttachments([], [docx]), [docx]);
+  assert.deepEqual(mergeAttachments([docx], [{ ...docx, name: "hb page-accolades.docx" }]), [docx]);
+});
