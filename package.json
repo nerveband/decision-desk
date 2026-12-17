@@ -13,6 +13,7 @@
     "assets/",
     "index.client.tsx",
     "index.server.ts",
+    "bin/",
     "client/",
     "server/",
     "shared/"

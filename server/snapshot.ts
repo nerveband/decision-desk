@@ -54,6 +54,12 @@ import {
   type ParsedBriefRecord,
 } from "./parsers";
 import { relayDecisionToOrchestrator } from "./relay";
+import {
+  listStagedDecisions,
+  mergeStagedWithSynced,
+  stagedAsDecisionsJson,
+  stagedDecisionsPath,
+} from "./staged-store";
 import { parseFeedReliability } from "../shared/reliability";
 import { createPwaCompanionServer } from "./pwa/pwa-server";
 
@@ -295,6 +301,7 @@ export function createDeskHandlers(
         snoozedKeys,
         canvasState,
         live,
+        stagedItems,
       ] = await Promise.all([
         readTextSafe(config.openLoopsPath),
         readTextSafe(config.stateJsonPath),
@@ -313,6 +320,7 @@ export function createDeskHandlers(
         loadSnoozedKeys(),
         loadCanvasState(),
         paseoClient ? fetchLivePaseo(paseoClient) : Promise.resolve({ agents: [], workspaces: [] }),
+        listStagedDecisions(stagedDecisionsPath(config.decisionsJsonPath)),
       ]);
 
       // Use live inbox-feed.json as authoritative when present; fall back to append-only
@@ -340,7 +348,10 @@ export function createDeskHandlers(
         dailyForecast: feedExtras.dailyForecast,
         calendarEvents: feedExtras.calendarEvents,
         routes: routesFile.ok ? parseRoutesYaml(routesFile.text) : [],
-        explicitDecisions: decisionsFile.ok ? parseExplicitDecisionsJson(decisionsFile.text) : [],
+        explicitDecisions: mergeStagedWithSynced(
+          parseExplicitDecisionsJson(stagedAsDecisionsJson(stagedItems)),
+          decisionsFile.ok ? parseExplicitDecisionsJson(decisionsFile.text) : [],
+        ),
         inboxMessages: mergedInbox,
         proactiveItems: proactiveFile.ok ? parseQueueItemsJson(proactiveFile.text, "items") : [],
         calendarProposals: calendarFile.ok
@@ -820,6 +831,7 @@ export function createDeskHandlers(
         [config.openLoopsPath, "open-loops"],
         [config.stateJsonPath, "state"],
         [config.decisionsJsonPath, "decisions"],
+        [stagedDecisionsPath(config.decisionsJsonPath), "staged"],
         [config.inboxFeedPath, "inbox"],
         [resolveReceiptsPath(config.inboxFeedPath), "receipts"],
         [config.gmailTriageLogPath, "gmail-triage"],
