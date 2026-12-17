@@ -12,6 +12,7 @@ import {
   claimStagedRevision,
   parseStagedRef,
   releaseStagedClaim,
+  reopenStagedDecision,
   resolveStagedByGmailThread,
   findStagedDecision,
   listStagedDecisions,
@@ -87,16 +88,16 @@ test("re-staging updates in place (including ids from older versions); threads c
   await stageDecision(store, { title: "Go live?", key: "pv" }, { id: "other-agent", title: null });
   assert.equal((await listStagedDecisions(store)).length, 2);
 
-  assert.equal(await resolveStagedDecision(store, "stage:c514fb42:pv", "sent", "other-agent"), null);
-  assert.ok(await resolveStagedDecision(store, "pv", "sent", AGENT.id));
-  assert.equal(await resolveStagedDecision(store, "pv", "sent", AGENT.id), null, "already resolved");
+  assert.equal(await resolveStagedDecision(store, "stage:c514fb42:pv", "sent", { kind: "owner", agentId: "other-agent" }), null);
+  assert.ok(await resolveStagedDecision(store, "pv", "sent", { kind: "owner", agentId: AGENT.id }));
+  assert.equal(await resolveStagedDecision(store, "pv", "sent", { kind: "owner", agentId: AGENT.id }), null, "already resolved");
   assert.deepEqual((await listStagedDecisions(store)).map((x) => x.agentId), ["other-agent"]);
 });
 
 test("an item the user cleared in the desk stays hidden when re-staged unchanged, and returns when it changes", async () => {
   const store = await tmpStore();
   const a = await stageDecision(store, { title: "Ali reply", draft: "v1" }, AGENT);
-  assert.ok(await resolveStagedDecision(store, `dec:${a.id}`, "dismissed", null, "desk"));
+  assert.ok(await resolveStagedDecision(store, `dec:${a.id}`, "dismissed", { kind: "desk" }));
   const again = await stageDecision(store, { title: "Ali reply", draft: "v1" }, AGENT);
   assert.equal(again.status, "resolved");
   assert.equal((await decs(store)).length, 0);
@@ -113,15 +114,121 @@ test("parallel stages from many threads all land, and caps stop a flood", async 
   assert.equal((await listStagedDecisions(store)).length, 12);
   for (let i = 0; i < LIMITS.openPerAgent; i++) await stageDecision(store, { title: `Spam ${i}` }, AGENT);
   await assert.rejects(stageDecision(store, { title: "one too many" }, AGENT), /already has/);
-  const big = await stageDecision(store, { title: "x".repeat(500), key: "big", draft: "y".repeat(LIMITS.draft + 50) }, { id: "z", title: null });
-  assert.equal(big.title.length, LIMITS.title);
-  assert.equal(big.draft?.length, LIMITS.draft);
+  const big = await stageDecision(store, { title: "x".repeat(500), key: "big", draft: "y".repeat(LIMITS.draft) }, { id: "z", title: null });
+  assert.equal(big.title.length, LIMITS.title, "display title is shortened");
+  assert.equal(big.draft?.length, LIMITS.draft, "a draft at the limit is kept whole");
+});
+
+test("outgoing text and destinations are never shortened: too long is refused; long keys stay distinct", async () => {
+  const store = await tmpStore();
+  await assert.rejects(stageDecision(store, { title: "Huge", draft: "y".repeat(LIMITS.draft + 1) }, AGENT), /draft is too long/);
+  await assert.rejects(stageDecision(store, { title: "Huge", draft: "ok", recipient: "r".repeat(LIMITS.recipient + 1) }, AGENT), /recipient is too long/);
+  const prefix = "k".repeat(250);
+  const a = await stageDecision(store, { title: "A", key: `${prefix}-a` }, AGENT);
+  const b = await stageDecision(store, { title: "B", key: `${prefix}-b` }, AGENT);
+  assert.notEqual(a.id, b.id, "keys sharing a long prefix do not collapse");
+  assert.equal((await listStagedDecisions(store)).length, 2);
+  const again = await stageDecision(store, { title: "A2", key: `${prefix}-a` }, AGENT);
+  assert.equal(again.id, a.id, "full key still updates in place");
+});
+
+test("a cleared item stays hidden after its text is compacted, and Undo reopens only desk dismissals", async () => {
+  const store = await tmpStore();
+  const a = await stageDecision(store, { title: "Ali reply", draft: "v1", recipient: "ali@x.org" }, AGENT);
+  const deskId = JSON.parse(stagedAsDecisionsJson(await listStagedDecisions(store))).decisions[0].id;
+  assert.ok(await resolveStagedDecision(store, deskId, "dismissed", { kind: "desk" }));
+  // Age the tombstone past the full-text window.
+  const raw = JSON.parse(await fsp.readFile(store, "utf8"));
+  raw.items[0].resolvedAt = new Date(Date.now() - 30 * 86_400_000).toISOString();
+  await fsp.writeFile(store, JSON.stringify(raw));
+  await stageDecision(store, { title: "Other", key: "other" }, AGENT);
+  const tomb = (await listStagedDecisions(store, { includeResolved: true })).find((x) => x.id === a.id)!;
+  assert.equal(tomb.compacted, true);
+  assert.equal(tomb.draft, null);
+  assert.equal((await stageDecision(store, { title: "Ali reply", draft: "v1", recipient: "ali@x.org" }, AGENT)).status, "resolved", "unchanged re-stage stays hidden");
+  assert.equal((await stageDecision(store, { title: "Ali reply", draft: "v1", recipient: "omar@x.org" }, AGENT)).status, "open", "a new recipient is a new approval");
+
+  const b = await stageDecision(store, { title: "Undo me", draft: "hi", key: "undo" }, AGENT);
+  const bId = JSON.parse(stagedAsDecisionsJson([b])).decisions[0].id;
+  await resolveStagedDecision(store, bId, "dismissed", { kind: "desk" });
+  assert.equal(await reopenStagedDecision(store, bId), true);
+  const claim = await claimStagedRevision(store, bId);
+  assert.ok(claim.ok);
+  assert.equal(await reopenStagedDecision(store, bId), false, "an approval can't be undone from the desk");
+});
+
+test("an unreadable or wrong-shaped store is an error for readers, not an empty desk", async () => {
+  const store = await tmpStore();
+  await fsp.writeFile(store, JSON.stringify({ decisions: [] }));
+  await assert.rejects(listStagedDecisions(store), /unexpected shape/);
+  await fsp.writeFile(store, "{nope");
+  await assert.rejects(listStagedDecisions(store), /not valid JSON/);
+});
+
+test("a live lock owner is never broken, even when it pauses; a dead owner's lock is reclaimed", async () => {
+  const store = await tmpStore();
+  const lock = `${store}.lock`;
+  await fsp.mkdir(lock);
+  await fsp.writeFile(path.join(lock, "owner.json"), JSON.stringify({ pid: process.pid, host: os.hostname(), token: "live" }));
+  const old = new Date(Date.now() - 10 * 60_000);
+  fs.utimesSync(lock, old, old);
+  const saved = LIMITS.lockWaitMs;
+  LIMITS.lockWaitMs = 300;
+  try {
+    await assert.rejects(stageDecision(store, { title: "blocked" }, AGENT), /busy/);
+  } finally {
+    LIMITS.lockWaitMs = saved;
+  }
+  await fsp.writeFile(path.join(lock, "owner.json"), JSON.stringify({ pid: 999_999_99, host: os.hostname(), token: "dead" }));
+  await stageDecision(store, { title: "after dead owner" }, AGENT);
+  assert.equal((await listStagedDecisions(store)).length, 1);
+  assert.ok(!fs.existsSync(lock));
+});
+
+test("many processes racing through stale-lock recovery lose no writes", async () => {
+  const store = await tmpStore();
+  const lock = `${store}.lock`;
+  await fsp.mkdir(lock);
+  await fsp.writeFile(path.join(lock, "owner.json"), JSON.stringify({ pid: 999_999_98, host: os.hostname(), token: "dead" }));
+  const cli = path.join(ROOT, "bin", "desk-stage.ts");
+  const env = { ...process.env, DECISION_DESK_STAGED_PATH: store, PASEO_AGENT_ID: "" };
+  const { spawn } = await import("node:child_process");
+  await Promise.all(
+    Array.from({ length: 8 }, (_, i) =>
+      new Promise<void>((resolve, reject) => {
+        const p = spawn(process.execPath, ["--no-warnings", cli, "stage", "--json", JSON.stringify({ title: `Racer ${i}` })], { env });
+        p.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`racer ${i} exited ${code}`))));
+      }),
+    ),
+  );
+  assert.equal((await listStagedDecisions(store)).length, 8);
+});
+
+test("the shell is scoped to its own items unless --operator is given", async () => {
+  const store = await tmpStore();
+  await stageDecision(store, { title: "From a thread", key: "t" }, AGENT);
+  const cli = path.join(ROOT, "bin", "desk-stage.ts");
+  const env = { ...process.env, DECISION_DESK_STAGED_PATH: store, PASEO_AGENT_ID: "" };
+  const run = (...args: string[]) => {
+    try {
+      return { out: execFileSync(process.execPath, ["--no-warnings", cli, ...args], { env, stdio: "pipe" }).toString(), code: 0 };
+    } catch (err) {
+      return { out: String((err as { stderr?: Buffer }).stderr ?? ""), code: (err as { status?: number }).status ?? 1 };
+    }
+  };
+  assert.equal(run("list").out.trim(), "");
+  assert.match(run("list", "--operator").out, /From a thread/);
+  assert.equal(run("resolve", "From a thread", "done").code, 1);
+  const id = (await listStagedDecisions(store))[0].id;
+  assert.equal(run("resolve", "From a thread", "done", "--operator").code, 1, "operator mode needs the exact id");
+  assert.equal(run("resolve", id, "done", "--operator").code, 0);
+  assert.equal(fs.statSync(store).mode & 0o777, 0o600);
 });
 
 test("stale locks are broken, fresh locks are respected, and a corrupt store is kept aside, not wiped", async () => {
   const store = await tmpStore();
   await fsp.mkdir(`${store}.lock`, { recursive: true });
-  const old = new Date(Date.now() - 60_000);
+  const old = new Date(Date.now() - 120_000);
   fs.utimesSync(`${store}.lock`, old, old);
   await stageDecision(store, { title: "after stale lock" }, AGENT);
   assert.equal((await listStagedDecisions(store)).length, 1);
@@ -222,9 +329,9 @@ test("the desk clears staged items by exact id only; key or title lookups are fo
   const store = await tmpStore();
   const a = await stageDecision(store, { title: "Alpha", key: "alpha" }, AGENT);
   await stageDecision(store, { title: "Beta", key: a.id }, AGENT);
-  assert.equal(await resolveStagedDecision(store, "Beta", "dismissed", null, "desk"), null);
-  assert.equal((await resolveStagedDecision(store, `dec:${a.id}@whatever`, "dismissed", null, "desk"))?.title, "Alpha");
-  assert.equal(await resolveStagedDecision(store, a.id, "dismissed", null, "desk"), null, "already cleared; no fall-through to Beta");
+  assert.equal(await resolveStagedDecision(store, "Beta", "dismissed", { kind: "desk" }), null);
+  assert.equal((await resolveStagedDecision(store, `dec:${a.id}@whatever`, "dismissed", { kind: "desk" }))?.title, "Alpha");
+  assert.equal(await resolveStagedDecision(store, a.id, "dismissed", { kind: "desk" }), null, "already cleared; no fall-through to Beta");
   assert.deepEqual((await listStagedDecisions(store)).map((x) => x.title), ["Beta"]);
 });
 

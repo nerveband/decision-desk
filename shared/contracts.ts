@@ -547,6 +547,8 @@ export const deskRelayDecisionRpc = defineRpc({
     relayedAt: z.string(),
     messageSent: z.string(),
     error: z.string().optional(),
+    /** Cleared in the desk only; nothing reached a thread. */
+    savedLocally: z.boolean().optional(),
   }),
 });
 

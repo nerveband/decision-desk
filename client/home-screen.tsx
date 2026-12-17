@@ -1107,6 +1107,8 @@ export function DeskHomeScreen({
       if (s && !out.includes(s)) out.push(s);
     };
     push(payload.itemId);
+    // A staged item is cleared by its own id only; its thread may hold other staged items.
+    if (payload.itemId.startsWith("dec:stage:")) return out;
     push(payload.threadId);
     push(payload.draftId);
     if (payload.loopId) {
@@ -1156,7 +1158,12 @@ export function DeskHomeScreen({
       return next;
     });
     try {
-      await undismissItems(keys);
+      const res = await undismissItems(keys);
+      if (!res.ok) {
+        toast.error("Could not restore: it was already approved or changed.");
+        await refresh();
+        return;
+      }
       toast.show(count > 1 ? `Restored ${count} items` : "Restored item", { variant: "success" });
       await refresh();
     } catch {

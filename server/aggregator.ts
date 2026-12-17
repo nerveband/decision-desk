@@ -718,7 +718,10 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       continue;
     const decTimestamp =
       dec.createdAt ?? linkedInbox?.receivedAt ?? (dec.dueDate ? `${dec.dueDate}T12:00:00.000Z` : null);
+    // A staged item's own status decides visibility (the store keeps what the user cleared); shared thread or
+    // draft dismissals must not hide a sibling the thread staged later.
     if (
+      !isStaged &&
       isDismissed(
         [`dec:${dec.id}`, dec.id, dec.sourceThreadId, dec.draftId, linkedInbox?.id, linkedInbox?.draft?.id],
         decTimestamp,
@@ -771,10 +774,21 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       Boolean(effectiveDraft),
       nowMs,
     );
+    // Second privacy pass over what will actually be shown, including fields filled from linked records.
+    const shownWho = dec.who ?? linkedInbox?.fromName ?? null;
+    const shownRecipient = dec.draftRecipient ?? linkedInbox?.draft?.to ?? linkedInbox?.fromName ?? null;
+    if (
+      isPrivateText(
+        [shownWho, shownRecipient, effectiveDraft, effectiveSourceAccount, linkedAgent?.title, dec.ask ?? linkedInbox?.ask]
+          .filter(Boolean)
+          .join(" "),
+      )
+    )
+      continue;
     items.push({
       id: `dec:${dec.id}`,
       title: dec.title,
-      who: dec.who ?? linkedInbox?.fromName ?? null,
+      who: shownWho,
       ask: dec.ask ?? linkedInbox?.ask ?? null,
       suggestedAction: dec.action ?? linkedInbox?.suggestedAction ?? dec.question,
       approveLabel: dec.approveLabel ?? null,
@@ -797,7 +811,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
       draftId: effectiveDraftId,
       draftHtml: effectiveDraftHtml,
       draftChannel: effectiveDraftChannel,
-      draftRecipient: dec.draftRecipient ?? linkedInbox?.draft?.to ?? linkedInbox?.fromName ?? null,
+      draftRecipient: shownRecipient,
       sourceBodyText: effectiveSourceText,
       sourceBodyHtml: effectiveSourceHtml,
       sourceAccount: effectiveSourceAccount,

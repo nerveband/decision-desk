@@ -44,6 +44,23 @@ import { OriginBadgeStrip, originInputForItem } from "./origin-icons";
  * - Worker threads: adapts strictly to real context (Review draft / Decide / Archive email / Resolve)
  *   and stays completely hidden on plain finished coding or Q&A threads so bogus Approve buttons never appear.
  */
+/** A staged item's id carries its revision. If the open sheet's version is gone (changed or cleared), close it. */
+function useDropStaleStagedTarget(
+  target: RelayTarget | null,
+  setTarget: (t: RelayTarget | null) => void,
+  items: readonly DeskItem[] | undefined,
+  toast: ReturnType<typeof useToast>,
+  sending: boolean,
+) {
+  useEffect(() => {
+    // While our own approval is in flight the item disappears on purpose.
+    if (sending || !target || !items || !target.itemId.startsWith("dec:stage:")) return;
+    if (items.some((i) => i.id === target.itemId)) return;
+    setTarget(null);
+    toast.show("That item changed or was cleared. Look at the new version first.", { variant: "default" });
+  }, [target, items, setTarget, toast, sending]);
+}
+
 export function DeskChatFooterItem({
   agentId,
   theme,
@@ -61,6 +78,7 @@ export function DeskChatFooterItem({
   const [sending, setSending] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const liveStatus = useLiveAgentStatus(agentId, host.id, null);
+  useDropStaleStagedTarget(relayTarget, setRelayTarget, snapshot?.items, toast, sending);
 
   if (!snapshot) return null;
   if (prefs.chatFooterMode === "off") return null;
@@ -116,7 +134,7 @@ export function DeskChatFooterItem({
       setRelayTarget(null);
       setArchiveEmailTarget(null);
       setContextChoiceOpen(false);
-      toast.show(`Relayed to ${res.orchestratorName ?? "orchestrator"}`, { variant: "success" });
+      toast.show(res.savedLocally ? "Cleared here. No thread was told." : `Relayed to ${res.orchestratorName ?? "orchestrator"}`, { variant: "success" });
       await refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Relay failed.");
@@ -144,6 +162,11 @@ export function DeskChatFooterItem({
   const pendingDecisions = isOrchestrator
     ? snapshot.items.filter((i) => i.bucket === "needs-you")
     : threadPending;
+  // The main chat lists the top of the whole desk; a thread lists every one of its own items (capped by the store).
+  const listCap = isOrchestrator ? 12 : pendingDecisions.length;
+  const hiddenCount = pendingDecisions.length - Math.min(listCap, pendingDecisions.length);
+  // Same rule as the single-item footer: no approving while the thread is mid-turn or errored.
+  const threadBusy = !isOrchestrator && (isWorkingLive || liveStatus === "error");
 
   if (showList) {
     return (
@@ -254,19 +277,24 @@ export function DeskChatFooterItem({
           maxWidth={760}
           onClose={() => setDecisionsPopupOpen(false)}
         >
-          <View style={{ gap: 10 }}>
+          <ScrollView style={{ maxHeight: 560 }} contentContainerStyle={{ gap: 10 }}>
             {pendingDecisions.length === 0 ? (
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>
                 All caught up. No pending decisions right now.
               </Text>
             ) : (
-              pendingDecisions.slice(0, 12).map((item) => {
+              pendingDecisions.slice(0, listCap).map((item) => {
                 const hasDraft = Boolean(item.draft?.trim());
                 const needsApproval = itemNeedsApproval(item);
                 const hasGmail = Boolean(item.sourceAccount && item.sourceThreadId);
                 const age = formatRelativeAge(item.timestamp);
 
-                const actionLabel = hasDraft
+                const locked = threadBusy && (hasDraft || needsApproval);
+                const actionLabel = locked
+                  ? liveStatus === "error"
+                    ? "Needs review"
+                    : "Working..."
+                  : hasDraft
                   ? "Review draft"
                   : needsApproval
                     ? "Decide"
@@ -349,6 +377,8 @@ export function DeskChatFooterItem({
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={`${actionLabel} for ${item.title}`}
+                        accessibilityState={{ disabled: locked }}
+                        disabled={locked}
                         onPress={handleRowAction}
                         style={({ pressed }) => ({
                           minHeight: 32,
@@ -359,7 +389,7 @@ export function DeskChatFooterItem({
                           borderColor: theme.colors.border,
                           justifyContent: "center",
                           flexShrink: 0,
-                          opacity: pressed ? 0.8 : 1,
+                          opacity: locked ? 0.55 : pressed ? 0.8 : 1,
                         })}
                       >
                         <Text
@@ -392,7 +422,10 @@ export function DeskChatFooterItem({
               })
             )}
 
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", paddingTop: 4 }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, paddingTop: 4 }}>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, flexShrink: 1 }}>
+                {hiddenCount > 0 ? `${hiddenCount} more in the full desk` : ""}
+              </Text>
               <DeskButton
                 label="Open full Decision Desk"
                 icon="ArrowUpRight"
@@ -404,7 +437,7 @@ export function DeskChatFooterItem({
                 }}
               />
             </View>
-          </View>
+          </ScrollView>
         </DeskSheetModal>
 
         <RelaySheetModal
@@ -947,6 +980,7 @@ export function DeskAgentContextPanel({
   const { relayDecision } = useDeskActions();
   const [relayTarget, setRelayTarget] = useState<RelayTarget | null>(null);
   const [sending, setSending] = useState(false);
+  useDropStaleStagedTarget(relayTarget, setRelayTarget, snapshot?.items, toast, sending);
 
   const linkedItem = useMemo(
     () => (snapshot ? itemsForAgent(snapshot.items, params.agentId)[0] ?? null : null),
@@ -981,7 +1015,7 @@ export function DeskAgentContextPanel({
         return;
       }
       setRelayTarget(null);
-      toast.show(`Relayed to ${res.orchestratorName ?? "orchestrator"}`, { variant: "success" });
+      toast.show(res.savedLocally ? "Cleared here. No thread was told." : `Relayed to ${res.orchestratorName ?? "orchestrator"}`, { variant: "success" });
       await refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Relay failed.");
@@ -1206,6 +1240,7 @@ export function DeskWorkspacePanel({
   const [relayTarget, setRelayTarget] = useState<RelayTarget | null>(null);
   const [startSeed, setStartSeed] = useState<StartTaskSeed | null>(null);
   const [sending, setSending] = useState(false);
+  useDropStaleStagedTarget(relayTarget, setRelayTarget, snapshot?.items, toast, sending);
 
   const badge = snapshot?.workspaceBadges[workspaceId];
   const clientSlug = badge?.clientSlug ?? null;
@@ -1239,7 +1274,7 @@ export function DeskWorkspacePanel({
       }
       setRelayTarget(null);
       setStartSeed(null);
-      toast.show(`Relayed to ${res.orchestratorName ?? "orchestrator"}`, { variant: "success" });
+      toast.show(res.savedLocally ? "Cleared here. No thread was told." : `Relayed to ${res.orchestratorName ?? "orchestrator"}`, { variant: "success" });
       await refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Relay failed.");

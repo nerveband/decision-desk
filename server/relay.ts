@@ -195,8 +195,15 @@ export async function relayDecisionToOrchestrator(
   paseo: PluginHandlerContext["paseo"],
   staged: StagedDecision | null = null,
 ) {
-  const target = findOrchestratorAgent(agents, config);
-  const messageSent = formatRelayMessage(input, staged);
+  const orchestrator = findOrchestratorAgent(agents, config);
+  // Fresh installs often have no orchestrator: a staged item then goes straight back to the thread that staged it.
+  const stagingThread =
+    !orchestrator && staged?.agentId ? agents.find((a) => a.id === staged.agentId && !a.archivedAt) ?? null : null;
+  const target = orchestrator ?? stagingThread;
+  const base = formatRelayMessage(input, staged);
+  const messageSent = stagingThread
+    ? `${base}\n(No orchestrator thread is set up, so this came straight to you, the thread that staged it. Act on it yourself.)`
+    : base;
   const relayedAt = new Date().toISOString();
 
   if (!target) {
@@ -206,7 +213,7 @@ export async function relayDecisionToOrchestrator(
       orchestratorName: null,
       relayedAt,
       messageSent,
-      error: `No active Paseo agent found with label ${config.orchestratorLabelKey}=${config.orchestratorLabelValue}.`,
+      error: `No orchestrator thread found (label ${config.orchestratorLabelKey}=${config.orchestratorLabelValue}). Set one up in Decision Desk settings, or tell the thread directly.`,
     };
   }
 

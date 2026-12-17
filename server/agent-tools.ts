@@ -107,10 +107,14 @@ export function createStagingTools(resolveStorePath: ResolveStorePath) {
       outcome: z.enum(["sent", "done", "dismissed"]).default("done"),
     }),
     async execute(input, { agent }) {
-      const hit = await resolveStagedDecision(await resolveStorePath(), input.id, input.outcome, agent.id);
-      return hit
-        ? { text: `Resolved ${hit.id} (${input.outcome}).` }
-        : { text: `No open item from this thread matches ${input.id}.`, isError: true };
+      try {
+        const hit = await resolveStagedDecision(await resolveStorePath(), input.id, input.outcome, { kind: "owner", agentId: agent.id });
+        return hit
+          ? { text: `Resolved ${hit.id} (${input.outcome}).` }
+          : { text: `No open item from this thread matches ${input.id}.`, isError: true };
+      } catch (err) {
+        return { text: err instanceof Error ? err.message : String(err), isError: true };
+      }
     },
   });
 
@@ -121,7 +125,12 @@ export function createStagingTools(resolveStorePath: ResolveStorePath) {
       "List the Decision Desk items this thread staged, including ones the user approved or dismissed in the desk.",
     input: z.object({}),
     async execute(_input, { agent }) {
-      const items = await listStagedDecisions(await resolveStorePath(), { agentId: agent.id, includeResolved: true });
+      let items: Awaited<ReturnType<typeof listStagedDecisions>>;
+      try {
+        items = await listStagedDecisions(await resolveStorePath(), { agentId: agent.id, ownerOnly: true, includeResolved: true });
+      } catch (err) {
+        return { text: err instanceof Error ? err.message : String(err), isError: true };
+      }
       const label = (x: (typeof items)[number]) =>
         x.status === "open" ? "open" : `${x.outcome ?? "resolved"}${x.resolvedBy === "desk" ? " by user in desk" : ""}`;
       return {
@@ -136,24 +145,43 @@ export function createStagingTools(resolveStorePath: ResolveStorePath) {
   return [stage, resolve, list];
 }
 
+const PATH_TTL_MS = 30_000;
+
 export function registerStagingHook(server: PluginServerContext, resolveStorePath: ResolveStorePath) {
   const tools = createStagingTools(resolveStorePath);
   let cli: string | null | undefined;
+  // Settings rarely change; a short cache keeps config reads off most agent opens.
+  let cached: { path: string; at: number } | null = null;
+  const storePathCached = async () => {
+    if (cached && Date.now() - cached.at < PATH_TTL_MS) return cached.path;
+    const p = await resolveStorePath();
+    cached = { path: p, at: Date.now() };
+    return p;
+  };
   server.addHook("agent.open.before", async ({ request }) => {
-    if (request.background) return undefined;
-    // Older daemons have no capabilities field and accept both.
-    const caps = (request as { capabilities?: { tools?: boolean; appendSystemPrompt?: boolean } }).capabilities;
-    const canTools = caps?.tools !== false;
-    const canPrompt = caps?.appendSystemPrompt !== false;
-    if (cli === undefined) cli = findCliPath();
-    const storePath = await resolveStorePath();
-    const note = canPrompt ? deskStagingInstructions(canTools, cli ? cliCommand(cli) : null) : null;
-    return {
-      ...request,
-      // The CLI fallback then writes exactly where the desk reads, whatever the host settings say.
-      env: { ...request.env, DECISION_DESK_STAGED_PATH: storePath },
-      ...(canTools ? { tools: [...request.tools, ...tools] } : {}),
-      ...(note ? { appendSystemPrompt: [...(request.appendSystemPrompt ?? []), note] } : {}),
-    };
+    // History opens only replay a transcript; background helpers never talk to the user.
+    if (request.background || request.purpose === "history") return undefined;
+    try {
+      // Older daemons have no capabilities field and accept both.
+      const ext = request as { capabilities?: { tools?: boolean; appendSystemPrompt?: boolean }; disabledTools?: string[] };
+      const disabled = new Set(ext.disabledTools ?? []);
+      const allowed = tools.filter((t) => !disabled.has(t.name));
+      const canTools = ext.capabilities?.tools !== false && allowed.some((t) => t.name === "stage_decision");
+      const canPrompt = ext.capabilities?.appendSystemPrompt !== false;
+      const storePath = await storePathCached();
+      if (!canTools && cli === undefined) cli = findCliPath();
+      const note = canPrompt ? deskStagingInstructions(canTools, !canTools && cli ? cliCommand(cli) : null) : null;
+      return {
+        ...request,
+        // The CLI fallback then writes exactly where the desk reads, whatever the host settings say.
+        env: { ...request.env, DECISION_DESK_STAGED_PATH: storePath },
+        ...(canTools ? { tools: [...request.tools, ...allowed] } : {}),
+        ...(note ? { appendSystemPrompt: [...(request.appendSystemPrompt ?? []), note] } : {}),
+      };
+    } catch (err) {
+      // Staging is optional; a bad config must never block opening a thread.
+      console.warn(`[decision-desk] skipped staging setup: ${err instanceof Error ? err.message : String(err)}`);
+      return undefined;
+    }
   });
 }

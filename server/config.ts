@@ -41,6 +41,24 @@ export interface DeskRuntimeConfig {
   };
 }
 
+/** A hand-edited config with a number where text belongs must not throw; treat that field as unset. */
+function dropMistypedStrings(cfg: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...cfg };
+  const textKeys = [
+    "userName", "orchestratorLabel", "openLoopsPath", "stateJsonPath", "routesYamlPath", "decisionsJsonPath",
+    "inboxFeedPath", "gmailTriageLogPath", "proactiveQueuePath", "calendarProposalsPath", "campaignRadarPath",
+    "briefsPath", "collectorHealthPath", "refreshCommand",
+  ];
+  for (const k of textKeys) if (k in out && typeof out[k] !== "string") delete out[k];
+  const pwa = out.pwa;
+  if (pwa && typeof pwa === "object" && !Array.isArray(pwa)) {
+    const p = { ...(pwa as Record<string, unknown>) };
+    for (const k of ["host", "authToken", "publicOrigin", "paseoUrl"]) if (k in p && typeof p[k] !== "string") delete p[k];
+    out.pwa = p;
+  } else delete out.pwa;
+  return out;
+}
+
 export function expandTilde(filePath: string | null | undefined): string | null {
   const raw = (filePath ?? "").trim();
   if (!raw) return null;
@@ -107,7 +125,7 @@ export async function loadRuntimeConfig(
     const raw = await fsp.readFile(resolvedConfigPath, "utf8");
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      fileCfg = parsed as LocalConfigFile;
+      fileCfg = dropMistypedStrings(parsed as Record<string, unknown>) as LocalConfigFile;
       configLoaded = true;
     }
   } catch {

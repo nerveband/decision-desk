@@ -61,10 +61,11 @@ import {
   mergeStagedWithSynced,
   parseStagedRef,
   releaseStagedClaim,
+  reopenStagedDecision,
   resolveStagedByGmailThread,
   resolveStagedDecision,
   stagedAsDecisionsJson,
-  stagedDecisionsPath,
+  stagedPathFor,
 } from "./staged-store";
 import { parseFeedReliability } from "../shared/reliability";
 import { createPwaCompanionServer } from "./pwa/pwa-server";
@@ -307,7 +308,7 @@ export function createDeskHandlers(
         snoozedKeys,
         canvasState,
         live,
-        stagedItems,
+        stagedRes,
       ] = await Promise.all([
         readTextSafe(config.openLoopsPath),
         readTextSafe(config.stateJsonPath),
@@ -326,7 +327,10 @@ export function createDeskHandlers(
         loadSnoozedKeys(),
         loadCanvasState(),
         paseoClient ? fetchLivePaseo(paseoClient) : Promise.resolve({ agents: [], workspaces: [] }),
-        listStagedDecisions(stagedDecisionsPath(config.decisionsJsonPath)),
+        listStagedDecisions(stagedPathFor(config.decisionsJsonPath)).then(
+          (items) => ({ items, error: null as string | null }),
+          (err) => ({ items: [], error: err instanceof Error ? err.message : String(err) }),
+        ),
       ]);
 
       // Use live inbox-feed.json as authoritative when present; fall back to append-only
@@ -355,7 +359,7 @@ export function createDeskHandlers(
         calendarEvents: feedExtras.calendarEvents,
         routes: routesFile.ok ? parseRoutesYaml(routesFile.text) : [],
         explicitDecisions: mergeStagedWithSynced(
-          parseExplicitDecisionsJson(stagedAsDecisionsJson(stagedItems)),
+          parseExplicitDecisionsJson(stagedAsDecisionsJson(stagedRes.items)),
           decisionsFile.ok ? parseExplicitDecisionsJson(decisionsFile.text) : [],
         ),
         inboxMessages: mergedInbox,
@@ -365,7 +369,11 @@ export function createDeskHandlers(
           : [],
         campaignAlerts: campaignFile.ok ? parseCampaignRadarJson(campaignFile.text) : [],
         fileBriefs: briefsRes.briefs,
-        collectorWarnings: healthFile.ok ? parseCollectorWarnings(healthFile.text) : [],
+        collectorWarnings: [
+          // An unreadable staged store must show up, not look like an empty desk.
+          ...(stagedRes.error ? [`Staged decisions could not be read: ${stagedRes.error}`] : []),
+          ...(healthFile.ok ? parseCollectorWarnings(healthFile.text) : []),
+        ],
         clientOverrides,
         dismissedKeys,
         snoozedKeys,
@@ -453,7 +461,7 @@ export function createDeskHandlers(
   const APPROVE_ACTIONS = new Set(["approve", "approve_close", "approve_wait"]);
 
   async function stagedStorePath(config?: DeskRuntimeConfig): Promise<string> {
-    return stagedDecisionsPath((config ?? (await resolveCurrentConfig(settingsHandle))).decisionsJsonPath);
+    return stagedPathFor((config ?? (await resolveCurrentConfig(settingsHandle))).decisionsJsonPath);
   }
 
   function relayRefusal(message: string) {
@@ -501,12 +509,13 @@ export function createDeskHandlers(
     }
     if (!rec) {
       return input.action === "dismiss"
-        ? { ...relayRefusal(""), ok: true, orchestratorName: "Decision Desk (saved locally)", error: undefined }
+        ? { ...relayRefusal(""), ok: true, savedLocally: true, error: undefined }
         : relayRefusal("This staged item no longer exists.");
     }
     return relayDecisionToOrchestrator(input, agents, config, paseo, rec);
   }
 
+  /** Throws when the clear could not be saved, so the desk never reports a clear that didn't stick. */
   async function persistDismissalIfCleared(
     input: RpcInput<typeof deskRelayDecisionRpc>,
   ): Promise<void> {
@@ -517,24 +526,25 @@ export function createDeskHandlers(
       input.action === "approve" ||
       input.action === "archive_email";
     if (!clearsQueue) return;
-    // Clear staged items at the source too: the exact primary id, or for a mailbox draft card,
-    // the staged copies of that same Gmail draft.
-    try {
-      const storePath = await stagedStorePath();
-      const outcome = input.action === "dismiss" ? "dismissed" : input.action === "archive_email" ? "done" : "approved";
-      const ref = parseStagedRef(input.itemId);
-      if (ref) await resolveStagedDecision(storePath, ref.id, outcome, null, "desk");
-      else if (input.draftId && input.threadId) await resolveStagedByGmailThread(storePath, input.account, input.threadId, outcome);
-    } catch (err) {
-      console.error("[decision-desk] Failed to resolve staged item:", err);
+    const outcome = input.action === "dismiss" ? "dismissed" : input.action === "archive_email" ? "done" : "approved";
+    const ref = parseStagedRef(input.itemId);
+    if (ref) {
+      // Staged items are cleared at the source only. Their status governs visibility, so no dismissal keys
+      // (which could hide sibling items on the same thread).
+      await resolveStagedDecision(await stagedStorePath(), ref.id, outcome, { kind: "desk" });
+      return;
+    }
+    if (input.draftId && input.threadId) {
+      await resolveStagedByGmailThread(await stagedStorePath(), input.account, input.threadId, outcome);
     }
     const keys = collectClearedKeys(input);
     if (keys.length === 0) return;
-    try {
-      await saveDismissedKeys({ keys, action: input.action, title: input.title });
-    } catch (err) {
-      console.error("[decision-desk] Failed to persist dismissal keys:", err);
-    }
+    await saveDismissedKeys({ keys, action: input.action, title: input.title });
+  }
+
+  function persistFailure(err: unknown) {
+    console.error("[decision-desk] Failed to save clear:", err);
+    return relayRefusal(`Could not save this in Decision Desk: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   async function relayDecision(
@@ -545,28 +555,46 @@ export function createDeskHandlers(
     const config = await resolveCurrentConfig(settingsHandle);
     const live = await fetchLivePaseo(ctx.paseo);
     if (input.action === "dismiss") {
-      // Persist local dismissal immediately so tapping Dismiss/Done never fails or bounces back
-      // even if the orchestrator thread is busy or momentarily unreachable.
-      await persistDismissalIfCleared(input);
+      // Persist the dismissal first so tapping Dismiss never bounces back even if the orchestrator is busy.
+      try {
+        await persistDismissalIfCleared(input);
+      } catch (err) {
+        return persistFailure(err);
+      }
       const res = await relayWithStaged(input, live.agents, config, ctx.paseo);
-      if (res.ok) return res;
-      return {
-        ...res,
-        ok: true,
-        orchestratorName: res.orchestratorName ?? "Decision Desk (saved locally)",
-        error: undefined,
-      };
+      // Saved here but nothing reached a thread: say so, instead of claiming it was relayed.
+      return res.ok ? res : { ...res, ok: true, savedLocally: true, error: undefined };
     }
     const res = await relayWithStaged(input, live.agents, config, ctx.paseo);
     if (res.ok) {
-      await persistDismissalIfCleared(input);
+      try {
+        await persistDismissalIfCleared(input);
+      } catch (err) {
+        return { ...res, error: `Sent, but could not clear it from the desk: ${err instanceof Error ? err.message : String(err)}` };
+      }
     }
     return res;
   }
 
+  /** Undo: removes desk dismissal keys and reopens staged items the desk dismissed (never approved ones). */
   async function undismissItems(input: RpcInput<typeof deskUndismissRpc>) {
-    const removed = await removeDismissedKeys(input.keys);
-    return { ok: true, removed };
+    const stagedRefs = input.keys.filter((k) => parseStagedRef(k));
+    const otherKeys = input.keys.filter((k) => !parseStagedRef(k));
+    let removed = otherKeys.length ? await removeDismissedKeys(otherKeys) : 0;
+    let allReopened = true;
+    if (stagedRefs.length) {
+      const storePath = await stagedStorePath();
+      const seen = new Set<string>();
+      for (const ref of stagedRefs) {
+        const id = parseStagedRef(ref)!.id;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        if (await reopenStagedDecision(storePath, ref)) removed++;
+        else allReopened = false;
+      }
+    }
+    // A staged item that was approved (or changed) can't be undone here; report it instead of faking success.
+    return { ok: allReopened, removed };
   }
 
   async function snoozeItems(input: RpcInput<typeof deskSnoozeRpc>) {
@@ -902,13 +930,13 @@ export function createDeskHandlers(
     void resolveCurrentConfig(settingsHandle).then((config) => {
       if (closed || ctx.signal.aborted) return;
       try {
-        fs.mkdirSync(path.dirname(stagedDecisionsPath(config.decisionsJsonPath)), { recursive: true });
+        fs.mkdirSync(path.dirname(stagedPathFor(config.decisionsJsonPath)), { recursive: true });
       } catch {}
       const targets: [string | null, string][] = [
         [config.openLoopsPath, "open-loops"],
         [config.stateJsonPath, "state"],
         [config.decisionsJsonPath, "decisions"],
-        [stagedDecisionsPath(config.decisionsJsonPath), "staged"],
+        [stagedPathFor(config.decisionsJsonPath), "staged"],
         [config.inboxFeedPath, "inbox"],
         [resolveReceiptsPath(config.inboxFeedPath), "receipts"],
         [config.gmailTriageLogPath, "gmail-triage"],

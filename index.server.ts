@@ -2,7 +2,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { createDeskHandlers } from "./server/snapshot";
 import { registerStagingHook } from "./server/agent-tools";
 import { loadRuntimeConfig } from "./server/config";
-import { stagedDecisionsPath } from "./server/staged-store";
+import { stagedPathFor } from "./server/staged-store";
 import {
   deskHostSettings,
   deskParkIdeaRpc,
@@ -37,7 +37,7 @@ export default function contribute(server: PluginServerContext) {
   registerStagingHook(server, async () => {
     const state = await hostSettings.read().catch(() => null);
     const config = await loadRuntimeConfig(state?.status === "ready" ? state.values : null);
-    return stagedDecisionsPath(config.decisionsJsonPath);
+    return stagedPathFor(config.decisionsJsonPath);
   });
 
   return () => {
