@@ -278,3 +278,16 @@ export function resolveThreadFooterIntent({
     item: linkedItem,
   };
 }
+
+/**
+ * Every desk item a thread owns, most actionable first (needs-you drafts, then needs-you decisions,
+ * then the rest). A thread can stage several drafts and decisions, so never pick just the first match.
+ */
+export function itemsForAgent(items: DeskItem[], agentId: string): DeskItem[] {
+  const rank = (i: DeskItem) => (i.bucket === "needs-you" ? 0 : 2) + (i.draft?.trim() ? 0 : 1);
+  return items
+    .filter((i) => i.agentId === agentId)
+    .map((item, idx) => ({ item, idx }))
+    .sort((a, b) => rank(a.item) - rank(b.item) || a.idx - b.idx)
+    .map((x) => x.item);
+}

@@ -9,7 +9,7 @@ import { ComposerPill, Icon, ScrollView, useToast } from "@getpaseo/plugin/clien
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { mergeAttachments, mergePreviewLinks, type DeskItem } from "../shared/contracts";
-import { itemNeedsApproval, resolveThreadFooterIntent } from "../shared/thread-actions";
+import { itemNeedsApproval, itemsForAgent, resolveThreadFooterIntent } from "../shared/thread-actions";
 import {
   ArchiveConfirmModal,
   ClientMonogram,
@@ -66,7 +66,11 @@ export function DeskChatFooterItem({
   if (prefs.chatFooterMode === "off") return null;
 
   const isOrchestrator = snapshot.orchestratorId === agentId;
-  const linkedItem = snapshot.items.find((i) => i.agentId === agentId) ?? null;
+  const threadItems = itemsForAgent(snapshot.items, agentId);
+  const threadPending = threadItems.filter((i) => i.bucket === "needs-you");
+  // A thread with several open drafts or decisions gets the same list popup as the main chat.
+  const showList = isOrchestrator || threadPending.length > 1;
+  const linkedItem = threadItems[0] ?? null;
   const linkedInbox = snapshot.inboxMessages.find((m) => m.linkedAgentId === agentId) ?? null;
   const isWorkingLive =
     liveStatus === "running" ||
@@ -137,9 +141,11 @@ export function DeskChatFooterItem({
     }
   }
 
-  const pendingDecisions = snapshot.items.filter((i) => i.bucket === "needs-you");
+  const pendingDecisions = isOrchestrator
+    ? snapshot.items.filter((i) => i.bucket === "needs-you")
+    : threadPending;
 
-  if (isOrchestrator) {
+  if (showList) {
     return (
       <>
         <View
@@ -184,8 +190,14 @@ export function DeskChatFooterItem({
                 lineHeight: 18,
               }}
             >
-              {snapshot.counts.needsYou} need you · {snapshot.counts.inboxActionable} inbox
-              {snapshot.counts.calendar > 0 ? ` · ${snapshot.counts.calendar} cal` : ""}
+              {isOrchestrator ? (
+                <>
+                  {snapshot.counts.needsYou} need you · {snapshot.counts.inboxActionable} inbox
+                  {snapshot.counts.calendar > 0 ? ` · ${snapshot.counts.calendar} cal` : ""}
+                </>
+              ) : (
+                `${threadPending.length} waiting on you from this thread`
+              )}
             </Text>
           </Pressable>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
@@ -793,9 +805,11 @@ export function DeskComposerPill({
   if (!snapshot || typeof ComposerPill !== "function") return null;
 
   const isOrchestrator = snapshot.orchestratorId === agentId;
-  const linkedItem = snapshot.items.find((i) => i.agentId === agentId) ?? null;
+  const threadItems = itemsForAgent(snapshot.items, agentId);
+  const linkedItem = threadItems[0] ?? null;
   const linkedInbox = snapshot.inboxMessages.find((m) => m.linkedAgentId === agentId) ?? null;
   const hasDraft = Boolean(linkedItem?.draft || linkedInbox?.draft);
+  const draftCount = threadItems.filter((i) => i.bucket === "needs-you" && i.draft?.trim()).length;
   const hasEmail = Boolean(linkedItem?.sourceBodyHtml || linkedInbox?.bodyHtml || linkedInbox);
   const refCount =
     mergePreviewLinks(linkedItem?.previewLinks, linkedInbox?.previewLinks).length +
@@ -818,7 +832,7 @@ export function DeskComposerPill({
   return (
     <ComposerPill
       icon={hasDraft ? "MailCheck" : hasEmail ? "Mail" : "Link"}
-      label={hasDraft ? "Draft ready" : hasEmail ? "Source email" : "Links & files"}
+      label={draftCount > 1 ? `${draftCount} drafts ready` : hasDraft ? "Draft ready" : hasEmail ? "Source email" : "Links & files"}
       title="Quick look: draft, links, files, and source message"
       onPress={() => openPopover(DeskPillPopover)}
     />
@@ -833,7 +847,9 @@ function DeskPillPopover({
   openScreen,
 }: PluginComposerPillPopoverProps) {
   const { data: snapshot } = useDeskSnapshot(host.id);
-  const linkedItem = snapshot?.items.find((i) => i.agentId === agentId) ?? null;
+  const threadItems = snapshot ? itemsForAgent(snapshot.items, agentId) : [];
+  const linkedItem = threadItems[0] ?? null;
+  const otherDrafts = threadItems.slice(1).filter((i) => i.bucket === "needs-you" && i.draft?.trim());
   const linkedInbox = snapshot?.inboxMessages.find((m) => m.linkedAgentId === agentId) ?? null;
   const draftHtml = linkedItem?.draftHtml ?? linkedInbox?.draft?.bodyHtml ?? null;
   const draftText = linkedItem?.draft ?? linkedInbox?.draft?.bodyText ?? null;
@@ -847,7 +863,7 @@ function DeskPillPopover({
     <ScrollView style={{ maxHeight: 620 }} contentContainerStyle={{ padding: 14, gap: 12, maxWidth: 460 }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
         <Text style={{ color: theme.colors.foreground, fontSize: 16, fontWeight: "600" }}>
-          {draftText ? "Staged outgoing draft" : hasRefs && !emailText ? "Links & files" : "Linked source email"}
+          {draftText ? (otherDrafts.length > 0 ? `${otherDrafts.length + 1} staged drafts` : "Staged outgoing draft") : hasRefs && !emailText ? "Links & files" : "Linked source email"}
         </Text>
         <Pressable
           accessibilityRole="button"
@@ -864,9 +880,18 @@ function DeskPillPopover({
         </Pressable>
       </View>
 
+      {draftText && otherDrafts.length > 0 && linkedItem ? (
+        <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>{linkedItem.title}</Text>
+      ) : null}
       {draftText ? (
         <DeskHtmlView html={draftHtml} fallbackText={draftText} theme={theme} maxHeight={260} />
       ) : null}
+      {otherDrafts.map((d) => (
+        <View key={d.id} style={{ gap: 6 }}>
+          <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "600" }}>{d.title}</Text>
+          <DeskHtmlView html={d.draftHtml} fallbackText={d.draft ?? ""} theme={theme} maxHeight={260} />
+        </View>
+      ))}
 
       {hasRefs ? (
         <View style={{ gap: 6 }}>
@@ -916,7 +941,7 @@ export function DeskAgentContextPanel({
   const [sending, setSending] = useState(false);
 
   const linkedItem = useMemo(
-    () => snapshot?.items.find((i) => i.agentId === params.agentId) ?? null,
+    () => (snapshot ? itemsForAgent(snapshot.items, params.agentId)[0] ?? null : null),
     [snapshot, params.agentId],
   );
   const linkedInbox = useMemo(

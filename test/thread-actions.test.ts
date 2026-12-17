@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DeskItem } from "../shared/contracts";
-import { itemNeedsApproval, resolveThreadFooterIntent } from "../shared/thread-actions";
+import { itemNeedsApproval, itemsForAgent, resolveThreadFooterIntent } from "../shared/thread-actions";
 
 function makeItem(overrides: Partial<DeskItem> = {}): DeskItem {
   return {
@@ -163,4 +163,17 @@ test("thread footer adapts strictly to thread context and hides Approve on plain
     }),
     { kind: "none" },
   );
+});
+
+test("a thread with several staged items keeps all of them, drafts first", () => {
+  const mk = (id: string, bucket: string, draft: string | null, agentId = "a1") =>
+    ({ id, bucket, draft, agentId }) as unknown as DeskItem;
+  const items = [
+    mk("paseo:a1", "working", null),
+    mk("dec:deploy", "needs-you", null),
+    mk("dec:ali", "needs-you", "Salaam Ali"),
+    mk("dec:other", "needs-you", "x", "a2"),
+    mk("dec:lisa", "needs-you", "Salaam Lisa"),
+  ];
+  assert.deepEqual(itemsForAgent(items, "a1").map((i) => i.id), ["dec:ali", "dec:lisa", "dec:deploy", "paseo:a1"]);
 });
