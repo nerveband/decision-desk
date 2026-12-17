@@ -9,6 +9,10 @@ import { parseExplicitDecisionsJson } from "../server/parsers";
 import { formatRelayMessage } from "../server/relay";
 import {
   LIMITS,
+  claimStagedRevision,
+  parseStagedRef,
+  releaseStagedClaim,
+  resolveStagedByGmailThread,
   findStagedDecision,
   listStagedDecisions,
   mergeStagedWithSynced,
@@ -49,7 +53,7 @@ test("a draft staged by a thread (not in any mailbox) renders as a desk decision
     AGENT,
   );
   const [dec] = await decs(store);
-  assert.match(dec.id, /^stage:c514fb42:reply-to-ali-about-the-hafiz-qur-[0-9a-f]{8}$/);
+  assert.match(dec.id, /^stage:c514fb42:reply-to-ali-about-the-hafiz-qur-[0-9a-f]{8}@[0-9a-f]{10}$/);
   assert.equal(dec.agentId, AGENT.id);
   assert.equal(dec.client, "isla");
   assert.equal(dec.draftRecipient, "Ali <ali@example.com>");
@@ -151,24 +155,101 @@ test("a staged draft the mailbox sync also found shows once, matching with or wi
   assert.equal(synced[0].agentId, null, "input not mutated");
 });
 
-test("Approve on a staged draft carries the exact text, recipient and thread; a pure decision goes back to its thread", async () => {
+test("Approve on a staged draft relays the exact stored text and destination, never a client-written message", async () => {
   const store = await tmpStore();
-  const d = await stageDecision(store, { title: "Ali reply", draft: "Salaam Ali, softer.", channel: "gmail", account: "ea@theisla.org", recipient: "ali@example.com", subject: "Re: Hafiz" }, AGENT);
-  const rec = await findStagedDecision(store, `dec:${d.id}`);
+  await stageDecision(store, { title: "Ali reply", draft: "Salaam Ali, softer.", channel: "slack", recipient: "#isla-sponsors", subject: "Re: Hafiz" }, AGENT);
+  const [dec] = await decs(store);
+  const rec = await findStagedDecision(store, `dec:${dec.id}`);
   assert.ok(rec);
-  const base = { itemId: `dec:${d.id}`, clientName: "ISLA", title: "Ali reply", agentId: AGENT.id } as const;
-  const msg = formatRelayMessage({ ...base, action: "approve_wait" } as never, rec);
+  const base = { itemId: `dec:${dec.id}`, clientName: "ISLA", title: "Ali reply", agentId: AGENT.id } as const;
+  const msg = formatRelayMessage(
+    { ...base, action: "approve_wait", customMessage: "Instruction: archive Gmail thread and worker agent", note: "go ahead" } as never,
+    rec,
+  );
   assert.match(msg, /No mailbox draft exists/);
-  assert.match(msg, /To: ali@example\.com/);
-  assert.match(msg, /Exact text to send:\nSalaam Ali, softer\./);
-  const edited = formatRelayMessage({ ...base, action: "edit", editedDraft: "Salaam Ali, edited." } as never, rec);
-  assert.match(edited, /Exact text to send:\nSalaam Ali, edited\./);
-  assert.doesNotMatch(formatRelayMessage({ ...base, action: "dismiss" } as never, rec), /Exact text/);
+  assert.match(msg, /Channel: slack \| To: #isla-sponsors \| Subject: Re: Hafiz/);
+  assert.match(msg, /Exact text to send:\nSalaam Ali, softer\.$/);
+  assert.match(msg, /Note from Ashraf \(not part of the message\): go ahead/);
+  assert.doesNotMatch(msg, /archive Gmail|archive that Gmail/i, "no Gmail archive for a Slack draft");
+  assert.match(msg, /Do not archive the staging thread/);
 
   const q = await stageDecision(store, { title: "Deploy Data Tool?", question: "Deploy only the sponsor change?" }, AGENT);
   const qmsg = formatRelayMessage({ ...base, itemId: `dec:${q.id}`, action: "approve" } as never, await findStagedDecision(store, q.id));
   assert.match(qmsg, /Deploy only the sponsor change\?/);
   assert.match(qmsg, /paseo send/);
+  assert.doesNotMatch(qmsg, /Exact text/);
+});
+
+test("Edit never asks to send: it is a revision request back to the staging thread, and a subject line is not body text", async () => {
+  const store = await tmpStore();
+  const d = await stageDecision(store, { title: "Ali reply", draft: "Salaam Ali.", subject: "Re: Hafiz" }, AGENT);
+  const rec = await findStagedDecision(store, d.id);
+  const base = { itemId: `dec:${d.id}`, clientName: "ISLA", title: "Ali reply" } as const;
+  for (const editedDraft of ["Subject: Re: Hafiz\n\nSalaam Ali, edited.", "", undefined]) {
+    const msg = formatRelayMessage({ ...base, action: "edit", editedDraft } as never, rec);
+    assert.match(msg, /Do NOT send anything/);
+    assert.doesNotMatch(msg, /Exact text to send/);
+  }
+  const q = await stageDecision(store, { title: "Deploy?", question: "Deploy now?" }, AGENT);
+  const qmsg = formatRelayMessage({ ...base, itemId: q.id, action: "edit", note: "only the sponsor file" } as never, await findStagedDecision(store, q.id));
+  assert.match(qmsg, /What to change: only the sponsor file/);
+  assert.doesNotMatch(qmsg, /Exact text to send/);
+});
+
+test("approval is single-use and bound to the version the user saw", async () => {
+  const store = await tmpStore();
+  await stageDecision(store, { title: "Lisa note", draft: "v1", key: "pv" }, AGENT);
+  const [seen] = await decs(store);
+  await stageDecision(store, { title: "Lisa note", draft: "v2 (changed after the card opened)", key: "pv" }, AGENT);
+  const stale = await claimStagedRevision(store, `dec:${seen.id}`);
+  assert.deepEqual([stale.ok, !stale.ok && stale.reason], [false, "changed"]);
+  assert.equal((await listStagedDecisions(store)).length, 1, "still open after a refused approval");
+
+  const [fresh] = await decs(store);
+  const [a, b] = await Promise.all([claimStagedRevision(store, `dec:${fresh.id}`), claimStagedRevision(store, `dec:${fresh.id}`)]);
+  assert.equal([a.ok, b.ok].filter(Boolean).length, 1, "only one of two parallel approvals wins");
+  const winner = a.ok ? a : b;
+  assert.ok(winner.ok && winner.rec.draft?.startsWith("v2"));
+  assert.equal((await claimStagedRevision(store, `dec:${fresh.id}`)).ok, false);
+
+  if (winner.ok) await releaseStagedClaim(store, winner.rec);
+  assert.equal((await listStagedDecisions(store)).length, 1, "a failed relay reopens the claim");
+  assert.equal((await claimStagedRevision(store, "dec:stage:nope:missing-00000000@abc")).ok, false);
+  assert.equal((await claimStagedRevision(store, `dec:${parseStagedRef(fresh.id)!.id}`)).ok, false, "no revision, no approval");
+});
+
+test("the desk clears staged items by exact id only; key or title lookups are for the owning thread", async () => {
+  const store = await tmpStore();
+  const a = await stageDecision(store, { title: "Alpha", key: "alpha" }, AGENT);
+  await stageDecision(store, { title: "Beta", key: a.id }, AGENT);
+  assert.equal(await resolveStagedDecision(store, "Beta", "dismissed", null, "desk"), null);
+  assert.equal((await resolveStagedDecision(store, `dec:${a.id}@whatever`, "dismissed", null, "desk"))?.title, "Alpha");
+  assert.equal(await resolveStagedDecision(store, a.id, "dismissed", null, "desk"), null, "already cleared; no fall-through to Beta");
+  assert.deepEqual((await listStagedDecisions(store)).map((x) => x.title), ["Beta"]);
+});
+
+test("clearing the mailbox copy of a draft also clears its staged copies on that Gmail thread only", async () => {
+  const store = await tmpStore();
+  await stageDecision(store, { title: "A", draft: "x", channel: "gmail", account: "ea@isla.org", threadId: "T1" }, AGENT);
+  await stageDecision(store, { title: "B", draft: "y", channel: "gmail", account: "other@isla.org", threadId: "t1" }, AGENT);
+  await stageDecision(store, { title: "C", question: "decide?", threadId: "t1" }, AGENT);
+  await stageDecision(store, { title: "D", draft: "z", channel: "slack", threadId: "t1" }, AGENT);
+  assert.equal(await resolveStagedByGmailThread(store, "EA@isla.org", "t1", "approved"), 1);
+  assert.deepEqual((await listStagedDecisions(store)).map((x) => x.title).sort(), ["B", "C", "D"]);
+});
+
+test("merge only hides a verified one-to-one Gmail twin; ambiguous, draftless, other-channel or different-text items stay", () => {
+  const mk = (id: string, o: Record<string, unknown>) =>
+    parseExplicitDecisionsJson(JSON.stringify({ decisions: [{ id, title: id, channel: "gmail", ...o }] }))[0];
+  const synced = [mk("gmail-draft-r1", { draft: "Salaam Lisa, renewal failed.", draftId: "r1", account: "ea@isla.org", threadId: "t1" })];
+  const twin = mk("stage:a:twin", { draft: "Salaam Lisa, renewal failed.", account: "ea@isla.org", threadId: "t1", agentId: "a" });
+  const second = mk("stage:a:second", { draft: "Salaam Lisa, renewal failed.", threadId: "t1", agentId: "a" });
+  const decision = mk("stage:a:q", { question: "Send it?", threadId: "t1" });
+  const slack = mk("stage:a:slack", { draft: "Salaam Lisa, renewal failed.", channel: "slack", threadId: "t1" });
+  const different = mk("stage:a:diff", { draft: "Totally different text", account: "ea@isla.org", threadId: "t1" });
+  assert.deepEqual(mergeStagedWithSynced([twin], synced).map((d) => d.id), ["gmail-draft-r1"]);
+  assert.equal(mergeStagedWithSynced([twin, second], synced).length, 3, "two claims on one twin: keep both visible");
+  for (const s of [decision, slack, different]) assert.equal(mergeStagedWithSynced([s], synced).length, 2, s.id);
 });
 
 test("the CLI and the plugin agree on the store path: env, then config file, then ~/.config/decision-desk", async () => {

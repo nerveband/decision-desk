@@ -5,43 +5,87 @@ import type { DeskRuntimeConfig } from "./config";
 import type { RawPaseoAgent } from "./aggregator";
 import type { StagedDecision } from "./staged-store";
 
-const APPROVE_ACTIONS = new Set(["approve", "approve_close", "approve_wait", "edit"]);
+/** Pull a leading "Subject: ..." line (the desk shows it above the body) out of edited text. */
+function splitSubject(text: string, fallback: string | null): { subject: string | null; body: string } {
+  const m = /^Subject:[ \t]*([^\n]*)\n+/i.exec(text);
+  return m ? { subject: m[1].trim() || fallback, body: text.slice(m[0].length).trim() } : { subject: fallback, body: text.trim() };
+}
 
 /**
- * A staged item has no mailbox draft id, so the relay must carry everything needed to act on it:
- * the exact text, where it goes, and which thread staged it.
+ * A staged item has no mailbox draft id, so the server writes the whole relay from the stored record:
+ * the exact text, where it goes, and which thread staged it. Client-written messages are never used here.
  */
-export function formatStagedRelayLines(
+export function formatStagedRelayMessage(
   input: RpcInput<typeof deskRelayDecisionRpc>,
   rec: StagedDecision,
-): string[] {
-  if (!APPROVE_ACTIONS.has(input.action)) return [];
+): string {
   const thread = `${rec.agentTitle ? `"${rec.agentTitle}" ` : ""}(${rec.agentId ?? "no thread"})`;
-  const text = (input.editedDraft ?? "").trim() || rec.draft;
-  if (!text) {
-    return [
-      `Staged decision from thread ${thread}: ${rec.question}`,
-      `Answer: ${input.action === "edit" ? "change requested (see above)" : "approved"}. Pass this to that thread with paseo send so it continues.`,
-    ];
+  const header = [
+    `[Decision Desk] ${input.action.toUpperCase()}`,
+    `Client: ${input.clientName}`,
+    `Ref: ${input.itemId}`,
+    ...(rec.agentId ? [`Agent: ${rec.agentId}`] : []),
+  ].join(" | ");
+  const lines = [header, `Item: ${rec.title}`];
+  const note = (input.note ?? "").trim();
+  const isGmailThread = (rec.channel ?? "") === "gmail" && Boolean(rec.threadId);
+
+  if (input.action === "edit") {
+    // Edit never sends. The staging thread revises and re-stages; the user approves the new version.
+    const edited = (input.editedDraft ?? "").trim();
+    lines.push(
+      `Revision requested. Do NOT send anything. Ask thread ${thread} (paseo send) to revise and re-stage it for a fresh approval.`,
+    );
+    if (edited && rec.draft && edited !== rec.draft.trim()) lines.push(`Ashraf's edited version:\n${edited}`);
+    if (note) lines.push(`What to change: ${note}`);
+    if (!edited && !note) lines.push("No specific change given: ask the thread what it would change.");
+    return lines.join("\n");
   }
+
+  if (input.action === "dismiss" || input.action === "archive_email") {
+    lines.push(`Cleared in Decision Desk: do not send. Tell thread ${thread} it is not needed.${note ? ` Note: ${note}` : ""}`);
+    return lines.join("\n");
+  }
+
+  if (input.action === "draft_reply" || input.action === "start_task") {
+    lines.push(note || "Follow up on this staged item.");
+    return lines.join("\n");
+  }
+
+  if (!rec.draft) {
+    lines.push(
+      `Staged decision from thread ${thread}: ${rec.question}`,
+      `Answer: approved.${note ? ` Note: ${note}` : ""} Pass this to that thread with paseo send so it continues. Nothing else to send.`,
+    );
+    return lines.join("\n");
+  }
+
+  const { subject, body } = splitSubject(rec.draft, rec.subject);
   const where = [
     rec.channel ? `Channel: ${rec.channel}` : null,
     rec.account ? `From: ${rec.account}` : null,
     rec.recipient ? `To: ${rec.recipient}` : null,
-    rec.subject ? `Subject: ${rec.subject}` : null,
+    subject ? `Subject: ${subject}` : null,
     rec.threadId ? `Reply in thread: ${rec.threadId}` : null,
   ].filter(Boolean);
-  return [
-    `Staged draft from thread ${thread}. No mailbox draft exists, so send this exact text through the normal approval flow for its channel (or hand it back to that thread to send).`,
+  const after = [
+    input.action === "approve_wait" ? "mark it waiting on reply" : null,
+    (input.action === "approve_wait" || input.action === "approve_close") && isGmailThread ? "archive that Gmail thread" : null,
+  ].filter(Boolean);
+  lines.push(
+    `Approved: staged draft from thread ${thread}. No mailbox draft exists, so send this exact text through the normal approval flow for its channel (or hand it back to that thread to send).${after.length ? ` After sending, ${after.join(" and ")}.` : ""} Do not archive the staging thread; it may have other open items.`,
     ...(where.length ? [where.join(" | ")] : []),
-    `Exact text to send:\n${text}`,
-  ];
+    ...(note ? [`Note from Ashraf (not part of the message): ${note}`] : []),
+    `Exact text to send:\n${body}`,
+  );
+  return lines.join("\n");
 }
 
 export function formatRelayMessage(
   input: RpcInput<typeof deskRelayDecisionRpc>,
   staged: StagedDecision | null = null,
 ): string {
+  if (staged) return formatStagedRelayMessage(input, staged);
   if (input.customMessage && input.customMessage.trim()) {
     return input.customMessage.trim();
   }
@@ -119,7 +163,6 @@ export function formatRelayMessage(
   } else {
     lines.push(`Dismiss reason: ${(input.reason ?? input.note ?? "Dismissed").trim()}`);
   }
-  if (staged) lines.push(...formatStagedRelayLines(input, staged));
   return lines.join("\n");
 }
 

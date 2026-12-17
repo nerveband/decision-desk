@@ -45,7 +45,7 @@ import { buildPwaAppScript, buildServiceWorkerScript } from "../server/pwa/pwa-h
 import { createPwaCompanionServer } from "../server/pwa/pwa-server";
 import { findOrchestratorAgent, formatRelayMessage, relayDecisionToOrchestrator } from "../server/relay";
 import { ORIGIN_VISUALS, resolveOriginBadges } from "../shared/origin-svg";
-import { itemNeedsApproval } from "../shared/thread-actions";
+import { itemNeedsApproval, resolveThreadFooterIntent } from "../shared/thread-actions";
 
 const SAMPLE_CONFIG: DeskRuntimeConfig = {
   configLoaded: true,
@@ -2023,4 +2023,66 @@ test("composer pill merges links and files from the decision item and the linked
   const docx = { name: "HB Page-Accolades.docx", mimeType: null, sizeBytes: 17178 };
   assert.deepEqual(mergeAttachments([], [docx]), [docx]);
   assert.deepEqual(mergeAttachments([docx], [{ ...docx, name: "hb page-accolades.docx" }]), [docx]);
+});
+
+test("a staged decision never borrows a linked email's draft, in the snapshot or the thread footer", () => {
+  const agentId = "c514fb42-63b1-4b6c-b68b-a573e8ea4422";
+  const inbox = parseInboxFeedJson(
+    JSON.stringify({
+      messages: [
+        {
+          id: "gmail:ea@isla.org:t9",
+          channel: "gmail",
+          account: "ea@isla.org",
+          threadId: "t9",
+          subject: "Unrelated thread",
+          fromName: "Omar",
+          bodyText: "Hello",
+          receivedAt: "2026-12-17T10:00:00Z",
+          bucket: "reply_needed",
+          linkedAgentId: agentId,
+          draft: { id: "r9", to: "omar@example.com", subject: "Re: Unrelated", bodyText: "Unrelated draft text" },
+        },
+      ],
+    }),
+  );
+  const staged = parseExplicitDecisionsJson(
+    JSON.stringify({
+      decisions: [{ id: "stage:c514fb42:deploy-1a2b3c4d@0011223344", title: "Deploy Data Tool?", question: "Deploy only the sponsor change?", client: "nw", agentId }],
+    }),
+  );
+  const snap = buildDeskSnapshot({
+    config: SAMPLE_CONFIG,
+    agents: [],
+    workspaces: [],
+    openLoops: [],
+    trackedStates: [],
+    routes: [],
+    explicitDecisions: staged,
+    inboxMessages: inbox,
+    proactiveItems: [],
+    calendarProposals: [],
+    campaignAlerts: [],
+    fileBriefs: [],
+    collectorWarnings: [],
+    sources: {
+      configLoaded: true, paseoAgentsCount: 0, openLoopsLoaded: false, stateJsonLoaded: false, inboxLoaded: true,
+      calendarLoaded: false, proactiveLoaded: false, decisionsLoaded: true, briefsLoaded: false, canRefreshNow: false,
+    },
+    options: { includeDone: false },
+  } as never);
+  const item = snap.items.find((i) => i.id.startsWith("dec:stage:"));
+  assert.ok(item, "staged decision rendered");
+  assert.equal(item.draft, null);
+  assert.equal(item.draftId, null);
+  assert.equal(item.sourceThreadId, null);
+
+  const intent = resolveThreadFooterIntent({
+    linkedItem: item,
+    linkedInbox: snap.inboxMessages.find((m) => m.linkedAgentId === agentId) ?? null,
+    isWorkingLive: false,
+    liveStatus: "idle",
+    footerMode: "actionable-only",
+  });
+  assert.equal(intent.kind, "decide");
 });

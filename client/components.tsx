@@ -66,6 +66,8 @@ export interface RelayTarget {
   draftId?: string | null;
   agentId?: string | null;
   channel?: string | null;
+  recipient?: string | null;
+  question?: string | null;
   hasDraft?: boolean;
   relatedIds?: string[];
   loopId?: string | null;
@@ -1234,6 +1236,8 @@ export function DecisionCard({
     clientSlug: item.clientSlug,
     title: item.title,
     draft: item.draft,
+    recipient: item.draftRecipient,
+    question: item.question,
     account: item.sourceAccount,
     threadId: item.sourceThreadId,
     draftId: item.draftId,
@@ -3239,10 +3243,15 @@ export function RelaySheetModal({
     return `${head}\nDismiss reason: Not needed / already handled.`;
   }
 
+  // Staged items: the server writes the relay from the stored record (exact text, destination, version),
+  // so the sheet shows that record and only collects an optional note or the edited text.
+  const isStaged = Boolean(target && /^dec:stage:/.test(target.itemId));
+  const stagedText = (t: RelayTarget, action: RelayAction) => (action === "edit" ? t.draft ?? "" : "");
+
   useEffect(() => {
     if (!target) return;
     setSelectedAction(target.action);
-    setMessageText(buildMessage(target, target.action));
+    setMessageText(isStaged ? stagedText(target, target.action) : buildMessage(target, target.action));
   }, [target]);
 
   const isApproveMode =
@@ -3321,14 +3330,18 @@ export function RelaySheetModal({
                 [
                   {
                     id: "approve_wait" as const,
-                    title: "Send, archive & track reply",
-                    hint: "Sends draft, archives Gmail thread + Paseo agent, and keeps it in Waiting for 3-day follow-up.",
+                    title: isStaged ? "Send & track reply" : "Send, archive & track reply",
+                    hint: isStaged
+                      ? `Sends this exact text${target.channel === "gmail" && target.threadId ? ", archives the email thread" : ""}, and keeps it in Waiting for a follow-up.`
+                      : "Sends draft, archives Gmail thread + Paseo agent, and keeps it in Waiting for 3-day follow-up.",
                     icon: "Clock",
                   },
                   {
                     id: "approve_close" as const,
-                    title: "Send & close (no follow-up)",
-                    hint: "Sends draft, archives Gmail thread + Paseo agent, no follow-up reminder (new replies still return to Inbox).",
+                    title: isStaged ? "Send & close" : "Send & close (no follow-up)",
+                    hint: isStaged
+                      ? `Sends this exact text${target.channel === "gmail" && target.threadId ? " and archives the email thread" : ""}, no follow-up reminder.`
+                      : "Sends draft, archives Gmail thread + Paseo agent, no follow-up reminder (new replies still return to Inbox).",
                     icon: "CheckCircle2",
                   },
                 ] as const
@@ -3342,7 +3355,8 @@ export function RelaySheetModal({
                     accessibilityLabel={choice.title}
                     onPress={() => {
                       setSelectedAction(choice.id);
-                      setMessageText(buildMessage(target, choice.id));
+                      // Keep a typed note when switching how to send a staged draft.
+                      if (!isStaged) setMessageText(buildMessage(target, choice.id));
                     }}
                     style={{
                       flexDirection: "row",
@@ -3374,18 +3388,37 @@ export function RelaySheetModal({
             </View>
           ) : null}
 
+          {isStaged && selectedAction !== "edit" ? (
+            <View style={{ gap: 6 }}>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, fontWeight: "600" }}>
+                {target.draft ? (target.recipient ? `What gets sent to ${target.recipient}` : "What gets sent") : "The question"}
+              </Text>
+              {target.draft ? (
+                <DeskHtmlView html={null} fallbackText={target.draft} theme={theme} maxHeight={320} />
+              ) : (
+                <Text style={{ color: theme.colors.foreground, fontSize: 15, lineHeight: 22 }}>
+                  {target.question ?? target.title}
+                </Text>
+              )}
+            </View>
+          ) : null}
+
           <View style={{ gap: 6 }}>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, fontWeight: "600" }}>
-              Instruction message (editable)
+              {!isStaged
+                ? "Instruction message (editable)"
+                : selectedAction === "edit"
+                  ? "Your edited version (the thread revises it; nothing is sent)"
+                  : "Note (optional, not part of the message)"}
             </Text>
             <TextInput
               multiline
               value={messageText}
               onChangeText={setMessageText}
-              placeholder="Message to orchestrator..."
+              placeholder={isStaged ? "Optional note..." : "Message to orchestrator..."}
               placeholderTextColor={theme.colors.foregroundMuted}
               style={{
-                minHeight: isCompact ? 185 : target.draft ? 280 : 220,
+                minHeight: isStaged && selectedAction !== "edit" ? 90 : isCompact ? 185 : target.draft ? 280 : 220,
                 paddingHorizontal: isCompact ? 14 : 18,
                 paddingVertical: isCompact ? 14 : 16,
                 borderRadius: 13,
@@ -3424,16 +3457,21 @@ export function RelaySheetModal({
               icon="Send"
               primary
               fullWidth={isCompact}
-              disabled={sending || !messageText.trim()}
+              disabled={sending || (!isStaged && !messageText.trim())}
               theme={theme}
               onPress={() => {
+                const text = messageText.trim();
                 void onSubmit({
                   action: selectedAction,
                   itemId: target.itemId,
                   clientName: target.clientName,
                   clientSlug: target.clientSlug,
                   title: target.title,
-                  customMessage: messageText.trim(),
+                  ...(isStaged
+                    ? selectedAction === "edit"
+                      ? { editedDraft: text || undefined }
+                      : { note: text || undefined }
+                    : { customMessage: text }),
                   account: target.account ?? undefined,
                   threadId: target.threadId ?? undefined,
                   draftId: target.draftId ?? undefined,

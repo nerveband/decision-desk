@@ -1201,6 +1201,8 @@ export function ItemActionMenuModal({
     clientSlug,
     title,
     draft: draftText,
+    recipient: isItem ? target.item.draftRecipient : null,
+    question: isItem ? target.item.question : null,
     account,
     threadId,
     draftId: isItem ? target.item.draftId : target.message.draft?.id,

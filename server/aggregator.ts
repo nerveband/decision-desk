@@ -680,10 +680,15 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     if (/^wip-/i.test(dec.id) && !includeDone) continue;
     const linkedAgent = dec.agentId ? agentById.get(dec.agentId) ?? null : null;
     const decExactKey = exactSourceKey(dec.draftChannel, dec.sourceAccount, dec.sourceThreadId);
+    // Staged items stand on their own: link an inbox message only on an exact channel+account+thread match,
+    // and never borrow its draft, so a decision can't pick up another message's send action.
+    const isStaged = dec.id.startsWith("stage:");
     const linkedInbox =
       (decExactKey ? inboxByExactSource.get(decExactKey) : null) ??
-      (dec.sourceThreadId ? inboxByThread.get(dec.sourceThreadId.toLowerCase()) : null) ??
-      unambiguousInboxForAgent(dec.agentId) ??
+      (isStaged
+        ? null
+        : (dec.sourceThreadId ? inboxByThread.get(dec.sourceThreadId.toLowerCase()) : null) ??
+          unambiguousInboxForAgent(dec.agentId)) ??
       null;
 
     const decOv = lookupOverride(`dec:${dec.id}`, dec.agentId, dec.sourceThreadId, linkedInbox?.id);
@@ -727,7 +732,7 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     if (linkedInbox) matchedInboxIds.add(linkedInbox.id);
 
     // Keep draft text, HTML, draftId, and source identifiers atomic from the same authoritative record
-    const useDecisionDraft = Boolean(dec.draft);
+    const useDecisionDraft = Boolean(dec.draft) || isStaged;
     const effectiveDraft = useDecisionDraft ? dec.draft : linkedInbox?.draft?.bodyText ?? null;
     const effectiveDraftHtml = useDecisionDraft
       ? dec.draftHtml ?? null

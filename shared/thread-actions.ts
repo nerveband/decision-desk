@@ -71,7 +71,7 @@ export type ThreadFooterIntent =
 
 export function hasExplicitDecision(item: DeskItem | null | undefined): boolean {
   if (!item) return false;
-  if (item.draftChannel === "proposed-task" || /^dec:(finding|wip)-/i.test(item.id)) {
+  if (item.draftChannel === "proposed-task" || /^dec:(finding-|wip-|stage:)/i.test(item.id)) {
     return true;
   }
   const fromDecisionSource =
@@ -166,8 +166,9 @@ export function resolveThreadFooterIntent({
     };
   }
 
+  // A linked email draft only stands in when the thread has no explicit decision of its own.
   if (
-    (!linkedItem || linkedItem.bucket === "needs-you") &&
+    (!linkedItem || (linkedItem.bucket === "needs-you" && !hasExplicitDecision(linkedItem))) &&
     linkedInbox?.draft?.bodyText?.trim()
   ) {
     return {

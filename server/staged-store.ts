@@ -113,6 +113,22 @@ export function stagedId(agentId: string | null, key: string): string {
   return `stage:${owner.slice(0, 8)}:${slug(key)}-${hash}`;
 }
 
+/** Fingerprint of everything an approval acts on; any change means the user must look again. */
+export function stagedRevision(rec: Pick<StagedDecision, "draft" | "question" | "channel" | "recipient" | "subject" | "account" | "threadId">): string {
+  return createHash("sha256")
+    .update(JSON.stringify([rec.draft, rec.question, rec.channel, rec.recipient, rec.subject, rec.account, rec.threadId]))
+    .digest("hex")
+    .slice(0, 10);
+}
+
+/** Desk item ids look like `dec:stage:<owner>:<slug>-<hash>@<revision>`. */
+export function parseStagedRef(ref: string | null | undefined): { id: string; revision: string | null } | null {
+  const bare = (ref ?? "").trim().replace(/^dec:/, "");
+  if (!bare.startsWith("stage:")) return null;
+  const at = bare.lastIndexOf("@");
+  return at > 0 ? { id: bare.slice(0, at), revision: bare.slice(at + 1) || null } : { id: bare, revision: null };
+}
+
 async function readItems(filePath: string): Promise<StagedDecision[]> {
   let raw: string;
   try {
@@ -225,21 +241,24 @@ export async function stageDecision(
       if (open.length >= LIMITS.openTotal) throw new Error("Decision Desk is full; resolve some items first");
     }
     // The user already cleared this exact item in the desk: re-staging it unchanged must not bring it back.
-    const unchangedAfterDeskClear =
-      prev?.status === "resolved" && prev.resolvedBy === "desk" && prev.draft === draft && prev.question === question;
-    const rec: StagedDecision = {
-      id: prev?.id ?? stagedId(agent.id, key),
-      key,
-      status: unchangedAfterDeskClear ? "resolved" : "open",
-      title,
-      question,
-      refresher: clean(input.context, LIMITS.short) ?? title,
+    const next = {
       draft,
+      question,
       channel: clean(input.channel, 40)?.toLowerCase() ?? null,
       recipient: clean(input.recipient, LIMITS.short),
       subject: clean(input.subject, LIMITS.title),
       account: clean(input.account, LIMITS.title),
       threadId: clean(input.threadId, LIMITS.title),
+    };
+    const unchangedAfterDeskClear =
+      prev?.status === "resolved" && prev.resolvedBy === "desk" && stagedRevision(prev) === stagedRevision(next);
+    const rec: StagedDecision = {
+      id: prev?.id ?? stagedId(agent.id, key),
+      key,
+      status: unchangedAfterDeskClear ? "resolved" : "open",
+      title,
+      refresher: clean(input.context, LIMITS.short) ?? title,
+      ...next,
       client: clean(input.client, 60)?.toLowerCase() ?? null,
       previewUrls: safeLinks(input.links),
       urgency: input.urgency ?? (draft ? "high" : "normal"),
@@ -268,13 +287,13 @@ export async function resolveStagedDecision(
   agentId: string | null,
   by: "desk" | "agent" = agentId ? "agent" : "desk",
 ): Promise<StagedDecision | null> {
-  const want = idOrKey.trim().replace(/^dec:/, "");
+  const want = parseStagedRef(idOrKey)?.id ?? idOrKey.trim();
   return mutate(filePath, (items) => {
     const mine = items.filter((x) => x.status === "open" && (!agentId || x.agentId === agentId));
+    // The desk acts on exact ids only; key and title matching is for the owning thread's own commands.
     const hit =
       mine.find((x) => x.id === want) ??
-      mine.find((x) => sameKey(x.key, want)) ??
-      mine.find((x) => sameKey(x.title, want)) ??
+      (by === "agent" || agentId ? mine.find((x) => sameKey(x.key, want)) ?? mine.find((x) => sameKey(x.title, want)) : undefined) ??
       null;
     if (!hit) return null;
     const now = new Date().toISOString();
@@ -302,10 +321,66 @@ export async function listStagedDecisions(
   );
 }
 
-export async function findStagedDecision(filePath: string, id: string): Promise<StagedDecision | null> {
-  const want = id.trim().replace(/^dec:/, "");
-  if (!want.startsWith("stage:")) return null;
-  return (await listStagedDecisions(filePath, { includeResolved: true })).find((x) => x.id === want) ?? null;
+export async function findStagedDecision(filePath: string, ref: string): Promise<StagedDecision | null> {
+  const parsed = parseStagedRef(ref);
+  if (!parsed) return null;
+  return (await listStagedDecisions(filePath, { includeResolved: true })).find((x) => x.id === parsed.id) ?? null;
+}
+
+export type ClaimResult =
+  | { ok: true; rec: StagedDecision }
+  | { ok: false; reason: "missing" | "cleared" | "changed"; rec: StagedDecision | null };
+
+/**
+ * Single-use approval: atomically move the exact revision the user saw from open to approved.
+ * A second approval, a cleared item, or a draft that changed since the card was opened is refused.
+ */
+export async function claimStagedRevision(filePath: string, ref: string, outcome = "approved"): Promise<ClaimResult> {
+  const parsed = parseStagedRef(ref);
+  if (!parsed) return { ok: false, reason: "missing", rec: null };
+  return mutate(filePath, (items): ClaimResult => {
+    const rec = items.find((x) => x.id === parsed.id) ?? null;
+    if (!rec) return { ok: false, reason: "missing", rec: null };
+    if (rec.status !== "open") return { ok: false, reason: "cleared", rec };
+    if (!parsed.revision || parsed.revision !== stagedRevision(rec)) return { ok: false, reason: "changed", rec };
+    const now = new Date().toISOString();
+    Object.assign(rec, { status: "resolved", outcome, resolvedAt: now, resolvedBy: "desk", updatedAt: now });
+    return { ok: true, rec: { ...rec } };
+  });
+}
+
+/** Undo a claim when the relay could not be delivered, only if nothing changed meanwhile. */
+export async function releaseStagedClaim(filePath: string, rec: StagedDecision): Promise<void> {
+  await mutate(filePath, (items) => {
+    const cur = items.find((x) => x.id === rec.id);
+    if (cur && cur.status === "resolved" && cur.resolvedAt === rec.resolvedAt && stagedRevision(cur) === stagedRevision(rec)) {
+      Object.assign(cur, { status: "open", outcome: null, resolvedAt: null, resolvedBy: null });
+    }
+  });
+}
+
+/** When the user clears the mailbox copy of a draft, clear the matching staged drafts too. */
+export async function resolveStagedByGmailThread(
+  filePath: string,
+  account: string | null | undefined,
+  threadId: string | null | undefined,
+  outcome: string,
+): Promise<number> {
+  const tid = threadId?.trim().toLowerCase();
+  if (!tid) return 0;
+  const acct = account?.trim().toLowerCase() || null;
+  return mutate(filePath, (items) => {
+    const now = new Date().toISOString();
+    let n = 0;
+    for (const x of items) {
+      if (x.status !== "open" || !x.draft || (x.channel ?? "gmail") !== "gmail") continue;
+      if (x.threadId?.trim().toLowerCase() !== tid) continue;
+      if (acct && x.account && x.account.trim().toLowerCase() !== acct) continue;
+      Object.assign(x, { status: "resolved", outcome, resolvedAt: now, resolvedBy: "desk", updatedAt: now });
+      n++;
+    }
+    return n;
+  });
 }
 
 /** Open staged items in decisions.json shape, so the desk's explicit-decision parser renders them. */
@@ -314,7 +389,8 @@ export function stagedAsDecisionsJson(items: StagedDecision[]): string {
     decisions: items
       .filter((x) => x.status === "open")
       .map((x) => ({
-        id: x.id,
+        // The revision rides in the desk id, so every action names the exact version the user saw.
+        id: `${x.id}@${stagedRevision(x)}`,
         client: x.client,
         title: x.title,
         refresher: x.refresher,
@@ -334,35 +410,66 @@ export function stagedAsDecisionsJson(items: StagedDecision[]): string {
 }
 
 interface MergeableDecision {
+  id: string;
   sourceThreadId: string | null;
   sourceAccount: string | null;
   agentId: string | null;
+  draft: string | null;
+  draftChannel: string | null;
+}
+
+const norm = (t: string | null | undefined) =>
+  (t ?? "")
+    .replace(/^Subject:[^\n]*\n+/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
+/** Same text: the staged body's opening appears in the mailbox draft, or the other way round. */
+function sameDraftText(a: string | null, b: string | null): boolean {
+  const x = norm(a);
+  const y = norm(b);
+  if (!x || !y) return false;
+  const probe = (s: string) => s.slice(0, 160);
+  return y.includes(probe(x)) || x.includes(probe(y));
 }
 
 /**
- * A thread that stages a draft which also lives in a mailbox would show twice. Keep the synced record
- * (it carries the real draft id for sending), give it the staging thread's link, and drop the copy.
- * Matches on account + thread id, or on thread id alone when one side has no account and the match is unique.
+ * A thread that stages a draft which also lives in a mailbox would show twice. Only a verified one-to-one
+ * twin is merged: both are Gmail drafts on the same thread, the accounts agree (or the staged one has none),
+ * and the text matches. The synced record is kept (it has the real draft id); anything ambiguous stays visible.
  */
 export function mergeStagedWithSynced<T extends MergeableDecision>(staged: T[], synced: T[]): T[] {
   const tid = (d: T) => d.sourceThreadId?.trim().toLowerCase() || null;
   const acct = (d: T) => d.sourceAccount?.trim().toLowerCase() || null;
+  const isGmailDraft = (d: T) => Boolean(d.draft?.trim()) && (d.draftChannel ?? "gmail").toLowerCase() === "gmail";
+  const candidates = (s: T) =>
+    synced
+      .map((d, i) => ({ d, i }))
+      .filter(
+        ({ d }) =>
+          isGmailDraft(s) &&
+          isGmailDraft(d) &&
+          tid(s) !== null &&
+          tid(d) === tid(s) &&
+          (!acct(s) || acct(d) === acct(s)) &&
+          sameDraftText(s.draft, d.draft),
+      );
+  const claims = new Map<number, number>();
+  staged.forEach((s) => {
+    const c = candidates(s);
+    if (c.length === 1) claims.set(c[0].i, (claims.get(c[0].i) ?? 0) + 1);
+  });
   const out = synced.slice();
   const kept: T[] = [];
   for (const s of staged) {
-    const t = tid(s);
-    let idx = -1;
-    if (t) {
-      const sameThread = out.map((d, i) => ({ d, i })).filter(({ d }) => tid(d) === t);
-      const exact = sameThread.filter(({ d }) => acct(s) && acct(d) === acct(s));
-      const loose = sameThread.filter(({ d }) => !acct(s) || !acct(d));
-      idx = exact.length === 1 ? exact[0].i : exact.length === 0 && loose.length === 1 ? loose[0].i : -1;
-    }
-    if (idx < 0) {
+    const c = candidates(s);
+    const twin = c.length === 1 && claims.get(c[0].i) === 1 ? c[0].i : -1;
+    if (twin < 0) {
       kept.push(s);
       continue;
     }
-    if (!out[idx].agentId && s.agentId) out[idx] = { ...out[idx], agentId: s.agentId };
+    if (!out[twin].agentId && s.agentId) out[twin] = { ...out[twin], agentId: s.agentId };
   }
   return [...kept, ...out];
 }

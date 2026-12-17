@@ -286,6 +286,8 @@ export function DeskChatFooterItem({
                       clientSlug: item.clientSlug,
                       title: item.title,
                       draft: item.draft,
+                      recipient: item.draftRecipient,
+                      question: item.question,
                       account: item.sourceAccount,
                       threadId: item.sourceThreadId,
                       draftId: item.draftId,
@@ -514,6 +516,7 @@ export function DeskChatFooterItem({
                     clientSlug: resolvedIntent.clientSlug,
                     title: resolvedIntent.title,
                     draft: resolvedIntent.draftText,
+                    question: resolvedIntent.question,
                     account: resolvedIntent.account,
                     threadId: resolvedIntent.threadId,
                     draftId: resolvedIntent.draftId,
@@ -851,10 +854,15 @@ function DeskPillPopover({
   const linkedItem = threadItems[0] ?? null;
   const otherDrafts = threadItems.slice(1).filter((i) => i.bucket === "needs-you" && i.draft?.trim());
   const linkedInbox = snapshot?.inboxMessages.find((m) => m.linkedAgentId === agentId) ?? null;
-  const draftHtml = linkedItem?.draftHtml ?? linkedInbox?.draft?.bodyHtml ?? null;
-  const draftText = linkedItem?.draft ?? linkedInbox?.draft?.bodyText ?? null;
-  const emailHtml = linkedItem?.sourceBodyHtml ?? linkedInbox?.bodyHtml ?? null;
-  const emailText = linkedItem?.sourceBodyText ?? linkedInbox?.bodyText ?? "";
+  // Show one record's draft and source together: the thread's own item when it has a draft or is an explicit
+  // decision, otherwise the linked email. Never mix one record's text with another's HTML.
+  const itemOwns = Boolean(
+    linkedItem && (linkedItem.draft || linkedItem.id.startsWith("dec:") || !linkedInbox?.draft?.bodyText),
+  );
+  const draftHtml = itemOwns ? linkedItem?.draftHtml ?? null : linkedInbox?.draft?.bodyHtml ?? null;
+  const draftText = itemOwns ? linkedItem?.draft ?? null : linkedInbox?.draft?.bodyText ?? null;
+  const emailHtml = itemOwns ? linkedItem?.sourceBodyHtml ?? null : linkedInbox?.bodyHtml ?? null;
+  const emailText = itemOwns ? linkedItem?.sourceBodyText ?? "" : linkedInbox?.bodyText ?? "";
   const previewLinks = mergePreviewLinks(linkedItem?.previewLinks, linkedInbox?.previewLinks);
   const attachments = mergeAttachments(linkedItem?.attachments, linkedInbox?.attachments);
   const hasRefs = previewLinks.length + attachments.length > 0;
@@ -983,7 +991,10 @@ export function DeskAgentContextPanel({
   }
 
   // Derive display and relay metadata atomically from ONE chosen record so draft and thread IDs never mismatch
-  const useItemSource = Boolean(linkedItem && (linkedItem.draft || !linkedInbox?.draft?.bodyText));
+  // An explicit decision (including a staged one) never borrows a linked email's draft.
+  const useItemSource = Boolean(
+    linkedItem && (linkedItem.draft || linkedItem.id.startsWith("dec:") || !linkedInbox?.draft?.bodyText),
+  );
   const panelRecord =
     useItemSource && linkedItem
       ? {

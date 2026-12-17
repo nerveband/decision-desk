@@ -9,7 +9,6 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { StagedDecision } from "./staged-store";
 import type {
   DeskSnapshot,
   deskHostSettings,
@@ -56,9 +55,13 @@ import {
 } from "./parsers";
 import { relayDecisionToOrchestrator } from "./relay";
 import {
+  claimStagedRevision,
   findStagedDecision,
   listStagedDecisions,
   mergeStagedWithSynced,
+  parseStagedRef,
+  releaseStagedClaim,
+  resolveStagedByGmailThread,
   resolveStagedDecision,
   stagedAsDecisionsJson,
   stagedDecisionsPath,
@@ -447,19 +450,61 @@ export function createDeskHandlers(
     return Array.from(keys);
   }
 
-  function stagedIdsOf(input: RpcInput<typeof deskRelayDecisionRpc>): string[] {
-    return [input.itemId, ...(input.relatedIds ?? [])]
-      .map((k) => (k ?? "").trim().replace(/^dec:/, ""))
-      .filter((k) => k.startsWith("stage:"));
+  const APPROVE_ACTIONS = new Set(["approve", "approve_close", "approve_wait"]);
+
+  async function stagedStorePath(config?: DeskRuntimeConfig): Promise<string> {
+    return stagedDecisionsPath((config ?? (await resolveCurrentConfig(settingsHandle))).decisionsJsonPath);
   }
 
-  async function findStagedFor(
+  function relayRefusal(message: string) {
+    return {
+      ok: false,
+      orchestratorId: null,
+      orchestratorName: null,
+      relayedAt: new Date().toISOString(),
+      messageSent: "",
+      error: message,
+    };
+  }
+
+  /**
+   * Staged items are acted on by exact id and revision only (never by related ids). Approve first claims the
+   * exact version the user saw under the store lock, so it can't be approved twice or after it changed.
+   */
+  async function relayWithStaged(
     input: RpcInput<typeof deskRelayDecisionRpc>,
+    agents: RawPaseoAgent[],
     config: DeskRuntimeConfig,
-  ): Promise<StagedDecision | null> {
-    const ids = stagedIdsOf(input);
-    if (ids.length === 0) return null;
-    return findStagedDecision(stagedDecisionsPath(config.decisionsJsonPath), ids[0]).catch(() => null);
+    paseo: PluginHandlerContext["paseo"],
+  ) {
+    const ref = parseStagedRef(input.itemId);
+    if (!ref) return relayDecisionToOrchestrator(input, agents, config, paseo);
+    const storePath = await stagedStorePath(config);
+    if (APPROVE_ACTIONS.has(input.action)) {
+      const claim = await claimStagedRevision(storePath, input.itemId);
+      if (!claim.ok) {
+        return relayRefusal(
+          claim.reason === "changed"
+            ? "This item changed since you opened it. Review the new version, then approve again."
+            : claim.reason === "cleared"
+              ? "This item was already approved or cleared."
+              : "This staged item no longer exists.",
+        );
+      }
+      const res = await relayDecisionToOrchestrator(input, agents, config, paseo, claim.rec);
+      if (!res.ok) await releaseStagedClaim(storePath, claim.rec).catch(() => {});
+      return res;
+    }
+    const rec = await findStagedDecision(storePath, input.itemId);
+    if (rec && rec.status !== "open" && input.action === "edit") {
+      return relayRefusal("This item was already approved or cleared.");
+    }
+    if (!rec) {
+      return input.action === "dismiss"
+        ? { ...relayRefusal(""), ok: true, orchestratorName: "Decision Desk (saved locally)", error: undefined }
+        : relayRefusal("This staged item no longer exists.");
+    }
+    return relayDecisionToOrchestrator(input, agents, config, paseo, rec);
   }
 
   async function persistDismissalIfCleared(
@@ -472,17 +517,16 @@ export function createDeskHandlers(
       input.action === "approve" ||
       input.action === "archive_email";
     if (!clearsQueue) return;
-    // Mark staged items resolved at the source too, so the thread sees the outcome and a re-stage
-    // of the same unchanged item stays hidden.
-    const stagedIds = stagedIdsOf(input);
-    if (stagedIds.length > 0) {
+    // Clear staged items at the source too: the exact primary id, or for a mailbox draft card,
+    // the staged copies of that same Gmail draft.
+    try {
+      const storePath = await stagedStorePath();
       const outcome = input.action === "dismiss" ? "dismissed" : input.action === "archive_email" ? "done" : "approved";
-      try {
-        const storePath = stagedDecisionsPath((await resolveCurrentConfig(settingsHandle)).decisionsJsonPath);
-        for (const id of stagedIds) await resolveStagedDecision(storePath, id, outcome, null, "desk");
-      } catch (err) {
-        console.error("[decision-desk] Failed to resolve staged item:", err);
-      }
+      const ref = parseStagedRef(input.itemId);
+      if (ref) await resolveStagedDecision(storePath, ref.id, outcome, null, "desk");
+      else if (input.draftId && input.threadId) await resolveStagedByGmailThread(storePath, input.account, input.threadId, outcome);
+    } catch (err) {
+      console.error("[decision-desk] Failed to resolve staged item:", err);
     }
     const keys = collectClearedKeys(input);
     if (keys.length === 0) return;
@@ -500,12 +544,11 @@ export function createDeskHandlers(
     latestPaseo = ctx.paseo;
     const config = await resolveCurrentConfig(settingsHandle);
     const live = await fetchLivePaseo(ctx.paseo);
-    const staged = await findStagedFor(input, config);
     if (input.action === "dismiss") {
       // Persist local dismissal immediately so tapping Dismiss/Done never fails or bounces back
       // even if the orchestrator thread is busy or momentarily unreachable.
       await persistDismissalIfCleared(input);
-      const res = await relayDecisionToOrchestrator(input, live.agents, config, ctx.paseo, staged);
+      const res = await relayWithStaged(input, live.agents, config, ctx.paseo);
       if (res.ok) return res;
       return {
         ...res,
@@ -514,7 +557,7 @@ export function createDeskHandlers(
         error: undefined,
       };
     }
-    const res = await relayDecisionToOrchestrator(input, live.agents, config, ctx.paseo, staged);
+    const res = await relayWithStaged(input, live.agents, config, ctx.paseo);
     if (res.ok) {
       await persistDismissalIfCleared(input);
     }
@@ -947,13 +990,7 @@ export function createDeskHandlers(
       const config = await resolveCurrentConfig(settingsHandle);
       const live = await fetchLivePaseo(latestPaseo);
       const typedInput = rawInput as unknown as RpcInput<typeof deskRelayDecisionRpc>;
-      const res = await relayDecisionToOrchestrator(
-        typedInput,
-        live.agents,
-        config,
-        latestPaseo,
-        await findStagedFor(typedInput, config),
-      );
+      const res = await relayWithStaged(typedInput, live.agents, config, latestPaseo);
       if (res.ok) {
         await persistDismissalIfCleared(typedInput);
       }
