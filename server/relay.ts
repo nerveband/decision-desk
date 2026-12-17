@@ -18,6 +18,7 @@ function splitSubject(text: string, fallback: string | null): { subject: string 
 export function formatStagedRelayMessage(
   input: RpcInput<typeof deskRelayDecisionRpc>,
   rec: StagedDecision,
+  superseded: readonly StagedDecision[] = [],
 ): string {
   const thread = `${rec.agentTitle ? `"${rec.agentTitle}" ` : ""}(${rec.agentId ?? "no thread"})`;
   const header = [
@@ -76,6 +77,13 @@ export function formatStagedRelayMessage(
     `Approved: staged draft from thread ${thread}. No mailbox draft exists, so send this exact text through the normal approval flow for its channel (or hand it back to that thread to send).${after.length ? ` After sending, ${after.join(" and ")}.` : ""} Do not archive the staging thread; it may have other open items.`,
     ...(where.length ? [where.join(" | ")] : []),
     ...(note ? [`Note from Ashraf (not part of the message): ${note}`] : []),
+    ...(superseded.length
+      ? [
+          `Retired as duplicates of this reply (do NOT send them): ${superseded
+            .map((o) => `${o.id} from thread ${o.agentTitle ? `"${o.agentTitle}" ` : ""}(${o.agentId ?? "no thread"})`)
+            .join("; ")}. Tell those threads with paseo send that this version went out instead.`,
+        ]
+      : []),
     `Exact text to send:\n${body}`,
   );
   return lines.join("\n");
@@ -84,8 +92,9 @@ export function formatStagedRelayMessage(
 export function formatRelayMessage(
   input: RpcInput<typeof deskRelayDecisionRpc>,
   staged: StagedDecision | null = null,
+  superseded: readonly StagedDecision[] = [],
 ): string {
-  if (staged) return formatStagedRelayMessage(input, staged);
+  if (staged) return formatStagedRelayMessage(input, staged, superseded);
   if (input.customMessage && input.customMessage.trim()) {
     return input.customMessage.trim();
   }
@@ -194,13 +203,14 @@ export async function relayDecisionToOrchestrator(
   config: DeskRuntimeConfig,
   paseo: PluginHandlerContext["paseo"],
   staged: StagedDecision | null = null,
+  superseded: readonly StagedDecision[] = [],
 ) {
   const orchestrator = findOrchestratorAgent(agents, config);
   // Fresh installs often have no orchestrator: a staged item then goes straight back to the thread that staged it.
   const stagingThread =
     !orchestrator && staged?.agentId ? agents.find((a) => a.id === staged.agentId && !a.archivedAt) ?? null : null;
   const target = orchestrator ?? stagingThread;
-  const base = formatRelayMessage(input, staged);
+  const base = formatRelayMessage(input, staged, superseded);
   const messageSent = stagingThread
     ? `${base}\n(No orchestrator thread is set up, so this came straight to you, the thread that staged it. Act on it yourself.)`
     : base;

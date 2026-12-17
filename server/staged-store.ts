@@ -477,7 +477,10 @@ export async function resolveStagedDecision(
           })();
     if (!hit) return null;
     const now = new Date().toISOString();
+    // The desk shows duplicate replies as one card, so clearing that card clears the whole group.
+    const group = actor.kind === "desk" ? open.filter((o) => sameStagedDestination(hit, o)) : [];
     Object.assign(hit, { status: "resolved", outcome, resolvedAt: now, resolvedBy: actor.kind === "desk" ? "desk" : "agent", updatedAt: now });
+    for (const o of group) Object.assign(o, { status: "resolved", outcome, resolvedAt: now, resolvedBy: "desk", updatedAt: now });
     return { ...hit };
   });
 }
@@ -491,7 +494,15 @@ export async function reopenStagedDecision(filePath: string, ref: string): Promi
     if (!rec || rec.status !== "resolved" || rec.resolvedBy !== "desk" || rec.compacted) return false;
     if (rec.outcome !== "dismissed" && rec.outcome !== "done") return false;
     if (parsed.revision && parsed.revision !== revisionOf(rec)) return false;
-    Object.assign(rec, { status: "open", outcome: null, resolvedAt: null, resolvedBy: null, updatedAt: new Date().toISOString() });
+    const at = rec.resolvedAt;
+    const reopen = { status: "open", outcome: null, resolvedAt: null, resolvedBy: null, updatedAt: new Date().toISOString() } as const;
+    // Bring back the group cleared with it in the same step.
+    for (const o of items) {
+      if (o.id !== rec.id && o.status === "resolved" && o.resolvedBy === "desk" && !o.compacted && o.resolvedAt === at && o.outcome === rec.outcome && sameStagedDestination(rec, o)) {
+        Object.assign(o, reopen);
+      }
+    }
+    Object.assign(rec, reopen);
     return true;
   });
 }
@@ -516,8 +527,57 @@ export async function findStagedDecision(filePath: string, ref: string): Promise
   return (await listStagedDecisions(filePath, { includeResolved: true })).find((x) => x.id === parsed.id) ?? null;
 }
 
+/** Lowercased email addresses in a recipient line, or the trimmed line itself when it has none. */
+function recipientKey(r: string | null): string {
+  const t = (r ?? "").toLowerCase();
+  const emails = Array.from(new Set(t.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g) ?? [])).sort();
+  return emails.length ? emails.join(",") : t.replace(/\s+/g, " ").trim();
+}
+
+const emailsIn = (t: string) => new Set(t.toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g) ?? []);
+
+/** Threads describe the sending account freely ("me@x.com (sends From info@y.com)"); any shared address counts. */
+function accountsOverlap(a: string, b: string): boolean {
+  const ea = emailsIn(a);
+  const eb = emailsIn(b);
+  if (!ea.size || !eb.size) return a.trim().toLowerCase() === b.trim().toLowerCase();
+  for (const e of ea) if (eb.has(e)) return true;
+  return false;
+}
+
+/**
+ * Open staged drafts that would go out as replies in the same conversation to the same people.
+ * Only one of them should ever be sent, whichever threads staged them.
+ */
+export function sameStagedDestination(a: StagedDecision, b: StagedDecision): boolean {
+  if (a.id === b.id || !a.draft || !b.draft) return false;
+  const ta = a.threadId?.trim().toLowerCase();
+  if (!ta || ta !== b.threadId?.trim().toLowerCase()) return false;
+  if ((a.channel ?? "gmail") !== (b.channel ?? "gmail")) return false;
+  if (a.account && b.account && !accountsOverlap(a.account, b.account)) return false;
+  const ra = recipientKey(a.recipient);
+  return Boolean(ra) && ra === recipientKey(b.recipient);
+}
+
+const newestFirst = (a: StagedDecision, b: StagedDecision) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+
+/** Group open staged drafts by destination: the newest shows, the older ones ride along as `older`. */
+export function groupStagedDuplicates(items: StagedDecision[]): Array<{ rec: StagedDecision; older: StagedDecision[] }> {
+  const open = items.filter((x) => x.status === "open").sort(newestFirst);
+  const taken = new Set<string>();
+  const out: Array<{ rec: StagedDecision; older: StagedDecision[] }> = [];
+  for (const rec of open) {
+    if (taken.has(rec.id)) continue;
+    const older = open.filter((o) => !taken.has(o.id) && sameStagedDestination(rec, o));
+    for (const o of older) taken.add(o.id);
+    taken.add(rec.id);
+    out.push({ rec, older });
+  }
+  return out;
+}
+
 export type ClaimResult =
-  | { ok: true; rec: StagedDecision }
+  | { ok: true; rec: StagedDecision; superseded: StagedDecision[] }
   | { ok: false; reason: "missing" | "cleared" | "changed"; rec: StagedDecision | null };
 
 /**
@@ -534,16 +594,26 @@ export async function claimStagedRevision(filePath: string, ref: string, outcome
     if (!parsed.revision || parsed.revision !== revisionOf(rec)) return { ok: false, reason: "changed", rec };
     const now = new Date().toISOString();
     Object.assign(rec, { status: "resolved", outcome, resolvedAt: now, resolvedBy: "desk", updatedAt: now });
-    return { ok: true, rec: { ...rec } };
+    // Approving one reply retires every other open draft to the same conversation and people, in the same
+    // locked step, so a second email can never be approved by accident.
+    const superseded: StagedDecision[] = [];
+    for (const o of items) {
+      if (o.status !== "open" || !sameStagedDestination(rec, o)) continue;
+      Object.assign(o, { status: "resolved", outcome: "superseded", resolvedAt: now, resolvedBy: "desk", updatedAt: now });
+      superseded.push({ ...o });
+    }
+    return { ok: true, rec: { ...rec }, superseded };
   });
 }
 
 /** Undo a claim when the relay could not be delivered, only if nothing changed meanwhile. */
-export async function releaseStagedClaim(filePath: string, rec: StagedDecision): Promise<void> {
+export async function releaseStagedClaim(filePath: string, rec: StagedDecision, superseded: StagedDecision[] = []): Promise<void> {
   await mutate(filePath, (items) => {
-    const cur = items.find((x) => x.id === rec.id);
-    if (cur && cur.status === "resolved" && cur.resolvedAt === rec.resolvedAt && revisionOf(cur) === revisionOf(rec)) {
-      Object.assign(cur, { status: "open", outcome: null, resolvedAt: null, resolvedBy: null });
+    for (const r of [rec, ...superseded]) {
+      const cur = items.find((x) => x.id === r.id);
+      if (cur && cur.status === "resolved" && cur.resolvedAt === r.resolvedAt && revisionOf(cur) === revisionOf(r)) {
+        Object.assign(cur, { status: "open", outcome: null, resolvedAt: null, resolvedBy: null });
+      }
     }
   });
 }
@@ -575,14 +645,14 @@ export async function resolveStagedByGmailThread(
 /** Open staged items in decisions.json shape, so the desk's explicit-decision parser renders them. */
 export function stagedAsDecisionsJson(items: StagedDecision[]): string {
   return JSON.stringify({
-    decisions: items
-      .filter((x) => x.status === "open")
-      .map((x) => ({
+    decisions: groupStagedDuplicates(items).map(({ rec: x, older }) => ({
         // The revision rides in the desk id, so every action names the exact version the user saw.
         id: `${x.id}@${revisionOf(x)}`,
         client: x.client,
         title: x.title,
-        refresher: x.refresher,
+        refresher: older.length
+          ? `${x.refresher}\n\nNewest of ${older.length + 1} drafts to this person in this conversation. Approving it retires the older ${older.length === 1 ? "one" : "ones"} from ${olderThreads(older)}.`
+          : x.refresher,
         question: x.question,
         draft: x.subject && x.draft ? `Subject: ${x.subject}\n\n${x.draft}` : x.draft,
         channel: x.channel,
@@ -596,6 +666,11 @@ export function stagedAsDecisionsJson(items: StagedDecision[]): string {
         createdAt: x.updatedAt,
       })),
   });
+}
+
+function olderThreads(older: StagedDecision[]): string {
+  const names = Array.from(new Set(older.map((o) => (o.agentTitle ? `"${o.agentTitle}"` : "another thread"))));
+  return names.join(", ");
 }
 
 interface MergeableDecision {

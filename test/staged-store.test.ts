@@ -401,3 +401,46 @@ test("agent tools stage under the calling thread, report errors, and the note na
   assert.match(deskStagingInstructions(false, "node cli.ts") ?? "", /node cli\.ts stage/);
   assert.equal(deskStagingInstructions(false, null), null);
 });
+
+test("two threads' drafts to the same person in the same conversation show as one card, and only one can be approved", async () => {
+  const store = await tmpStore();
+  const T1 = { id: "1bae20b2-aaaa", title: "Kareem branding" };
+  const T2 = { id: "106008e1-bbbb", title: "Kareem design" };
+  const dest = { channel: "gmail", threadId: "1a285562d2086f11", account: "ea@theisla.org" };
+  await stageDecision(store, { title: "Old reply", draft: "v1", recipient: "Lisa Kahler <lkahler@theisla.org>", ...dest }, T1);
+  await new Promise((r) => setTimeout(r, 5));
+  await stageDecision(store, { title: "New reply", draft: "v2", recipient: "lkahler@theisla.org", ...dest, account: "me@gmail.com (sends From EA@theisla.org)" }, T2);
+  await stageDecision(store, { title: "Other person", draft: "hi", recipient: "omar@x.org", ...dest }, T1);
+  const shown = JSON.parse(stagedAsDecisionsJson(await listStagedDecisions(store))).decisions;
+  assert.deepEqual(shown.map((d: { title: string }) => d.title).sort(), ["New reply", "Other person"]);
+  const card = shown.find((d: { title: string }) => d.title === "New reply");
+  assert.match(card.refresher, /Newest of 2 drafts.*"Kareem branding"/s);
+
+  const claim = await claimStagedRevision(store, card.id);
+  assert.ok(claim.ok);
+  if (!claim.ok) return;
+  assert.deepEqual(claim.superseded.map((x) => x.title), ["Old reply"]);
+  const msg = formatRelayMessage(
+    { action: "approve_wait", itemId: card.id, clientName: "ISLA", clientSlug: "isla", title: card.title },
+    claim.rec,
+    claim.superseded,
+  );
+  assert.match(msg, /Retired as duplicates.*do NOT send/);
+  assert.deepEqual((await listStagedDecisions(store)).map((x) => x.title), ["Other person"]);
+
+  await releaseStagedClaim(store, claim.rec, claim.superseded);
+  assert.equal((await listStagedDecisions(store)).length, 3, "a failed relay brings the whole group back");
+});
+
+test("dismissing a grouped card clears the group, and Undo brings the group back", async () => {
+  const store = await tmpStore();
+  const dest = { channel: "gmail", threadId: "t1", recipient: "a@b.org" };
+  await stageDecision(store, { title: "Old", draft: "v1", ...dest }, { id: "t-one", title: null });
+  await new Promise((r) => setTimeout(r, 5));
+  await stageDecision(store, { title: "New", draft: "v2", ...dest }, { id: "t-two", title: null });
+  const card = JSON.parse(stagedAsDecisionsJson(await listStagedDecisions(store))).decisions[0];
+  await resolveStagedDecision(store, card.id, "dismissed", { kind: "desk" });
+  assert.equal((await listStagedDecisions(store)).length, 0);
+  assert.equal(await reopenStagedDecision(store, card.id), true);
+  assert.equal((await listStagedDecisions(store)).length, 2);
+});

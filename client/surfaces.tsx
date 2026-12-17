@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { mergeAttachments, mergePreviewLinks, type DeskItem } from "../shared/contracts";
 import { itemNeedsApproval, itemsForAgent, resolveThreadFooterIntent } from "../shared/thread-actions";
+import { relayDoneToast, useDropStaleStagedTarget } from "./stale-target";
 import {
   ArchiveConfirmModal,
   ClientMonogram,
@@ -44,23 +45,6 @@ import { OriginBadgeStrip, originInputForItem } from "./origin-icons";
  * - Worker threads: adapts strictly to real context (Review draft / Decide / Archive email / Resolve)
  *   and stays completely hidden on plain finished coding or Q&A threads so bogus Approve buttons never appear.
  */
-/** A staged item's id carries its revision. If the open sheet's version is gone (changed or cleared), close it. */
-function useDropStaleStagedTarget(
-  target: RelayTarget | null,
-  setTarget: (t: RelayTarget | null) => void,
-  items: readonly DeskItem[] | undefined,
-  toast: ReturnType<typeof useToast>,
-  sending: boolean,
-) {
-  useEffect(() => {
-    // While our own approval is in flight the item disappears on purpose.
-    if (sending || !target || !items || !target.itemId.startsWith("dec:stage:")) return;
-    if (items.some((i) => i.id === target.itemId)) return;
-    setTarget(null);
-    toast.show("That item changed or was cleared. Look at the new version first.", { variant: "default" });
-  }, [target, items, setTarget, toast, sending]);
-}
-
 export function DeskChatFooterItem({
   agentId,
   theme,
@@ -134,7 +118,7 @@ export function DeskChatFooterItem({
       setRelayTarget(null);
       setArchiveEmailTarget(null);
       setContextChoiceOpen(false);
-      toast.show(res.savedLocally ? "Cleared here. No thread was told." : `Relayed to ${res.orchestratorName ?? "orchestrator"}`, { variant: "success" });
+      relayDoneToast(toast, res);
       await refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Relay failed.");
@@ -1015,7 +999,7 @@ export function DeskAgentContextPanel({
         return;
       }
       setRelayTarget(null);
-      toast.show(res.savedLocally ? "Cleared here. No thread was told." : `Relayed to ${res.orchestratorName ?? "orchestrator"}`, { variant: "success" });
+      relayDoneToast(toast, res);
       await refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Relay failed.");
@@ -1274,7 +1258,7 @@ export function DeskWorkspacePanel({
       }
       setRelayTarget(null);
       setStartSeed(null);
-      toast.show(res.savedLocally ? "Cleared here. No thread was told." : `Relayed to ${res.orchestratorName ?? "orchestrator"}`, { variant: "success" });
+      relayDoneToast(toast, res);
       await refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Relay failed.");

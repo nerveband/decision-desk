@@ -24,6 +24,7 @@ import type {
 } from "../shared/contracts";
 import { describeReceipt, evaluateFreshness, findSendReceipt } from "../shared/reliability";
 import { itemNeedsApproval } from "../shared/thread-actions";
+import { relayDoneToast, useDropStaleStagedTarget } from "./stale-target";
 import {
   ArchiveConfirmModal,
   BriefSummaryCard,
@@ -656,6 +657,7 @@ export function DeskHomeScreen({
   const [clientsModalOpen, setClientsModalOpen] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [relaying, setRelaying] = useState(false);
+  useDropStaleStagedTarget(relayTarget, setRelayTarget, data?.items, toast, relaying);
   const [retagging, setRetagging] = useState(false);
   const [handedOff, setHandedOff] = useState<Record<string, string>>({});
   const [clearedKeys, setClearedKeys] = useState<Record<string, true>>({});
@@ -1700,11 +1702,12 @@ export function DeskHomeScreen({
       setArchiveEmailTarget(null);
       setStartSeed(null);
       setDetailModalTarget(null);
-      toast.show(
+      relayDoneToast(
+        toast,
+        res,
         clearsQueue
           ? `Sent to ${res.orchestratorName ?? "orchestrator"} · cleared from queue`
           : `Sent to ${res.orchestratorName ?? "orchestrator"}`,
-        { variant: "success" },
       );
       await refresh();
       for (const delay of [4000, 12000]) {

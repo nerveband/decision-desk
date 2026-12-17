@@ -499,8 +499,8 @@ export function createDeskHandlers(
               : "This staged item no longer exists.",
         );
       }
-      const res = await relayDecisionToOrchestrator(input, agents, config, paseo, claim.rec);
-      if (!res.ok) await releaseStagedClaim(storePath, claim.rec).catch(() => {});
+      const res = await relayDecisionToOrchestrator(input, agents, config, paseo, claim.rec, claim.superseded);
+      if (!res.ok) await releaseStagedClaim(storePath, claim.rec, claim.superseded).catch(() => {});
       return res;
     }
     const rec = await findStagedDecision(storePath, input.itemId);
