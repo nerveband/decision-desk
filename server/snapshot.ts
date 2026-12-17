@@ -9,6 +9,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import type { StagedDecision } from "./staged-store";
 import type {
   DeskSnapshot,
   deskHostSettings,
@@ -55,8 +56,10 @@ import {
 } from "./parsers";
 import { relayDecisionToOrchestrator } from "./relay";
 import {
+  findStagedDecision,
   listStagedDecisions,
   mergeStagedWithSynced,
+  resolveStagedDecision,
   stagedAsDecisionsJson,
   stagedDecisionsPath,
 } from "./staged-store";
@@ -444,6 +447,21 @@ export function createDeskHandlers(
     return Array.from(keys);
   }
 
+  function stagedIdsOf(input: RpcInput<typeof deskRelayDecisionRpc>): string[] {
+    return [input.itemId, ...(input.relatedIds ?? [])]
+      .map((k) => (k ?? "").trim().replace(/^dec:/, ""))
+      .filter((k) => k.startsWith("stage:"));
+  }
+
+  async function findStagedFor(
+    input: RpcInput<typeof deskRelayDecisionRpc>,
+    config: DeskRuntimeConfig,
+  ): Promise<StagedDecision | null> {
+    const ids = stagedIdsOf(input);
+    if (ids.length === 0) return null;
+    return findStagedDecision(stagedDecisionsPath(config.decisionsJsonPath), ids[0]).catch(() => null);
+  }
+
   async function persistDismissalIfCleared(
     input: RpcInput<typeof deskRelayDecisionRpc>,
   ): Promise<void> {
@@ -454,6 +472,18 @@ export function createDeskHandlers(
       input.action === "approve" ||
       input.action === "archive_email";
     if (!clearsQueue) return;
+    // Mark staged items resolved at the source too, so the thread sees the outcome and a re-stage
+    // of the same unchanged item stays hidden.
+    const stagedIds = stagedIdsOf(input);
+    if (stagedIds.length > 0) {
+      const outcome = input.action === "dismiss" ? "dismissed" : input.action === "archive_email" ? "done" : "approved";
+      try {
+        const storePath = stagedDecisionsPath((await resolveCurrentConfig(settingsHandle)).decisionsJsonPath);
+        for (const id of stagedIds) await resolveStagedDecision(storePath, id, outcome, null, "desk");
+      } catch (err) {
+        console.error("[decision-desk] Failed to resolve staged item:", err);
+      }
+    }
     const keys = collectClearedKeys(input);
     if (keys.length === 0) return;
     try {
@@ -470,11 +500,12 @@ export function createDeskHandlers(
     latestPaseo = ctx.paseo;
     const config = await resolveCurrentConfig(settingsHandle);
     const live = await fetchLivePaseo(ctx.paseo);
+    const staged = await findStagedFor(input, config);
     if (input.action === "dismiss") {
       // Persist local dismissal immediately so tapping Dismiss/Done never fails or bounces back
       // even if the orchestrator thread is busy or momentarily unreachable.
       await persistDismissalIfCleared(input);
-      const res = await relayDecisionToOrchestrator(input, live.agents, config, ctx.paseo);
+      const res = await relayDecisionToOrchestrator(input, live.agents, config, ctx.paseo, staged);
       if (res.ok) return res;
       return {
         ...res,
@@ -483,7 +514,7 @@ export function createDeskHandlers(
         error: undefined,
       };
     }
-    const res = await relayDecisionToOrchestrator(input, live.agents, config, ctx.paseo);
+    const res = await relayDecisionToOrchestrator(input, live.agents, config, ctx.paseo, staged);
     if (res.ok) {
       await persistDismissalIfCleared(input);
     }
@@ -827,6 +858,9 @@ export function createDeskHandlers(
 
     void resolveCurrentConfig(settingsHandle).then((config) => {
       if (closed || ctx.signal.aborted) return;
+      try {
+        fs.mkdirSync(path.dirname(stagedDecisionsPath(config.decisionsJsonPath)), { recursive: true });
+      } catch {}
       const targets: [string | null, string][] = [
         [config.openLoopsPath, "open-loops"],
         [config.stateJsonPath, "state"],
@@ -918,6 +952,7 @@ export function createDeskHandlers(
         live.agents,
         config,
         latestPaseo,
+        await findStagedFor(typedInput, config),
       );
       if (res.ok) {
         await persistDismissalIfCleared(typedInput);

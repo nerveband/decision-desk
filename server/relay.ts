@@ -3,8 +3,45 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { deskRelayDecisionRpc } from "../shared/contracts";
 import type { DeskRuntimeConfig } from "./config";
 import type { RawPaseoAgent } from "./aggregator";
+import type { StagedDecision } from "./staged-store";
 
-export function formatRelayMessage(input: RpcInput<typeof deskRelayDecisionRpc>): string {
+const APPROVE_ACTIONS = new Set(["approve", "approve_close", "approve_wait", "edit"]);
+
+/**
+ * A staged item has no mailbox draft id, so the relay must carry everything needed to act on it:
+ * the exact text, where it goes, and which thread staged it.
+ */
+export function formatStagedRelayLines(
+  input: RpcInput<typeof deskRelayDecisionRpc>,
+  rec: StagedDecision,
+): string[] {
+  if (!APPROVE_ACTIONS.has(input.action)) return [];
+  const thread = `${rec.agentTitle ? `"${rec.agentTitle}" ` : ""}(${rec.agentId ?? "no thread"})`;
+  const text = (input.editedDraft ?? "").trim() || rec.draft;
+  if (!text) {
+    return [
+      `Staged decision from thread ${thread}: ${rec.question}`,
+      `Answer: ${input.action === "edit" ? "change requested (see above)" : "approved"}. Pass this to that thread with paseo send so it continues.`,
+    ];
+  }
+  const where = [
+    rec.channel ? `Channel: ${rec.channel}` : null,
+    rec.account ? `From: ${rec.account}` : null,
+    rec.recipient ? `To: ${rec.recipient}` : null,
+    rec.subject ? `Subject: ${rec.subject}` : null,
+    rec.threadId ? `Reply in thread: ${rec.threadId}` : null,
+  ].filter(Boolean);
+  return [
+    `Staged draft from thread ${thread}. No mailbox draft exists, so send this exact text through the normal approval flow for its channel (or hand it back to that thread to send).`,
+    ...(where.length ? [where.join(" | ")] : []),
+    `Exact text to send:\n${text}`,
+  ];
+}
+
+export function formatRelayMessage(
+  input: RpcInput<typeof deskRelayDecisionRpc>,
+  staged: StagedDecision | null = null,
+): string {
   if (input.customMessage && input.customMessage.trim()) {
     return input.customMessage.trim();
   }
@@ -82,6 +119,7 @@ export function formatRelayMessage(input: RpcInput<typeof deskRelayDecisionRpc>)
   } else {
     lines.push(`Dismiss reason: ${(input.reason ?? input.note ?? "Dismissed").trim()}`);
   }
+  if (staged) lines.push(...formatStagedRelayLines(input, staged));
   return lines.join("\n");
 }
 
@@ -112,9 +150,10 @@ export async function relayDecisionToOrchestrator(
   agents: readonly RawPaseoAgent[],
   config: DeskRuntimeConfig,
   paseo: PluginHandlerContext["paseo"],
+  staged: StagedDecision | null = null,
 ) {
   const target = findOrchestratorAgent(agents, config);
-  const messageSent = formatRelayMessage(input);
+  const messageSent = formatRelayMessage(input, staged);
   const relayedAt = new Date().toISOString();
 
   if (!target) {

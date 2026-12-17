@@ -704,7 +704,13 @@ export function buildDeskSnapshot(input: BuildDeskSnapshotInput): DeskSnapshot {
     if (decOv?.name && client.name.toLowerCase() === client.slug.replace(/-/g, " ")) {
       client.name = decOv.name;
     }
-    if (client.hidden || isPrivateText(`${dec.title} ${dec.refresher} ${dec.draft ?? ""}`)) continue;
+    if (
+      client.hidden ||
+      isPrivateText(
+        `${dec.title} ${dec.refresher} ${dec.question} ${dec.who ?? ""} ${dec.draftRecipient ?? ""} ${dec.draft ?? ""} ${dec.previewUrls.join(" ")}`,
+      )
+    )
+      continue;
     const decTimestamp =
       dec.createdAt ?? linkedInbox?.receivedAt ?? (dec.dueDate ? `${dec.dueDate}T12:00:00.000Z` : null);
     if (

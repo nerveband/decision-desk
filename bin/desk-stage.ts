@@ -4,15 +4,17 @@
 //   node --no-warnings bin/desk-stage.ts stage --json '{"title":"...","draft":"...","channel":"gmail","recipient":"..."}'
 //   node --no-warnings bin/desk-stage.ts resolve <id-or-key> [sent|done|dismissed]
 //   node --no-warnings bin/desk-stage.ts list [--all]
-// PASEO_AGENT_ID links the item to the calling thread. DECISION_DESK_STAGED_PATH overrides the store.
+// PASEO_AGENT_ID links the item to the calling thread. The store path comes from DECISION_DESK_STAGED_PATH
+// (Paseo threads get it from the plugin), DECISION_DESK_DECISIONS_PATH, or ~/.config/decision-desk/config.json.
+// Needs Node 22.6+ (TypeScript type stripping); add --experimental-strip-types before Node 23.6.
 import {
   listStagedDecisions,
   resolveStagedDecision,
+  resolveStagedPathSync,
   stageDecision,
-  stagedDecisionsPath,
 } from "../server/staged-store.ts";
 
-const store = process.env.DECISION_DESK_STAGED_PATH || stagedDecisionsPath(process.env.DECISION_DESK_DECISIONS_PATH);
+const store = resolveStagedPathSync();
 const agentId = process.env.PASEO_AGENT_ID || null;
 const [cmd, ...rest] = process.argv.slice(2);
 
